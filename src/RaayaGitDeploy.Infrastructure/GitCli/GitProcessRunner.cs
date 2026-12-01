@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text;
 
 namespace RaayaGitDeploy.Infrastructure.GitCli;
 
@@ -14,13 +15,20 @@ public sealed class GitProcessRunner : IGitProcessRunner
 
         var startInfo = new ProcessStartInfo
         {
-            FileName = "git.exe",
+            FileName = OperatingSystem.IsWindows() ? "git.exe" : "git",
             WorkingDirectory = workingDirectory,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8,
             UseShellExecute = false,
             CreateNoWindow = true
         };
+
+        startInfo.ArgumentList.Add("-c");
+        startInfo.ArgumentList.Add("i18n.logOutputEncoding=UTF-8");
+        startInfo.ArgumentList.Add("-c");
+        startInfo.ArgumentList.Add("core.quotepath=false");
 
         foreach (var argument in arguments)
         {
