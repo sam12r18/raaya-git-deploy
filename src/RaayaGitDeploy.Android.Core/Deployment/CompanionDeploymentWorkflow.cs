@@ -47,15 +47,20 @@ public sealed class CompanionDeploymentWorkflow
 
     public async Task SelectRepositoryAsync(string repositoryId, CancellationToken cancellationToken)
     {
-        SelectedRepository = Repositories.FirstOrDefault(item => item.Id == repositoryId)
+        var repository = Repositories.FirstOrDefault(item => item.Id == repositoryId)
             ?? throw new InvalidOperationException("Select an authorized repository returned by the companion agent.");
-        Profiles = await _api.GetProfilesAsync(SelectedRepository.Id, cancellationToken).ConfigureAwait(false);
+        // Never keep a previous repository's profiles or preview after a failed selection.
+        SelectedRepository = null;
+        Profiles = [];
         SelectedProfile = null;
         History = [];
         Preview = null;
         CurrentRun = null;
         SelectedHistoryRun = null;
         SetActivity(CompanionDeploymentActivityState.Idle);
+        var profiles = await _api.GetProfilesAsync(repository.Id, cancellationToken).ConfigureAwait(false);
+        SelectedRepository = repository;
+        Profiles = profiles;
     }
 
     public void SelectProfile(string profileId)
