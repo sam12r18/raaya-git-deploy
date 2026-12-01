@@ -16,6 +16,15 @@ public interface IGitRepositoryService
         CancellationToken cancellationToken) =>
         Task.FromResult<IReadOnlyList<GitCommitInfo>>(Array.Empty<GitCommitInfo>());
 
+    Task<IReadOnlyList<string>> GetHistoryRefsAsync(string repositoryPath, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<string>>(Array.Empty<string>());
+
+    Task<IReadOnlyList<GitCommitInfo>> GetRecentCommitsForRefAsync(
+        string repositoryPath, string reference, int limit, CancellationToken cancellationToken) =>
+        reference == "HEAD"
+            ? GetRecentCommitsAsync(repositoryPath, limit, cancellationToken)
+            : throw new NotSupportedException("Browsing another ref is not supported by this Git service.");
+
     Task<IReadOnlyList<GitCommitInfo>> GetCommitsBetweenAsync(
         string repositoryPath,
         string baseRef,

@@ -49,6 +49,31 @@ public sealed class GitRepositoryService : IGitRepositoryService
         return ParseCommitHistory(result.StandardOutput);
     }
 
+    public async Task<IReadOnlyList<string>> GetHistoryRefsAsync(string repositoryPath, CancellationToken cancellationToken)
+    {
+        var root = await RunRequiredAsync(repositoryPath, ["rev-parse", "--show-toplevel"], cancellationToken);
+        var arguments = new[] { "for-each-ref", "--format=%(refname)%09%(symref)", "refs/heads", "refs/remotes" };
+        var result = await _runner.RunAsync(root, arguments, cancellationToken);
+        if (result.ExitCode != 0) throw new InvalidOperationException(BuildGitFailureMessage(arguments, result));
+        return result.StandardOutput.Split('\n', StringSplitOptions.RemoveEmptyEntries)
+            .Select(line => line.TrimEnd('\r').Split('\t', 2))
+            .Where(fields => fields.Length == 2 && fields[1].Length == 0)
+            .Select(fields => fields[0]).Distinct(StringComparer.Ordinal).ToArray();
+    }
+
+    public async Task<IReadOnlyList<GitCommitInfo>> GetRecentCommitsForRefAsync(
+        string repositoryPath, string reference, int limit, CancellationToken cancellationToken)
+    {
+        if (limit is < 1 or > 200) throw new ArgumentOutOfRangeException(nameof(limit));
+        var root = await RunRequiredAsync(repositoryPath, ["rev-parse", "--show-toplevel"], cancellationToken);
+        var commit = await ResolveCommitAsync(root, reference, cancellationToken);
+        var format = $"%H{CommitFieldSeparator}%s{CommitFieldSeparator}%an{CommitFieldSeparator}%aI{CommitRecordSeparator}";
+        var arguments = new[] { "log", $"--max-count={limit}", $"--format={format}", commit, "--" };
+        var result = await _runner.RunAsync(root, arguments, cancellationToken);
+        if (result.ExitCode != 0) throw new InvalidOperationException(BuildGitFailureMessage(arguments, result));
+        return ParseCommitHistory(result.StandardOutput);
+    }
+
     public async Task<IReadOnlyList<GitCommitInfo>> GetCommitsBetweenAsync(
         string repositoryPath,
         string baseRef,

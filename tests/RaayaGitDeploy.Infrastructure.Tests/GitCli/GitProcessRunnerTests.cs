@@ -51,6 +51,8 @@ public sealed class GitProcessRunnerTests
         }
         finally
         {
+            foreach (var file in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories)) File.SetAttributes(file, FileAttributes.Normal);
+            foreach (var directory in Directory.EnumerateDirectories(root, "*", SearchOption.AllDirectories).OrderByDescending(path => path.Length)) File.SetAttributes(directory, FileAttributes.Normal);
             Directory.Delete(root, recursive: true);
         }
     }

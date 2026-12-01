@@ -43,6 +43,40 @@ public sealed class GitRepositoryCommitHistoryTests
         }
     }
 
+    [Fact]
+    public async Task BrowseBranchHistoryDoesNotChangeCheckedOutBranch()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var root = Path.Combine(Path.GetTempPath(), $"rgd-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(root);
+        var runner = new GitProcessRunner();
+        async Task<string> Git(params string[] args)
+        {
+            var result = await runner.RunAsync(root, args, token);
+            Assert.True(result.ExitCode == 0, result.StandardError);
+            return result.StandardOutput.Trim();
+        }
+        try
+        {
+            await Git("init", "-b", "main");
+            await Git("config", "user.name", "Test");
+            await Git("config", "user.email", "test@example.invalid");
+            await Git("config", "commit.gpgsign", "false");
+            await Git("commit", "--allow-empty", "-m", "base");
+            await Git("switch", "-c", "review");
+            await Git("commit", "--allow-empty", "-m", "review only");
+            await Git("switch", "main");
+            var service = new GitRepositoryService(runner);
+            var refs = await service.GetHistoryRefsAsync(root, token);
+            Assert.Contains("refs/heads/main", refs);
+            Assert.Contains("refs/heads/review", refs);
+            var commits = await service.GetRecentCommitsForRefAsync(root, "refs/heads/review", 10, token);
+            Assert.Equal("review only", commits[0].Subject);
+            Assert.Equal("main", await Git("branch", "--show-current"));
+        }
+        finally { DeleteDirectory(root); }
+    }
+
     [Theory]
     [InlineData(0)]
     [InlineData(201)]

@@ -34,6 +34,7 @@ public sealed partial class RepositoryWorkspacePage : Page
         _openCoordinator = openCoordinator ?? throw new ArgumentNullException(nameof(openCoordinator));
         _ftpCredentials = ftpCredentials ?? throw new ArgumentNullException(nameof(ftpCredentials));
         InitializeComponent();
+        InitializeResponsiveLayout();
         ViewModel.PropertyChanged += ViewModel_PropertyChanged;
         WorkbenchNavigation.SelectedItem = WorkbenchNavigation.MenuItems[0];
         _terminalRefreshTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
@@ -299,6 +300,13 @@ public sealed partial class RepositoryWorkspacePage : Page
         TerminalState.Text = _terminal.IsRunning ? "Running" : _terminal.ExitCode is int code ? $"Exited ({code})" : "Stopped";
     }
     private void ChangesList_SelectionChanged(object sender,SelectionChangedEventArgs e){if(!ViewModel.IsBusy&&ChangesList.SelectedItem is ChangeItemViewModel item)_=ViewModel.LoadDiffAsync(item,CancellationToken.None);}
+    private async void BrowseCommitRef_Click(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.IsBusy || HistoryRefPicker.SelectedItem is not string reference) return;
+        try { await ViewModel.BrowseHistoryRefAsync(reference, CancellationToken.None); }
+        catch (Exception ex) { ShowError(ex.Message); }
+    }
+
     private async void CommitsList_SelectionChanged(object sender,SelectionChangedEventArgs e){if(!ViewModel.IsBusy&&CommitsList.SelectedItem is GitCommitInfo commit){CommitFilesList.SelectedItem=null;await ViewModel.SelectCommitAsync(commit,CancellationToken.None);}}
     private async void CommitFilesList_SelectionChanged(object sender,SelectionChangedEventArgs e){if(!ViewModel.IsBusy&&CommitFilesList.SelectedItem is GitChange file)await ViewModel.SelectCommitFileAsync(file,CancellationToken.None);}
     private void ReviewStateComboBox_Loaded(object sender,RoutedEventArgs e){if(sender is ComboBox comboBox&&comboBox.DataContext is ChangeItemViewModel item)comboBox.SelectedIndex=(int)item.ReviewState;}

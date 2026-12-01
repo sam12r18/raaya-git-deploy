@@ -20,6 +20,7 @@ public partial class RepositoryWorkspaceViewModel : ObservableObject
     [ObservableProperty, NotifyPropertyChangedFor(nameof(AbbreviatedHeadSha))] private string? headSha;
     [ObservableProperty] private string? baseRef;
     [ObservableProperty] private string? selectedDiffText;
+    [ObservableProperty] private string historyRef = "HEAD";
     [ObservableProperty] private GitCommitInfo? selectedCommit;
     [ObservableProperty] private GitChange? selectedCommitFile;
     [ObservableProperty] private string? selectedCommitDiffText;
@@ -32,6 +33,7 @@ public partial class RepositoryWorkspaceViewModel : ObservableObject
 
     public ObservableCollection<ChangeItemViewModel> Changes { get; } = new();
     public ObservableCollection<GitCommitInfo> Commits { get; } = new();
+    public ObservableCollection<string> HistoryRefs { get; } = new() { "HEAD" };
     public ObservableCollection<GitChange> CommitChanges { get; } = new();
 
     public string? AbbreviatedHeadSha => string.IsNullOrEmpty(HeadSha) ? null : HeadSha[..Math.Min(8, HeadSha.Length)];
@@ -78,8 +80,25 @@ public partial class RepositoryWorkspaceViewModel : ObservableObject
             var context = await _repositoryService.GetContextAsync(path, cancellationToken);
             var changes = await _repositoryService.GetWorkingTreeChangesAsync(context.RootPath, cancellationToken);
             var commits = await _repositoryService.GetRecentCommitsAsync(context.RootPath, RecentCommitLimit, cancellationToken);
+            var refs = await _repositoryService.GetHistoryRefsAsync(context.RootPath, cancellationToken);
             ClearRepositoryState(); RepositoryPath = context.RootPath; BranchName = context.BranchName; HeadSha = context.HeadSha;
-            SetWorkingTreeChanges(changes); foreach (var commit in commits) Commits.Add(commit);
+            SetWorkingTreeChanges(changes);
+            foreach (var reference in refs) HistoryRefs.Add(reference);
+            foreach (var commit in commits) Commits.Add(commit);
+        }, cancellationToken);
+    }
+
+    public async Task BrowseHistoryRefAsync(string reference, CancellationToken cancellationToken = default)
+    {
+        var root = GetRequiredRepositoryPath();
+        if (!HistoryRefs.Contains(reference)) throw new InvalidOperationException("Select a repository ref from the branch list.");
+        await ExecuteAsync(async () =>
+        {
+            var commits = await _repositoryService.GetRecentCommitsForRefAsync(root, reference, RecentCommitLimit, cancellationToken);
+            ClearCommitSelection();
+            Commits.Clear();
+            foreach (var commit in commits) Commits.Add(commit);
+            HistoryRef = reference;
         }, cancellationToken);
     }
 
@@ -117,7 +136,7 @@ public partial class RepositoryWorkspaceViewModel : ObservableObject
         try { await operation(); } catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; } catch (Exception exception) { ErrorMessage = exception.Message; } finally { IsBusy = false; }
     }
 
-    private void ClearRepositoryState() { RepositoryPath = null; BranchName = null; HeadSha = null; BaseRef = null; SelectedDiffText = null; DryRunPlan = null; ClearChanges(); Commits.Clear(); ClearCommitSelection(); }
+    private void ClearRepositoryState() { RepositoryPath = null; BranchName = null; HeadSha = null; BaseRef = null; SelectedDiffText = null; DryRunPlan = null; ClearChanges(); Commits.Clear(); HistoryRefs.Clear(); HistoryRefs.Add("HEAD"); HistoryRef = "HEAD"; ClearCommitSelection(); }
     private void ClearCommitSelection() { SelectedCommit = null; CommitChanges.Clear(); SelectedCommitFile = null; SelectedCommitDiffText = null; }
     private void SetWorkingTreeChanges(IReadOnlyList<GitWorkingTreeChange> changes)
     { var domainChanges = changes.Select(static change => new GitChange(change.Path, change.Kind, change.OriginalPath)).ToArray(); var flagsByPath = changes.ToDictionary(static change => change.Path, static change => (change.IsStaged, change.IsUnstaged), StringComparer.Ordinal); SetChanges(domainChanges, item => flagsByPath.TryGetValue(item.Path, out var flags) ? flags : default); }
