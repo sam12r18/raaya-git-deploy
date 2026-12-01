@@ -32,6 +32,16 @@ public sealed class ServerProfilePolicyTests
     }
 
     [Theory]
+    [InlineData("https://ftp.example.com")]
+    [InlineData("ftp.example.com/public_html")]
+    [InlineData("ftp.example.com:21")]
+    public void Create_rejects_url_in_host_field(string host)
+    {
+        Assert.Throws<ArgumentException>(() => ServerProfilePolicy.Create(
+            "server", "Server", host, 21, "user", "/", "credential:server", ServerTransportKind.Ftps));
+    }
+
+    [Theory]
     [InlineData(0)]
     [InlineData(65536)]
     public void Create_RejectsInvalidPort(int port)

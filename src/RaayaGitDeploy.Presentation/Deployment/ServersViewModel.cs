@@ -91,6 +91,13 @@ public sealed class ServersViewModel
         var selected = SelectedProfile
             ?? throw new InvalidOperationException("Select a server profile before testing the connection.");
 
+        return TestDraftConnectionAsync(selected, cancellationToken);
+    }
+
+    /// <summary>Test an explicit draft without saving it or changing deployment selection.</summary>
+    public Task TestDraftConnectionAsync(ServerProfile selected, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(selected);
         var protocol = selected.Transport switch
         {
             ServerTransportKind.Sftp => "SFTP/SSH",

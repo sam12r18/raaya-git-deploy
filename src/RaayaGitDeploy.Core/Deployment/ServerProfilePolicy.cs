@@ -31,6 +31,9 @@ public static class ServerProfilePolicy
         if (string.IsNullOrWhiteSpace(remoteRoot)) throw new ArgumentException("Remote root is required.", nameof(remoteRoot));
         if (string.IsNullOrWhiteSpace(credentialReference)) throw new ArgumentException("Credential reference is required.", nameof(credentialReference));
 
+        if (Uri.CheckHostName(host.Trim()) == UriHostNameType.Unknown)
+            throw new ArgumentException("Enter a host name or IP address without a URL scheme, path, or port.", nameof(host));
+
         var resolvedPort = port ?? DefaultPort(transport);
         if (resolvedPort is < 1 or > 65535) throw new ArgumentOutOfRangeException(nameof(port), "Port must be between 1 and 65535.");
 

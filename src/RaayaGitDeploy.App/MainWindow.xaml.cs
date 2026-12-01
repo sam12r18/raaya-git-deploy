@@ -10,7 +10,7 @@ namespace RaayaGitDeploy.App;
 
 public sealed partial class MainWindow : Window
 {
-    public MainWindow(RepositoryWorkspaceViewModel viewModel, TerminalViewModel terminalViewModel, CommandsViewModel commandsViewModel, DeploymentWorkspaceViewModel deploymentViewModel)
+    public MainWindow(RepositoryWorkspaceViewModel viewModel, TerminalViewModel terminalViewModel, CommandsViewModel commandsViewModel, DeploymentWorkspaceViewModel deploymentViewModel, DesktopFtpCredentialStore credentialStore)
     {
         InitializeComponent();
         var folderPicker = new WindowsRepositoryFolderPicker(this);
@@ -19,6 +19,6 @@ public sealed partial class MainWindow : Window
         // clear queue/dry-run state after a successful repository change, even though the coordinator
         // correctly enforces both invariants in isolation.
         var openCoordinator = new RepositoryOpenCoordinator(folderPicker, viewModel, deploymentViewModel);
-        RootHost.Children.Add(new RepositoryWorkspacePage(viewModel, terminalViewModel, commandsViewModel, deploymentViewModel, openCoordinator));
+        RootHost.Children.Add(new RepositoryWorkspacePage(viewModel, terminalViewModel, commandsViewModel, deploymentViewModel, openCoordinator, credentialStore));
     }
 }

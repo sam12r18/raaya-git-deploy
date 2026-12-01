@@ -48,6 +48,8 @@ public sealed class FtpRemoteTransport : IRemoteTransport
     public async Task TestConnectionAsync(ServerProfile profile, CancellationToken cancellationToken)
     {
         await using var client = await ConnectAsync(profile, cancellationToken).ConfigureAwait(false);
+        // Validate that the selected deployment root is accessible, not just the login.
+        await client.ListAsync(profile.RemoteRoot, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<IReadOnlyList<string>> ListAsync(

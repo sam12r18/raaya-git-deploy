@@ -65,6 +65,21 @@ public sealed class ServersViewModelTests
         Assert.Equal(profile, transport.LastTestedProfile);
     }
 
+    [Fact]
+    public async Task Test_draft_does_not_save_or_replace_selection()
+    {
+        var existing = Profile("existing", "Existing");
+        var store = new FakeStore(existing);
+        var transport = new FakeTransport();
+        var sut = new ServersViewModel(store, transport);
+        await sut.LoadAsync(CancellationToken.None);
+        var draft = ServerProfilePolicy.Create("draft", "cPanel", "ftp.example.test", null, "account", "/", "credential:draft", ServerTransportKind.Ftps);
+        await sut.TestDraftConnectionAsync(draft, CancellationToken.None);
+        Assert.Equal(draft, transport.LastTestedProfile);
+        Assert.Equal(existing, sut.SelectedProfile);
+        Assert.Null(store.Upserted);
+    }
+
     private static ServerProfile Profile(string id, string name) =>
         new(id, name, "example.test", 22, "deploy", "/var/www/app", ServerAuthenticationMode.SshKey, "key-ref");
 

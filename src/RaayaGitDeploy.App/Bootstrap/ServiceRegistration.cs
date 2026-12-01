@@ -1,4 +1,5 @@
 using Microsoft.Extensions.DependencyInjection;
+using RaayaGitDeploy.App.Services;
 using RaayaGitDeploy.Core.Commands;
 using RaayaGitDeploy.Core.Deployment;
 using RaayaGitDeploy.Core.Git;
@@ -34,7 +35,18 @@ public static class ServiceRegistration
         services.AddSingleton<IDeploymentHistoryStore>(_ => new JsonDeploymentHistoryStore(Path.Combine(appData, "deployment-history.json")));
         services.AddSingleton<IHostKeyVerifier>(_ => new TofuHostKeyVerifier(Path.Combine(appData, "known-hosts")));
         services.AddTransient<ISftpClientAdapter>(_ => throw new InvalidOperationException("Resolve SFTP adapters through the profile factory."));
-        services.AddSingleton<IRemoteTransport>(provider => new SftpRemoteTransport(profile => new SshNetSftpClientAdapter(profile), provider.GetRequiredService<IHostKeyVerifier>()));
+        services.AddSingleton(_ => new DesktopFtpCredentialStore(Path.Combine(appData, "ftp-credentials")));
+        services.AddSingleton<IRemoteTransport>(provider =>
+        {
+            var sftp = new SftpRemoteTransport(profile => new SshNetSftpClientAdapter(profile), provider.GetRequiredService<IHostKeyVerifier>());
+            var ftp = new FtpRemoteTransport(_ => new FluentFtpClientAdapter(), provider.GetRequiredService<DesktopFtpCredentialStore>());
+            return new RemoteTransportRouter(new Dictionary<ServerTransportKind, IRemoteTransport>
+            {
+                [ServerTransportKind.Sftp] = sftp,
+                [ServerTransportKind.Ftp] = ftp,
+                [ServerTransportKind.Ftps] = ftp
+            });
+        });
         services.AddTransient<DeploymentQueueViewModel>();
         services.AddTransient<ServersViewModel>();
         services.AddTransient<DeploymentPlanner>();

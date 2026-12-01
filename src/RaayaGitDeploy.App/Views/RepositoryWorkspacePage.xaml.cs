@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using RaayaGitDeploy.App.Services;
 using RaayaGitDeploy.Core.Commands;
 using RaayaGitDeploy.Core.Deployment;
 using RaayaGitDeploy.Core.Git;
@@ -20,14 +21,18 @@ public sealed partial class RepositoryWorkspacePage : Page
     private readonly DeploymentWorkspaceViewModel _deployment;
     private readonly DispatcherTimer _terminalRefreshTimer;
     private string? _terminalRepository;
+    private readonly DesktopFtpCredentialStore _ftpCredentials;
+    private bool _refreshingServerList;
+    private bool _serverFormBusy;
 
-    public RepositoryWorkspacePage(RepositoryWorkspaceViewModel viewModel, TerminalViewModel terminalViewModel, CommandsViewModel commandsViewModel, DeploymentWorkspaceViewModel deploymentViewModel, RepositoryOpenCoordinator openCoordinator)
+    public RepositoryWorkspacePage(RepositoryWorkspaceViewModel viewModel, TerminalViewModel terminalViewModel, CommandsViewModel commandsViewModel, DeploymentWorkspaceViewModel deploymentViewModel, RepositoryOpenCoordinator openCoordinator, DesktopFtpCredentialStore ftpCredentials)
     {
         ViewModel = viewModel ?? throw new ArgumentNullException(nameof(viewModel));
         _terminal = terminalViewModel ?? throw new ArgumentNullException(nameof(terminalViewModel));
         _commands = commandsViewModel ?? throw new ArgumentNullException(nameof(commandsViewModel));
         _deployment = deploymentViewModel ?? throw new ArgumentNullException(nameof(deploymentViewModel));
         _openCoordinator = openCoordinator ?? throw new ArgumentNullException(nameof(openCoordinator));
+        _ftpCredentials = ftpCredentials ?? throw new ArgumentNullException(nameof(ftpCredentials));
         InitializeComponent();
         ViewModel.PropertyChanged += ViewModel_PropertyChanged;
         WorkbenchNavigation.SelectedItem = WorkbenchNavigation.MenuItems[0];
@@ -69,17 +74,24 @@ public sealed partial class RepositoryWorkspacePage : Page
         }
     }
 
-    private async Task LoadDeploymentAsync() { try { await _deployment.LoadServersAsync(CancellationToken.None); RefreshDeploymentSurface(); } catch (Exception ex) { ShowError(ex.Message); } }
+    private async Task LoadDeploymentAsync() { try { if (_serverFormBusy || _deployment.IsExecuting) return; await _deployment.LoadServersAsync(CancellationToken.None); RefreshDeploymentSurface(); PopulateServerEditor(_deployment.Servers.SelectedProfile); } catch (Exception ex) { ShowError(ex.Message); } }
     private async Task LoadHistoryAsync() { try { await _deployment.LoadHistoryAsync(CancellationToken.None); RefreshHistorySurface(); } catch (Exception ex) { ShowError(ex.Message); } }
     private void RefreshDeploymentSurface()
     {
         DeployQueueList.ItemsSource = null;
         DeployQueueList.ItemsSource = _deployment.Queue.Items;
-        ServersList.ItemsSource = null;
-        ServersList.ItemsSource = _deployment.Servers.Profiles;
-        ServersList.SelectedItem = _deployment.Servers.SelectedProfile;
+        // Changing ItemsSource raises SelectionChanged synchronously. Do not lose the
+        // saved selection or overwrite an unsaved draft while refreshing the list.
+        _refreshingServerList = true;
+        try
+        {
+            if (!ReferenceEquals(ServersList.ItemsSource, _deployment.Servers.Profiles))
+                ServersList.ItemsSource = _deployment.Servers.Profiles;
+            ServersList.SelectedItem = _deployment.Servers.SelectedProfile;
+        }
+        finally { _refreshingServerList = false; }
         DryRunList.ItemsSource = _deployment.PreviewPlan?.Operations;
-        DeployButton.IsEnabled = _deployment.CanDeploy;
+        DeployButton.IsEnabled = _deployment.CanDeploy && !_serverFormBusy;
         DeployReadinessText.Text = _deployment.ReviewStatusMessage;
     }
     private void RefreshHistorySurface() { HistoryList.ItemsSource = null; HistoryList.ItemsSource = _deployment.History; if (_deployment.History.Count > 0) HistoryList.SelectedIndex = 0; }
@@ -108,51 +120,161 @@ public sealed partial class RepositoryWorkspacePage : Page
     private void HistoryList_SelectionChanged(object sender, SelectionChangedEventArgs e) { HistoryDetailsList.ItemsSource = (HistoryList.SelectedItem as DeploymentHistoryEntry)?.Items; }
     private void ServersList_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
+        if (_refreshingServerList || _serverFormBusy) return;
         _deployment.Servers.SelectedProfile = ServersList.SelectedItem as ServerProfile;
+        PopulateServerEditor(_deployment.Servers.SelectedProfile);
         RefreshDeploymentSurface();
-        ServerConnectionStatus.Text = string.Empty;
-        if (_deployment.Servers.SelectedProfile is not { } p) return;
-        ServerName.Text = p.DisplayName;
-        ServerHost.Text = p.Host;
-        ServerPort.Text = p.Port.ToString();
-        ServerUsername.Text = p.Username;
-        ServerRemoteRoot.Text = p.RemoteRoot;
-        ServerKeyReference.Text = p.KeyReference;
-        ServerTransport.SelectedIndex = p.Transport switch { ServerTransportKind.Sftp => 0, ServerTransportKind.Ftp => 1, ServerTransportKind.Ftps => 2, _ => 0 };
-        UpdateServerTransportFields(p.Transport, resetDefaultPort: false);
     }
+
+    private ServerTransportKind SelectedServerTransport => ServerTransport.SelectedIndex switch
+    {
+        1 => ServerTransportKind.Ftp, 2 => ServerTransportKind.Ftps, _ => ServerTransportKind.Sftp
+    };
+
+    private void PopulateServerEditor(ServerProfile? profile)
+    {
+        ServerName.Text = profile?.DisplayName ?? string.Empty;
+        ServerHost.Text = profile?.Host ?? string.Empty;
+        ServerUsername.Text = profile?.Username ?? string.Empty;
+        ServerRemoteRoot.Text = profile?.RemoteRoot ?? "/";
+        ServerKeyReference.Text = profile?.Transport == ServerTransportKind.Sftp ? profile.KeyReference : string.Empty;
+        ServerPassword.Password = string.Empty;
+        var transport = profile?.Transport ?? ServerTransportKind.Ftps;
+        ServerTransport.SelectedIndex = transport switch { ServerTransportKind.Sftp => 0, ServerTransportKind.Ftp => 1, _ => 2 };
+        ServerPort.Text = (profile?.Port ?? ServerProfilePolicy.DefaultPort(transport)).ToString();
+        UpdateServerTransportFields(transport, resetDefaultPort: false);
+    }
+
     private void ServerTransport_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        var transport = ServerTransport.SelectedIndex switch { 1 => ServerTransportKind.Ftp, 2 => ServerTransportKind.Ftps, _ => ServerTransportKind.Sftp };
-        UpdateServerTransportFields(transport, resetDefaultPort: _deployment.Servers.SelectedProfile is null);
+        UpdateServerTransportFields(SelectedServerTransport, resetDefaultPort: true);
     }
+
     private void UpdateServerTransportFields(ServerTransportKind transport, bool resetDefaultPort)
     {
-        if (ServerKeyReference is null || ServerPort is null) return;
-        ServerKeyReference.Header = transport == ServerTransportKind.Sftp ? "SSH key reference/path" : "Credential reference";
-        ServerKeyReference.PlaceholderText = transport == ServerTransportKind.Sftp ? "Key path or credential reference" : "Desktop/agent credential reference (no raw password)";
-        if (resetDefaultPort) ServerPort.Text = transport == ServerTransportKind.Sftp ? "22" : "21";
+        if (ServerKeyReference is null || ServerPassword is null || ServerPort is null || ServerCredentialHint is null || PlainFtpWarning is null) return;
+        var sftp = transport == ServerTransportKind.Sftp;
+        ServerKeyReference.Visibility = sftp ? Visibility.Visible : Visibility.Collapsed;
+        ServerPassword.Visibility = sftp ? Visibility.Collapsed : Visibility.Visible;
+        if (sftp) ServerPassword.Password = string.Empty;
+        ServerCredentialHint.Text = sftp
+            ? "Enter the path to the SSH private key on this Windows computer."
+            : "Enter the FTP account password. Leave it empty only to reuse a saved password for the same host, port, user and protocol.";
+        PlainFtpWarning.IsOpen = transport == ServerTransportKind.Ftp;
+        if (resetDefaultPort) ServerPort.Text = ServerProfilePolicy.DefaultPort(transport).ToString();
     }
-    private void ServerNew_Click(object sender, RoutedEventArgs e) { _deployment.Servers.SelectedProfile=null; ServersList.SelectedItem=null; ServerName.Text=ServerHost.Text=ServerUsername.Text=ServerRemoteRoot.Text=ServerKeyReference.Text=string.Empty; ServerTransport.SelectedIndex=0; ServerPort.Text="22"; ServerConnectionStatus.Text=string.Empty; UpdateServerTransportFields(ServerTransportKind.Sftp, resetDefaultPort:false); RefreshDeploymentSurface(); }
+
+    private void ServerNew_Click(object sender, RoutedEventArgs e)
+    {
+        if (_serverFormBusy || _deployment.IsExecuting) return;
+        _deployment.Servers.SelectedProfile = null;
+        RefreshDeploymentSurface();
+        PopulateServerEditor(null);
+        ServerConnectionStatus.Text = "New server. You can test the connection before saving.";
+    }
+
+    private ServerProfile ReadServerDraft()
+    {
+        int? port = null;
+        if (!string.IsNullOrWhiteSpace(ServerPort.Text))
+        {
+            if (!int.TryParse(ServerPort.Text, out var parsedPort)) throw new InvalidOperationException("Port must be a number.");
+            port = parsedPort;
+        }
+        var selected = _deployment.Servers.SelectedProfile;
+        var transport = SelectedServerTransport;
+        var reference = transport == ServerTransportKind.Sftp
+            ? ServerKeyReference.Text
+            : !string.IsNullOrEmpty(ServerPassword.Password)
+                ? DesktopFtpCredentialStore.NewReference()
+                : selected?.KeyReference ?? string.Empty;
+        if (transport != ServerTransportKind.Sftp && string.IsNullOrEmpty(ServerPassword.Password) && !DesktopFtpCredentialStore.IsManagedReference(reference))
+            throw new InvalidOperationException("Enter the FTP account password to create a protected credential.");
+        return ServerProfilePolicy.Create(selected?.Id ?? Guid.NewGuid().ToString("N"),
+            ServerName.Text, ServerHost.Text, port, ServerUsername.Text, ServerRemoteRoot.Text, reference, transport);
+    }
+
+    private bool BeginServerOperation()
+    {
+        if (_serverFormBusy || _deployment.IsExecuting) return false;
+        _serverFormBusy = true;
+        ServerEditor.IsEnabled = false;
+        ServersList.IsEnabled = false;
+        DeployButton.IsEnabled = false;
+        ShowError(string.Empty);
+        return true;
+    }
+
+    private void EndServerOperation()
+    {
+        _serverFormBusy = false;
+        ServerEditor.IsEnabled = true;
+        ServersList.IsEnabled = true;
+        RefreshDeploymentSurface();
+    }
+
     private async void ServerSave_Click(object sender, RoutedEventArgs e)
     {
+        if (!BeginServerOperation()) return;
         try
         {
-            int? port = null;
-            if (!string.IsNullOrWhiteSpace(ServerPort.Text))
+            var draft = ReadServerDraft();
+            if (draft.Transport != ServerTransportKind.Sftp)
             {
-                if (!int.TryParse(ServerPort.Text, out var parsedPort)) throw new InvalidOperationException("Port must be a number.");
-                port = parsedPort;
+                if (!string.IsNullOrEmpty(ServerPassword.Password))
+                    await _ftpCredentials.SaveAsync(draft, ServerPassword.Password, CancellationToken.None);
+                else
+                    _ = await _ftpCredentials.ResolveAsync(draft, CancellationToken.None);
             }
-            var transport = ServerTransport.SelectedIndex switch { 1 => ServerTransportKind.Ftp, 2 => ServerTransportKind.Ftps, _ => ServerTransportKind.Sftp };
-            await _deployment.Servers.SaveDraftAsync(_deployment.Servers.SelectedProfile?.Id, ServerName.Text.Trim(), ServerHost.Text.Trim(), port, ServerUsername.Text.Trim(), ServerRemoteRoot.Text.Trim(), ServerKeyReference.Text.Trim(), transport, CancellationToken.None);
-            ServerConnectionStatus.Text = _deployment.Servers.StatusMessage ?? "Profile saved. Test the connection before deployment.";
-            RefreshDeploymentSurface();
+            await _deployment.Servers.SaveAsync(draft, CancellationToken.None);
+            PopulateServerEditor(_deployment.Servers.SelectedProfile);
+            ServerConnectionStatus.Text = "Profile saved. Test Connection verifies the account and remote root.";
         }
-        catch(Exception ex){ ServerConnectionStatus.Text="Profile was not saved."; ShowError(ex.Message); }
+        catch (Exception ex) { ServerConnectionStatus.Text = "Profile was not saved or could not be reloaded."; ShowError(ex.Message); }
+        finally { EndServerOperation(); }
     }
-    private async void ServerDelete_Click(object sender, RoutedEventArgs e) { try { await _deployment.Servers.DeleteSelectedAsync(CancellationToken.None); ServerNew_Click(sender,e); RefreshDeploymentSurface(); } catch(Exception ex){ ShowError(ex.Message); } }
-    private async void ServerTest_Click(object sender, RoutedEventArgs e) { try { var profile=_deployment.Servers.SelectedProfile ?? throw new InvalidOperationException("Select a server profile before testing the connection."); ServerConnectionStatus.Text=$"Testing connection to {profile.DisplayName}..."; await _deployment.Servers.TestSelectedConnectionAsync(CancellationToken.None); ServerConnectionStatus.Text=$"Connection to {profile.DisplayName} succeeded."; } catch(Exception ex){ ServerConnectionStatus.Text="Connection test failed. Review the profile and credential reference."; ShowError(ex.Message); } }
+
+    private async void ServerDelete_Click(object sender, RoutedEventArgs e)
+    {
+        if (!BeginServerOperation()) return;
+        try
+        {
+            var selected = _deployment.Servers.SelectedProfile;
+            await _deployment.Servers.DeleteSelectedAsync(CancellationToken.None);
+            if (selected is not null && !_deployment.Servers.Profiles.Any(p => p.KeyReference == selected.KeyReference))
+                _ftpCredentials.Delete(selected.KeyReference);
+            PopulateServerEditor(_deployment.Servers.SelectedProfile);
+            ServerConnectionStatus.Text = _deployment.Servers.StatusMessage ?? "Profile removed.";
+        }
+        catch (Exception ex) { ShowError(ex.Message); }
+        finally { EndServerOperation(); }
+    }
+
+    private async void ServerTest_Click(object sender, RoutedEventArgs e)
+    {
+        if (!BeginServerOperation()) return;
+        IDisposable? temporary = null;
+        try
+        {
+            var draft = ReadServerDraft();
+            if (draft.Transport == ServerTransportKind.Ftp)
+            {
+                var confirm = new ContentDialog { XamlRoot = XamlRoot, Title = "Test unencrypted FTP?", Content = "Plain FTP transmits the account password without TLS. Prefer FTPS when available.", PrimaryButtonText = "Test FTP", CloseButtonText = "Cancel", DefaultButton = ContentDialogButton.Close };
+                if (await confirm.ShowAsync() != ContentDialogResult.Primary) return;
+            }
+            if (draft.Transport != ServerTransportKind.Sftp && !string.IsNullOrEmpty(ServerPassword.Password))
+                temporary = _ftpCredentials.UseTemporary(draft, ServerPassword.Password);
+            ServerConnectionStatus.Text = $"Testing {draft.Transport} connection to {draft.Host}:{draft.Port}...";
+            await _deployment.Servers.TestDraftConnectionAsync(draft, CancellationToken.None);
+            ServerConnectionStatus.Text = _deployment.Servers.StatusMessage ?? "Connection succeeded.";
+        }
+        catch (Exception ex)
+        {
+            ServerConnectionStatus.Text = "Connection test failed. Check host, protocol, username, password and remote root.";
+            ShowError(ex.Message);
+        }
+        finally { temporary?.Dispose(); EndServerOperation(); }
+    }
 
     private async Task LoadCommandsAsync() { try { _commands.SetRepository(ViewModel.RepositoryPath); await _commands.LoadAsync(CancellationToken.None); RefreshCommandsSurface(); } catch (Exception ex) { ShowError(ex.Message); } }
     private void RefreshCommandsSurface() { CommandsList.ItemsSource = null; CommandsList.ItemsSource = _commands.Commands; CommandsList.SelectedItem = _commands.SelectedCommand; }
