@@ -87,7 +87,8 @@ public sealed class MainActivity : Activity
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
         catch (CompanionAuthenticationRequiredException)
         {
-            await ClearSessionAsync();
+            try { await ClearSessionAsync(); }
+            catch { _status.Text = "Local session cleanup failed. Restart the app before signing in again."; return; }
             _status.Text = "Authorization expired. Sign in again.";
         }
         catch (Exception ex)
@@ -175,10 +176,14 @@ public sealed class MainActivity : Activity
         _http?.Dispose();
         _http = null;
         _history.Text = string.Empty;
-        using var editor = Settings.Edit() ?? throw new IOException("Unable to edit agent settings.");
-        editor.Remove(EndpointKey);
-        if (!editor.Commit()) throw new IOException("Unable to clear agent settings.");
-        await _session.SignOutAsync(CancellationToken.None);
+        // Clear both values even if one of the persistence operations fails.
+        try { await _session.SignOutAsync(CancellationToken.None); }
+        finally
+        {
+            using var editor = Settings.Edit() ?? throw new IOException("Unable to edit agent settings.");
+            editor.Remove(EndpointKey);
+            if (!editor.Commit()) throw new IOException("Unable to clear agent settings.");
+        }
     }
 
     private async Task SignOutAsync(CancellationToken token)

@@ -46,6 +46,14 @@ This north-star workflow takes precedence over isolated visual polish and second
 
 ---
 
+## Current acceptance recovery — 2026-12-01
+
+The acceptance recovery cycle targets the user's observed Windows defects, not commit counts. UTF-8 Git process decoding, Desktop FTP/FTPS routing, protected FTP credentials and draft connection testing, read-only branch history, adaptive workbench panes, and a native ConPTY process adapter are implemented on the foundation branch. Android platform host has been aligned with its actual API/session interfaces and can render agent-authorized repository/profile/history responses.
+
+Verification remains separate from implementation: Git CLI UTF-8 and branch-history scenarios passed in an isolated local Git repository. The .NET SDK, Android workload, Windows runtime, and live hosting credentials are not available in the development container; CI is unavailable. The new Windows and Android builds, automated .NET regression suites, live cPanel transfer, and full native terminal interaction are **UNTESTED**. See [acceptance recovery checkpoint](superpowers/plans/2026-12-01-workbench-acceptance-recovery.md). A full VT screen emulator and Android agent-provided file selection remain active work.
+
+---
+
 ## Status Labels
 
 ### Core Baseline

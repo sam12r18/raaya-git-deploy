@@ -133,3 +133,34 @@ Git for Windows را نصب کنید و PowerShell/Terminal را دوباره ب
 ### برنامه build می‌شود ولی باز نمی‌شود
 
 برنامه را یک بار از PowerShell با `dotnet run` اجرا کنید تا exception یا startup error در خروجی قابل مشاهده باشد و همان خروجی کامل را برای بررسی نگه دارید.
+
+## 8. پذیرش نسخه اصلاحی Desktop و Android
+
+نسخه اجرایی Windows همان `src/RaayaGitDeploy.App/RaayaGitDeploy.App.csproj` است. در صورت قطع CI، از ریشه repository:
+
+```powershell
+dotnet restore RaayaGitDeploy.slnx
+dotnet build RaayaGitDeploy.slnx -c Release --no-restore
+dotnet test RaayaGitDeploy.slnx -c Release --no-build
+dotnet run --project .\src\RaayaGitDeploy.App\RaayaGitDeploy.App.csproj -c Release
+```
+
+برای Android، جدا از solution اصلی:
+
+```powershell
+dotnet workload restore .\src\RaayaGitDeploy.Android\RaayaGitDeploy.Android.csproj
+dotnet build .\src\RaayaGitDeploy.Android\RaayaGitDeploy.Android.csproj -c Release -p:AndroidPackageFormats=apk
+Get-ChildItem .\src\RaayaGitDeploy.Android\bin\Release -Recurse -Filter *-Signed.apk | Select-Object FullName
+```
+
+APK امضاشده را روی دستگاه آزمایشی نصب کنید. ورود Android به HTTPS agent فعال و توکن مجاز نیاز دارد؛ بدون Agent واقعی، صرف ساخت APK تأیید عملکرد شبکه نیست.
+
+### cPanel
+
+در FTP Accounts / Configure FTP Client هاست، نام کامل کاربری و پورت واقعی را بررسی کنید. در برنامه New را بزنید، FTPS (explicit TLS، معمولاً 21) را انتخاب کنید، نام هاست بدون http/https، نام کاربری کامل FTP، رمز و Remote root را وارد کنید. برای FTP account محدودشده به public_html ممکن است root برابر / باشد؛ برای حسابی که public_html را در فهرست می‌بیند ممکن است /public_html صحیح باشد. Test Connection قبل از Save نیز قابل اجرا است؛ سپس پروفایل را Save کنید. اطلاعات FTP قبلی که به اشتباه به‌عنوان reference خام ثبت شده‌اند باید با رمز جدید و ذخیره امن جایگزین شوند. اعتبار TLS را غیرفعال نکنید و رمز را در گزارش خطا منتشر نکنید.
+
+ابتدا فقط روی هاست یا مسیر آزمایشی، یک فایل کوچک اضافه/ویرایش کنید و Dry Run، Deploy، History و سناریوی حذف را بررسی کنید. هیچ استقرار production قبل از پذیرش انجام نشود.
+
+### ترمینال
+
+آداپتور native ConPTY اکنون جایگزین stdio تعاملی شده است. سطح فعلی یک transcript محدود و قابل خواندن با ورودی خطی است؛ برای برنامه‌های تمام‌صفحه، رنگ/رندر کامل VT، حالت مخفی ورودی رمز و ویرایش خط در خود terminal هنوز emulator کامل لازم است. روی Windows اجرای git status، echo متن فارسی، Ctrl+C روی دستور طولانی، resize، توقف/راه‌اندازی مجدد و تغییر repository را آزمایش کنید.

@@ -242,6 +242,7 @@ public sealed partial class RepositoryWorkspacePage : Page
         if (!BeginServerOperation()) return;
         try
         {
+            var previousReference = _deployment.Servers.SelectedProfile?.KeyReference;
             var draft = ReadServerDraft();
             if (draft.Transport != ServerTransportKind.Sftp)
             {
@@ -253,6 +254,13 @@ public sealed partial class RepositoryWorkspacePage : Page
             await _deployment.Servers.SaveAsync(draft, CancellationToken.None);
             PopulateServerEditor(_deployment.Servers.SelectedProfile);
             ServerConnectionStatus.Text = "Profile saved. Test Connection verifies the account and remote root.";
+            if (previousReference is not null && previousReference != draft.KeyReference &&
+                !_deployment.Servers.Profiles.Any(profile => profile.KeyReference == previousReference))
+            {
+                try { _ftpCredentials.Delete(previousReference); }
+                catch (IOException) { ServerConnectionStatus.Text += " An unused encrypted credential could not be removed."; }
+                catch (UnauthorizedAccessException) { ServerConnectionStatus.Text += " An unused encrypted credential could not be removed."; }
+            }
         }
         catch (Exception ex) { ServerConnectionStatus.Text = "Profile was not saved or could not be reloaded."; ShowError(ex.Message); }
         finally { EndServerOperation(); }

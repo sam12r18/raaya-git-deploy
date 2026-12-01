@@ -135,8 +135,8 @@ public sealed class CompanionDeploymentWorkflow
         var preview = Preview ?? throw new InvalidOperationException("Run and review Dry Run before deployment.");
         var repository = SelectedRepository ?? throw new InvalidOperationException("Select a repository before deployment.");
         var profile = SelectedProfile ?? throw new InvalidOperationException("Select a deployment profile before deployment.");
-        if (profile.RequiresConfirmation && !confirmed)
-            throw new InvalidOperationException("This deployment profile requires explicit confirmation.");
+        if (!confirmed)
+            throw new InvalidOperationException("Mobile deployment requires explicit confirmation of the reviewed preview.");
 
         SetActivity(CompanionDeploymentActivityState.Loading, "Starting deployment...");
         try

@@ -53,7 +53,8 @@ public sealed class WindowsConPtyProcessAdapter : ITerminalProcessAdapter
             _output = new FileStream(readOutput, FileAccess.Read, 4096, isAsync: false);
             readOutput = null;
             // Keep draining the output pipe before starting/closing a pseudoconsole.
-            _readTask = Task.Run(() => ReadOutput(_output!));
+            var outputStream = _output;
+            _readTask = Task.Run(() => ReadOutput(outputStream));
 
             nuint size = 0;
             _ = InitializeProcThreadAttributeList(IntPtr.Zero, 1, 0, ref size);

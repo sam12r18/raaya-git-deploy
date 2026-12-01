@@ -27,8 +27,13 @@ public sealed class DesktopFtpCredentialStore(string directory) : IFtpCredential
         {
             var protectedBytes = ProtectedData.Protect(plaintext, null, DataProtectionScope.CurrentUser);
             // New immutable references mean a failed profile save cannot overwrite an existing credential.
-            await using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
-            await stream.WriteAsync(protectedBytes, cancellationToken);
+            var temp = path + ".tmp";
+            try
+            {
+                await File.WriteAllBytesAsync(temp, protectedBytes, cancellationToken);
+                File.Move(temp, path, overwrite: false);
+            }
+            finally { File.Delete(temp); }
         }
         finally { CryptographicOperations.ZeroMemory(plaintext); }
     }

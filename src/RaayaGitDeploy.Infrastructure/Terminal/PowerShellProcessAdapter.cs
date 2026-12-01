@@ -68,10 +68,10 @@ public sealed class PowerShellProcessAdapter : ITerminalProcessAdapter
         if (process is null || process.HasExited) return;
         try
         {
-            await process.StandardInput.WriteLineAsync("exit".AsMemory(), cancellationToken).ConfigureAwait(false);
-            await process.StandardInput.FlushAsync(cancellationToken).ConfigureAwait(false);
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeout.CancelAfter(TimeSpan.FromSeconds(3));
+            await process.StandardInput.WriteLineAsync("exit".AsMemory(), timeout.Token).ConfigureAwait(false);
+            await process.StandardInput.FlushAsync(timeout.Token).ConfigureAwait(false);
             await process.WaitForExitAsync(timeout.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
