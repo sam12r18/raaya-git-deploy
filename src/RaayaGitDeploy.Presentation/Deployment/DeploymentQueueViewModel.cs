@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using RaayaGitDeploy.Core.Deployment;
+using RaayaGitDeploy.Core.Git;
 
 namespace RaayaGitDeploy.Presentation.Deployment;
 
@@ -11,6 +12,64 @@ public sealed class DeploymentQueueViewModel
     public long Version { get; private set; }
 
     public void AddGitSelection(string localPath) => Add(localPath, DeploymentQueueSource.GitSelection);
+
+    /// <summary>Convert an actual reviewed Git selection without losing delete/rename provenance.</summary>
+    public void AddGitChanges(string repositoryRoot, IEnumerable<GitChange> changes)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(repositoryRoot);
+        ArgumentNullException.ThrowIfNull(changes);
+        var root = Path.GetFullPath(repositoryRoot);
+        var comparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+        string FullPath(string relativePath)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(relativePath);
+            if (Path.IsPathRooted(relativePath)) throw new InvalidOperationException("Git change paths must be repository-relative.");
+            var full = Path.GetFullPath(Path.Combine(root, relativePath));
+            var relative = Path.GetRelativePath(root, full);
+            if (relative == "." || relative == ".." || Path.IsPathRooted(relative) ||
+                relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+                throw new InvalidOperationException("Git change path is outside the repository.");
+            return full;
+        }
+
+        // Validate the entire selection before mutating the queue.
+        var pending = new List<DeploymentQueueItem>();
+        foreach (var change in changes)
+        {
+            switch (change.Kind)
+            {
+                case GitChangeKind.Conflicted:
+                    throw new InvalidOperationException($"Resolve the Git conflict before deployment: {change.Path}");
+                case GitChangeKind.Renamed:
+                    if (string.IsNullOrWhiteSpace(change.OriginalPath))
+                        throw new InvalidOperationException("Renamed file is missing its original path.");
+                    pending.Add(new DeploymentQueueItem(FullPath(change.OriginalPath), DeploymentQueueSource.GitSelection, Action: DeploymentQueueAction.Delete));
+                    pending.Add(new DeploymentQueueItem(FullPath(change.Path), DeploymentQueueSource.GitSelection));
+                    break;
+                case GitChangeKind.Deleted:
+                    pending.Add(new DeploymentQueueItem(FullPath(change.Path), DeploymentQueueSource.GitSelection, Action: DeploymentQueueAction.Delete));
+                    break;
+                default:
+                    pending.Add(new DeploymentQueueItem(FullPath(change.Path), DeploymentQueueSource.GitSelection));
+                    break;
+            }
+        }
+
+        var planned = _items.ToDictionary(item => Path.GetFullPath(item.LocalPath, root), item => item.Action, comparer);
+        var additions = new List<DeploymentQueueItem>();
+        foreach (var item in pending)
+        {
+            if (planned.TryGetValue(item.LocalPath, out var previous))
+            {
+                if (previous != item.Action) throw new InvalidOperationException("The selected changes would both upload and delete the same path. Clear the queue and review the current changes.");
+                continue;
+            }
+            planned.Add(item.LocalPath, item.Action);
+            additions.Add(item);
+        }
+        foreach (var item in additions) _items.Add(item);
+        if (additions.Count > 0) Version++;
+    }
 
     public void AddFile(string localPath) => Add(localPath, DeploymentQueueSource.ManualFile);
 

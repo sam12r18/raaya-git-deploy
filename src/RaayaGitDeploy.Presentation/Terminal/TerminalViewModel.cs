@@ -82,17 +82,16 @@ public sealed class TerminalViewModel : IAsyncDisposable
         return _session.ResizeAsync(columns, rows, cancellationToken);
     }
 
-    public string DrainPendingOutput()
+    public bool TryTakeOutputSnapshot(out string output)
     {
         lock (_outputGate)
         {
-            if (!_outputChanged) return string.Empty;
+            output = Output;
+            if (!_outputChanged) return false;
             _outputChanged = false;
-            return Output.Length == 0 ? "\r" : Output;
+            return true;
         }
     }
-
-    public string GetOutputSnapshot() { lock (_outputGate) return Output; }
 
     public void ClearOutput() => ResetOutput();
 

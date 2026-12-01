@@ -23,8 +23,9 @@ public sealed class ServersViewModel
     public Task LoadAsync(CancellationToken cancellationToken) =>
         RunAsync("Loading server profiles...", async () =>
         {
+            var selectedId = SelectedProfile?.Id;
             Profiles = await _store.LoadAsync(cancellationToken);
-            SelectedProfile = Profiles.FirstOrDefault();
+            SelectedProfile = Profiles.FirstOrDefault(profile => profile.Id == selectedId) ?? Profiles.FirstOrDefault();
             StatusMessage = Profiles.Count == 0
                 ? "No server profiles yet. Add a profile before creating a deployment queue."
                 : $"Loaded {Profiles.Count} server profile(s).";

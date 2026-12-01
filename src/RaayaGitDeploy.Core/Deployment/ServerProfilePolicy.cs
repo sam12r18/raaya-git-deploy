@@ -34,6 +34,10 @@ public static class ServerProfilePolicy
         if (Uri.CheckHostName(host.Trim()) == UriHostNameType.Unknown)
             throw new ArgumentException("Enter a host name or IP address without a URL scheme, path, or port.", nameof(host));
 
+        var root = remoteRoot.Trim().Replace('\\', '/');
+        if (!root.StartsWith("/", StringComparison.Ordinal) || root.Split('/', StringSplitOptions.RemoveEmptyEntries).Any(segment => segment is "." or ".."))
+            throw new ArgumentException("Remote root must be an absolute path visible to the FTP/SSH account, for example / or /public_html.", nameof(remoteRoot));
+
         var resolvedPort = port ?? DefaultPort(transport);
         if (resolvedPort is < 1 or > 65535) throw new ArgumentOutOfRangeException(nameof(port), "Port must be between 1 and 65535.");
 
@@ -47,7 +51,7 @@ public static class ServerProfilePolicy
             host.Trim(),
             resolvedPort,
             username.Trim(),
-            remoteRoot.Trim(),
+            root,
             authenticationMode,
             credentialReference.Trim(),
             transport);

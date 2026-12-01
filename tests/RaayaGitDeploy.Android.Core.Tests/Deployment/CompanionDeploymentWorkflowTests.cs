@@ -181,6 +181,21 @@ public sealed class CompanionDeploymentWorkflowTests
         Assert.Equal(CompanionDeploymentActivityState.Running, workflow.ActivityState);
     }
 
+    [Fact]
+    public async Task Selecting_a_repository_with_failed_profile_load_clears_previous_scope()
+    {
+        var api = new FakeApi();
+        var workflow = new CompanionDeploymentWorkflow(api);
+        await PrepareAsync(workflow);
+        await workflow.DryRunAsync(["src/app.cs"], TestContext.Current.CancellationToken);
+        api.FailProfileLoad = true;
+        await Assert.ThrowsAsync<HttpRequestException>(() => workflow.SelectRepositoryAsync("repo-1", TestContext.Current.CancellationToken));
+        Assert.Null(workflow.SelectedRepository);
+        Assert.Null(workflow.SelectedProfile);
+        Assert.Null(workflow.Preview);
+        Assert.Empty(workflow.Profiles);
+    }
+
     private static async Task PrepareAsync(CompanionDeploymentWorkflow workflow)
     {
         await workflow.LoadRepositoriesAsync(TestContext.Current.CancellationToken);
@@ -196,6 +211,7 @@ public sealed class CompanionDeploymentWorkflowTests
         public int StartCalls { get; private set; }
         public int GetDeploymentCalls { get; private set; }
         public bool KeepRunning { get; init; }
+        public bool FailProfileLoad { get; set; }
         public bool ReturnForeignHistory { get; init; }
         public bool ReturnForeignStartRun { get; init; }
         public bool ReturnForeignStartProfile { get; init; }
@@ -208,7 +224,9 @@ public sealed class CompanionDeploymentWorkflowTests
             Task.FromResult<IReadOnlyList<CompanionRepository>>([new("repo-1", "Repo", "main", "abc123", true)]);
 
         public Task<IReadOnlyList<CompanionDeploymentProfile>> GetProfilesAsync(string repositoryId, CancellationToken cancellationToken) =>
-            Task.FromResult<IReadOnlyList<CompanionDeploymentProfile>>([new("prod", "Production", "production", true)]);
+            FailProfileLoad
+                ? Task.FromException<IReadOnlyList<CompanionDeploymentProfile>>(new HttpRequestException("profiles unavailable"))
+                : Task.FromResult<IReadOnlyList<CompanionDeploymentProfile>>([new("prod", "Production", "production", true)]);
 
         public Task<IReadOnlyList<CompanionDeploymentRun>> GetDeploymentHistoryAsync(string repositoryId, CancellationToken cancellationToken)
         {

@@ -7,7 +7,7 @@ namespace RaayaGitDeploy.App.Views;
 
 internal static class DeploymentConfirmationDialogFactory
 {
-    public static ContentDialog Create(XamlRoot xamlRoot, DeploymentReviewSnapshot review)
+    public static ContentDialog Create(XamlRoot xamlRoot, DeploymentReviewSnapshot review, bool plainFtp = false)
     {
         ArgumentNullException.ThrowIfNull(xamlRoot);
         ArgumentNullException.ThrowIfNull(review);
@@ -22,6 +22,9 @@ internal static class DeploymentConfirmationDialogFactory
         };
 
         var content = new StackPanel { Spacing = 10 };
+        if (plainFtp)
+            content.Children.Add(new InfoBar { IsOpen = true, IsClosable = false, Severity = InfoBarSeverity.Warning,
+                Title = "Unencrypted FTP", Message = "This server uses plain FTP. Password and deployment data are not encrypted in transit. Prefer FTPS." });
         if (confirmation.IsDestructive)
         {
             content.Children.Add(new InfoBar

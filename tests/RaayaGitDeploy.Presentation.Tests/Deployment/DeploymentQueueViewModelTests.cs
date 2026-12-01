@@ -1,4 +1,5 @@
 using RaayaGitDeploy.Core.Deployment;
+using RaayaGitDeploy.Core.Git;
 using RaayaGitDeploy.Presentation.Deployment;
 
 namespace RaayaGitDeploy.Presentation.Tests.Deployment;
@@ -38,6 +39,34 @@ public sealed class DeploymentQueueViewModelTests
 
         viewModel.Clear();
         Assert.Empty(viewModel.Items);
+    }
+
+    [Fact]
+    public void GitSelection_preserves_delete_and_rename_operations()
+    {
+        var queue = new DeploymentQueueViewModel();
+        var root = Path.GetFullPath(Path.Combine(Path.GetTempPath(), "rgd-repo"));
+        queue.AddGitChanges(root, [
+            new GitChange("deleted.txt", GitChangeKind.Deleted),
+            new GitChange("new.txt", GitChangeKind.Renamed, "old.txt")
+        ]);
+        var plan = new DeploymentPlanner().Plan(root, "/public_html", queue.Items, dryRun: true);
+        Assert.Collection(plan.Operations,
+            op => { Assert.Equal(DeploymentOperationKind.Delete, op.Kind); Assert.Equal("/public_html/deleted.txt", op.RemotePath); },
+            op => { Assert.Equal(DeploymentOperationKind.Delete, op.Kind); Assert.Equal("/public_html/old.txt", op.RemotePath); },
+            op => { Assert.Equal(DeploymentOperationKind.Upload, op.Kind); Assert.Equal("/public_html/new.txt", op.RemotePath); });
+    }
+
+    [Fact]
+    public void Invalid_git_selection_does_not_partially_change_queue()
+    {
+        var queue = new DeploymentQueueViewModel();
+        var root = Path.GetTempPath();
+        Assert.Throws<InvalidOperationException>(() => queue.AddGitChanges(root, [
+            new GitChange("good.txt", GitChangeKind.Added),
+            new GitChange("conflict.txt", GitChangeKind.Conflicted)
+        ]));
+        Assert.Empty(queue.Items);
     }
 
     [Fact]

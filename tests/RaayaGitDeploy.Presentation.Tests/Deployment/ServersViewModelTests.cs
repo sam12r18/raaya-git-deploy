@@ -21,6 +21,18 @@ public sealed class ServersViewModelTests
     }
 
     [Fact]
+    public async Task Reload_preserves_the_explicitly_selected_target()
+    {
+        var first = Profile("first", "First");
+        var second = Profile("second", "Second");
+        var sut = new ServersViewModel(new FakeStore(first, second), new FakeTransport());
+        await sut.LoadAsync(CancellationToken.None);
+        sut.SelectedProfile = second;
+        await sut.LoadAsync(CancellationToken.None);
+        Assert.Equal(second, sut.SelectedProfile);
+    }
+
+    [Fact]
     public async Task Save_upserts_profile_and_refreshes_selection()
     {
         var store = new FakeStore();

@@ -91,14 +91,35 @@ public sealed partial class RepositoryWorkspacePage : Page
             ServersList.SelectedItem = _deployment.Servers.SelectedProfile;
         }
         finally { _refreshingServerList = false; }
-        DryRunList.ItemsSource = _deployment.PreviewPlan?.Operations;
+        var review = _deployment.PreviewReview;
+        DryRunList.ItemsSource = review?.Operations;
+        DryRunSummaryText.Text = review is null
+            ? "Run Dry Run to review the exact remote operations."
+            : $"{review.ServerProfileName} • {review.RemoteRoot} • {review.UploadCount} upload(s), {review.DeleteCount} delete(s)";
+        DestructiveDryRunInfo.IsOpen = review?.RequiresExplicitConfirmation == true;
+        DeployTargetText.Text = _deployment.Servers.SelectedProfile is { } target
+            ? $"Target: {target.DisplayName} • {target.Transport} • {target.Host}:{target.Port} • {target.RemoteRoot}"
+            : "No deployment target selected. Choose a server in Servers.";
         DeployButton.IsEnabled = _deployment.CanDeploy && !_serverFormBusy;
         DeployReadinessText.Text = _deployment.ReviewStatusMessage;
     }
     private void RefreshHistorySurface() { HistoryList.ItemsSource = null; HistoryList.ItemsSource = _deployment.History; if (_deployment.History.Count > 0) HistoryList.SelectedIndex = 0; }
-    private void DeployAddSelectedChange_Click(object sender, RoutedEventArgs e) { try { if (ChangesList.SelectedItem is not ChangeItemViewModel change) throw new InvalidOperationException("Select a changed file first."); if (string.IsNullOrWhiteSpace(ViewModel.RepositoryPath)) throw new InvalidOperationException("Open a repository first."); _deployment.Queue.AddGitSelection(Path.Combine(ViewModel.RepositoryPath, change.Path)); RefreshDeploymentSurface(); } catch (Exception ex) { ShowError(ex.Message); } }
-    private void DeployClear_Click(object sender, RoutedEventArgs e) { _deployment.Queue.Clear(); RefreshDeploymentSurface(); }
-    private void DryRun_Click(object sender, RoutedEventArgs e) { try { if (string.IsNullOrWhiteSpace(ViewModel.RepositoryPath)) throw new InvalidOperationException("Open a repository first."); _deployment.RefreshDryRunPreview(ViewModel.RepositoryPath); DeployResultText.Text = "Dry Run ready. Review the mapping before Deploy."; RefreshDeploymentSurface(); } catch (Exception ex) { ShowError(ex.Message); } }
+    private void DeployAddSelectedChange_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            if (_deployment.IsExecuting || _serverFormBusy) throw new InvalidOperationException("Wait for the current deployment/server operation.");
+            if (string.IsNullOrWhiteSpace(ViewModel.RepositoryPath)) throw new InvalidOperationException("Open a repository first.");
+            var selected = ChangesList.SelectedItems.OfType<ChangeItemViewModel>().ToArray();
+            if (selected.Length == 0) throw new InvalidOperationException("Select one or more changed files first.");
+            _deployment.Queue.AddGitChanges(ViewModel.RepositoryPath, selected.Select(change => new GitChange(change.Path, change.Kind, change.OriginalPath)));
+            GitMutationStatus.Text = $"Deployment queue contains {_deployment.Queue.Items.Count} operation(s).";
+            RefreshDeploymentSurface();
+        }
+        catch (Exception ex) { ShowError(ex.Message); }
+    }
+    private void DeployClear_Click(object sender, RoutedEventArgs e) { if (_deployment.IsExecuting || _serverFormBusy) return; _deployment.Queue.Clear(); RefreshDeploymentSurface(); }
+    private void DryRun_Click(object sender, RoutedEventArgs e) { try { if (_deployment.IsExecuting || _serverFormBusy) return; if (string.IsNullOrWhiteSpace(ViewModel.RepositoryPath)) throw new InvalidOperationException("Open a repository first."); _deployment.RefreshDryRunPreview(ViewModel.RepositoryPath); DeployResultText.Text = "Dry Run ready. Review the mapping before Deploy."; RefreshDeploymentSurface(); } catch (Exception ex) { ShowError(ex.Message); } }
     private async void Deploy_Click(object sender, RoutedEventArgs e)
     {
         try
@@ -106,8 +127,9 @@ public sealed partial class RepositoryWorkspacePage : Page
             if (string.IsNullOrWhiteSpace(ViewModel.RepositoryPath)) throw new InvalidOperationException("Open a repository first.");
             if (_deployment.PreviewPlan is null) throw new InvalidOperationException("Run Dry Run before deployment.");
             var review = _deployment.PreviewReview ?? throw new InvalidOperationException("Dry Run review is missing or stale. Run Dry Run again before deployment.");
-            var dialog = DeploymentConfirmationDialogFactory.Create(XamlRoot, review);
+            var dialog = DeploymentConfirmationDialogFactory.Create(XamlRoot, review, _deployment.Servers.SelectedProfile?.Transport == ServerTransportKind.Ftp);
             if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+            DeployButton.IsEnabled = false;
             DeployResultText.Text = "Deployment in progress...";
             var result = await _deployment.ExecuteAsync(ViewModel.RepositoryPath, CancellationToken.None);
             var failed = result.Items.Count(item => item.Status == DeploymentItemStatus.Failed);
@@ -116,6 +138,7 @@ public sealed partial class RepositoryWorkspacePage : Page
             await LoadHistoryAsync();
         }
         catch (Exception ex) { DeployResultText.Text = "Deployment failed before completion. Correct the error and run Dry Run again before retrying."; ShowError(ex.Message); }
+        finally { RefreshDeploymentSurface(); }
     }
     private async void HistoryRefresh_Click(object sender, RoutedEventArgs e) => await LoadHistoryAsync();
     private void HistoryList_SelectionChanged(object sender, SelectionChangedEventArgs e) { HistoryDetailsList.ItemsSource = (HistoryList.SelectedItem as DeploymentHistoryEntry)?.Items; }
@@ -336,11 +359,10 @@ public sealed partial class RepositoryWorkspacePage : Page
     private void RefreshTerminalSurface()
     {
         if (TerminalOutput is null) return;
-        var pendingOutput = _terminal.DrainPendingOutput();
-        if (!string.IsNullOrEmpty(pendingOutput))
+        if (_terminal.TryTakeOutputSnapshot(out var output))
         {
             var followOutput = TerminalScrollViewer.ScrollableHeight - TerminalScrollViewer.VerticalOffset < 24;
-            TerminalOutput.Text = _terminal.GetOutputSnapshot();
+            TerminalOutput.Text = output;
             if (followOutput) TerminalScrollViewer.ChangeView(null, TerminalScrollViewer.ScrollableHeight, null, disableAnimation: true);
         }
         TerminalState.Text = _terminal.IsRunning ? "Running" : _terminal.ExitCode is int code ? $"Exited ({code})" : "Stopped";

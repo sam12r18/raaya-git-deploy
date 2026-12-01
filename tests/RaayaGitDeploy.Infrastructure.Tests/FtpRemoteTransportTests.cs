@@ -19,6 +19,7 @@ public sealed class FtpRemoteTransportTests
         Assert.Equal("example.test", adapter.Host);
         Assert.Equal(21, adapter.Port);
         Assert.True(adapter.Disposed);
+        Assert.Equal("/public_html", adapter.ListedPath);
     }
 
     [Fact]
@@ -124,6 +125,7 @@ public sealed class FtpRemoteTransportTests
         public FtpCredential? Credential { get; private set; }
         public (string Local, string Remote)? Upload { get; private set; }
         public Exception? ConnectException { get; init; }
+        public string? ListedPath { get; private set; }
 
         public Task ConnectAsync(string host, int port, FtpCredential credential, bool useTls, CancellationToken cancellationToken)
         {
@@ -140,8 +142,11 @@ public sealed class FtpRemoteTransportTests
             return Task.CompletedTask;
         }
 
-        public Task<IReadOnlyList<string>> ListAsync(string remotePath, CancellationToken cancellationToken) =>
-            Task.FromResult<IReadOnlyList<string>>(Array.Empty<string>());
+        public Task<IReadOnlyList<string>> ListAsync(string remotePath, CancellationToken cancellationToken)
+        {
+            ListedPath = remotePath;
+            return Task.FromResult<IReadOnlyList<string>>(Array.Empty<string>());
+        }
 
         public Task UploadAsync(string localPath, string remotePath, CancellationToken cancellationToken)
         {
