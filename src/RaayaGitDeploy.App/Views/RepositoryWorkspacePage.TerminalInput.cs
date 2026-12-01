@@ -7,6 +7,8 @@ namespace RaayaGitDeploy.App.Views;
 public sealed partial class RepositoryWorkspacePage
 {
     private (int Columns, int Rows)? _lastTerminalSize;
+    private bool _terminalOperationBusy;
+    private const int MaxTerminalHistory = 100;
     private readonly List<string> _terminalInputHistory = [];
     private int _terminalInputHistoryIndex;
     private string _terminalInputDraft = string.Empty;
@@ -55,15 +57,24 @@ public sealed partial class RepositoryWorkspacePage
             return;
 
         e.Handled = true;
-        var command = TerminalInput.Text.Trim();
-        if (!string.IsNullOrWhiteSpace(command))
-        {
-            if (_terminalInputHistory.Count == 0 || !string.Equals(_terminalInputHistory[^1], command, StringComparison.Ordinal))
-                _terminalInputHistory.Add(command);
-            _terminalInputHistoryIndex = _terminalInputHistory.Count;
-            _terminalInputDraft = string.Empty;
-        }
         TerminalSend_Click(sender, e);
+    }
+
+    private void RememberTerminalCommand(string command)
+    {
+        if (!string.IsNullOrWhiteSpace(command) &&
+            (_terminalInputHistory.Count == 0 || !string.Equals(_terminalInputHistory[^1], command, StringComparison.Ordinal)))
+            _terminalInputHistory.Add(command);
+        if (_terminalInputHistory.Count > MaxTerminalHistory) _terminalInputHistory.RemoveAt(0);
+        _terminalInputHistoryIndex = _terminalInputHistory.Count;
+        _terminalInputDraft = string.Empty;
+    }
+
+    private void ResetTerminalHistory()
+    {
+        _terminalInputHistory.Clear();
+        _terminalInputHistoryIndex = 0;
+        _terminalInputDraft = string.Empty;
     }
 
     private void NavigateTerminalInputHistory(int delta)
@@ -85,23 +96,26 @@ public sealed partial class RepositoryWorkspacePage
         TerminalInput.SelectionStart = TerminalInput.Text.Length;
     }
 
-    private async void TerminalSurface_SizeChanged(object sender, SizeChangedEventArgs e)
+    private async void TerminalSurface_SizeChanged(object sender, SizeChangedEventArgs e) =>
+        await ResizeTerminalAsync(e.NewSize.Width, e.NewSize.Height);
+
+    private async Task ResizeTerminalAsync(double width, double height)
     {
-        if (!_terminal.IsRunning)
+        if (!_terminal.IsRunning || width <= 0 || height <= 0)
             return;
 
         // Consolas at 13px is roughly 8x17 device-independent pixels per cell.
         // Keep the estimate conservative so wrapping is stable while the pane is resized.
-        var columns = Math.Max(20, (int)Math.Floor(e.NewSize.Width / 8d));
-        var rows = Math.Max(5, (int)Math.Floor(e.NewSize.Height / 17d));
+        var columns = Math.Max(20, (int)Math.Floor(width / 8d));
+        var rows = Math.Max(5, (int)Math.Floor(height / 17d));
         var size = (Columns: columns, Rows: rows);
         if (_lastTerminalSize == size)
             return;
 
-        _lastTerminalSize = size;
         try
         {
             await _terminal.ResizeAsync(columns, rows, CancellationToken.None);
+            _lastTerminalSize = size;
         }
         catch (Exception ex)
         {

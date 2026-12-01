@@ -6,7 +6,9 @@ public sealed class TerminalViewModel : IAsyncDisposable
 {
     private readonly ITerminalSessionFactory _sessionFactory;
     private readonly object _outputGate = new();
-    private readonly Queue<string> _pendingOutput = new();
+    public const int MaxScrollbackCharacters = 250_000;
+    private readonly TerminalTranscript _transcript = new(MaxScrollbackCharacters);
+    private bool _outputChanged;
     private ITerminalSession? _session;
     private string? _repositoryPath;
 
@@ -84,12 +86,13 @@ public sealed class TerminalViewModel : IAsyncDisposable
     {
         lock (_outputGate)
         {
-            if (_pendingOutput.Count == 0) return string.Empty;
-            var chunks = _pendingOutput.ToArray();
-            _pendingOutput.Clear();
-            return string.Concat(chunks);
+            if (!_outputChanged) return string.Empty;
+            _outputChanged = false;
+            return Output.Length == 0 ? "\r" : Output;
         }
     }
+
+    public string GetOutputSnapshot() { lock (_outputGate) return Output; }
 
     public void ClearOutput() => ResetOutput();
 
@@ -118,8 +121,9 @@ public sealed class TerminalViewModel : IAsyncDisposable
     {
         lock (_outputGate)
         {
-            Output += text;
-            _pendingOutput.Enqueue(text);
+            _transcript.Append(text);
+            Output = _transcript.Text;
+            _outputChanged = true;
         }
     }
 
@@ -129,8 +133,9 @@ public sealed class TerminalViewModel : IAsyncDisposable
     {
         lock (_outputGate)
         {
+            _transcript.Clear();
             Output = string.Empty;
-            _pendingOutput.Clear();
+            _outputChanged = false;
         }
     }
 

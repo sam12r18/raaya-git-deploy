@@ -23,8 +23,10 @@ public sealed class ConPtyTerminalSession : ITerminalSession
         ThrowIfDisposed();
         if (State != TerminalSessionState.Created) throw new InvalidOperationException("Terminal session has already been started.");
         if (string.IsNullOrWhiteSpace(workingDirectory)) throw new ArgumentException("Working directory is required.", nameof(workingDirectory));
-        await _adapter.StartAsync(workingDirectory, cancellationToken).ConfigureAwait(false);
+        // A short-lived child may exit while StartAsync is returning.
         State = TerminalSessionState.Running;
+        try { await _adapter.StartAsync(workingDirectory, cancellationToken).ConfigureAwait(false); }
+        catch { State = TerminalSessionState.Exited; throw; }
     }
 
     public Task WriteAsync(string input, CancellationToken cancellationToken)

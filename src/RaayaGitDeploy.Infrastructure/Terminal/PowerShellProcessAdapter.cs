@@ -24,7 +24,7 @@ public sealed class PowerShellProcessAdapter : ITerminalProcessAdapter
         var startInfo = new ProcessStartInfo
         {
             FileName = "powershell.exe",
-            Arguments = "-NoLogo -NoExit -Command -",
+            Arguments = "-NoLogo -NoProfile -NonInteractive -Command -",
             WorkingDirectory = workingDirectory,
             UseShellExecute = false,
             RedirectStandardInput = true,
@@ -32,6 +32,7 @@ public sealed class PowerShellProcessAdapter : ITerminalProcessAdapter
             RedirectStandardError = true,
             CreateNoWindow = true
         };
+        startInfo.StandardInputEncoding = new System.Text.UTF8Encoding(false);
         startInfo.StandardOutputEncoding = System.Text.Encoding.UTF8;
         startInfo.StandardErrorEncoding = System.Text.Encoding.UTF8;
 
@@ -69,12 +70,15 @@ public sealed class PowerShellProcessAdapter : ITerminalProcessAdapter
         {
             await process.StandardInput.WriteLineAsync("exit".AsMemory(), cancellationToken).ConfigureAwait(false);
             await process.StandardInput.FlushAsync(cancellationToken).ConfigureAwait(false);
-            await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(TimeSpan.FromSeconds(3));
+            await process.WaitForExitAsync(timeout.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
             if (!process.HasExited) process.Kill(entireProcessTree: true);
-            throw;
+            await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
         }
     }
 

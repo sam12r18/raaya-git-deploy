@@ -23,11 +23,11 @@ public static class ServiceRegistration
         services.AddSingleton<IGitProcessRunner, GitProcessRunner>();
         services.AddSingleton<IGitRepositoryService, GitRepositoryService>();
         services.AddSingleton<IGitMutationService, GitMutationService>();
-        services.AddTransient<ITerminalProcessAdapter, PowerShellProcessAdapter>();
+        services.AddTransient<ITerminalProcessAdapter, WindowsConPtyProcessAdapter>();
         services.AddTransient<ITerminalSessionFactory>(provider => new ConPtyTerminalSessionFactory(() => provider.GetRequiredService<ITerminalProcessAdapter>()));
         services.AddTransient<TerminalViewModel>();
         services.AddSingleton<ISavedCommandStore>(_ => new JsonSavedCommandStore(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RaayaGitDeploy", "commands.json")));
-        services.AddTransient<ICommandExecutionService, TerminalCommandExecutionService>();
+        services.AddTransient<ICommandExecutionService>(_ => new TerminalCommandExecutionService(new ConPtyTerminalSessionFactory(() => new PowerShellProcessAdapter())));
         services.AddTransient<CommandsViewModel>();
 
         var appData = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RaayaGitDeploy");

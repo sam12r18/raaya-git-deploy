@@ -76,6 +76,23 @@ public sealed class TerminalViewModelTests
         Assert.Equal(7, sut.ExitCode);
     }
 
+    [Fact]
+    public async Task Output_is_bounded_and_control_sequences_do_not_leak_into_transcript()
+    {
+        var session = new FakeTerminalSession();
+        var sut = new TerminalViewModel(new FakeTerminalSessionFactory(session));
+        sut.SetRepository(@"C:\repo");
+        await sut.StartAsync(CancellationToken.None);
+        session.EmitOutput("\u001b[31");
+        session.EmitOutput("mفارسی\u001b[0m\r\n");
+        Assert.Contains("فارسی", sut.Output);
+        Assert.DoesNotContain("\u001b", sut.Output);
+        session.EmitOutput(new string('x', TerminalViewModel.MaxScrollbackCharacters + 100));
+        Assert.True(sut.Output.Length <= TerminalViewModel.MaxScrollbackCharacters);
+        sut.ClearOutput();
+        Assert.Equal(string.Empty, sut.Output);
+    }
+
     private sealed class FakeTerminalSessionFactory(ITerminalSession session) : ITerminalSessionFactory
     {
         public ITerminalSession Create() => session;
