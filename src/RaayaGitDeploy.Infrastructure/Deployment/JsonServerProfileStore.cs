@@ -84,6 +84,8 @@ public sealed class JsonServerProfileStore : IServerProfileStore
         _ = DeploymentPathMappings.Normalize(profile.PathMappings, profile.RemoteRoot);
         if (ServerProfilePolicy.NormalizeFtpsCertificateSha256(profile.FtpsCertificateSha256) is not null && profile.Transport != ServerTransportKind.Ftps)
             throw new InvalidDataException("A verified TLS certificate fingerprint is only valid for explicit FTPS.");
+        if (profile.FtpsCertificateAutoPinned && ServerProfilePolicy.NormalizeFtpsCertificateSha256(profile.FtpsCertificateSha256) is null)
+            throw new InvalidDataException("An automatic FTPS trust decision requires a certificate fingerprint.");
         var expectedAuthentication = profile.Transport == ServerTransportKind.Sftp
             ? ServerAuthenticationMode.SshKey
             : ServerAuthenticationMode.ExternalCredentialReference;

@@ -1,5 +1,4 @@
 using FluentFTP;
-using System.Security.Authentication;
 using System.Security.Cryptography;
 using RaayaGitDeploy.Core.Deployment;
 
@@ -8,11 +7,11 @@ namespace RaayaGitDeploy.Infrastructure.Deployment;
 /// <summary>
 /// FluentFTP-backed Desktop/agent adapter. FTPS is explicit TLS and certificate validation is fail-closed.
 /// </summary>
-public sealed class FluentFtpClientAdapter(string? verifiedCertificateSha256 = null) : IFtpClientAdapter
+public sealed class FluentFtpClientAdapter(string? verifiedCertificateSha256 = null, bool automaticPin = false) : IFtpClientAdapter
 {
     private AsyncFtpClient? _client;
     private readonly string? _verifiedCertificateSha256 = ServerProfilePolicy.NormalizeFtpsCertificateSha256(verifiedCertificateSha256);
-    private string? _certificateFailure;
+    private FtpsCertificateRejectedException? _certificateFailure;
 
     public async Task ConnectAsync(
         string host,
@@ -35,6 +34,7 @@ public sealed class FluentFtpClientAdapter(string? verifiedCertificateSha256 = n
         client.Config.DataConnectionType = FtpDataConnectionType.AutoPassive;
         client.Config.ValidateAnyCertificate = false;
         client.Config.DataConnectionEncryption = useTls;
+        client.Config.ValidateCertificateRevocation = useTls;
 
         if (useTls)
         {
@@ -43,22 +43,14 @@ public sealed class FluentFtpClientAdapter(string? verifiedCertificateSha256 = n
                 args.Accept = false;
                 try
                 {
-                    if (FtpsCertificateTrust.Accepts(args.Certificate, args.PolicyErrors, _verifiedCertificateSha256))
-                    {
-                        args.Accept = true;
-                        _certificateFailure = null;
-                        return;
-                    }
-
-                    var presented = args.Certificate?.GetCertHashString(HashAlgorithmName.SHA256) ?? "(no certificate)";
-                    _certificateFailure = $"FTPS rejected the certificate for {host}:{port}. TLS validation: {args.PolicyErrors}. Presented SHA-256: {presented}. " +
-                        (_verifiedCertificateSha256 is null
-                            ? "Use the hosting provider's certificate hostname, or independently verify this fingerprint before entering it in the target."
-                            : "The configured verified fingerprint or certificate validity check failed. Verify the replacement certificate before updating the target.");
+                    var assessment = FtpsCertificateTrust.Assess(host, port, args.Certificate, args.PolicyErrors,
+                        args.Chain?.ChainStatus.Select(status => status.Status).ToArray(), _verifiedCertificateSha256, automaticPin);
+                    args.Accept = assessment.Accepted;
+                    _certificateFailure = assessment.Accepted ? null : new FtpsCertificateRejectedException(host, port, assessment.Candidate);
                 }
                 catch (CryptographicException)
                 {
-                    _certificateFailure = $"FTPS could not read the certificate for {host}:{port}. Check the server certificate with your hosting provider.";
+                    _certificateFailure = new FtpsCertificateRejectedException(host, port, null);
                 }
             };
         }
@@ -72,7 +64,7 @@ public sealed class FluentFtpClientAdapter(string? verifiedCertificateSha256 = n
         {
             await client.DisposeAsync().ConfigureAwait(false);
             if (_certificateFailure is not null && ex is not OperationCanceledException)
-                throw new AuthenticationException(_certificateFailure, ex);
+                throw _certificateFailure;
             throw;
         }
     }
@@ -128,9 +120,9 @@ public sealed class FluentFtpClientAdapter(string? verifiedCertificateSha256 = n
         try { result = await action().ConfigureAwait(false); }
         catch (Exception ex) when (_certificateFailure is not null && ex is not OperationCanceledException)
         {
-            throw new AuthenticationException(_certificateFailure, ex);
+            throw _certificateFailure;
         }
-        if (_certificateFailure is not null) throw new AuthenticationException(_certificateFailure);
+        if (_certificateFailure is not null) throw _certificateFailure;
         return result;
     }
 

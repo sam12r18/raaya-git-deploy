@@ -42,7 +42,7 @@ public static class ServiceRegistration
         services.AddSingleton<IRemoteTransport>(provider =>
         {
             var sftp = new SftpRemoteTransport(profile => new SshNetSftpClientAdapter(profile), provider.GetRequiredService<IHostKeyVerifier>());
-            var ftp = new FtpRemoteTransport(profile => new FluentFtpClientAdapter(profile.FtpsCertificateSha256), provider.GetRequiredService<DesktopFtpCredentialStore>());
+            var ftp = new FtpRemoteTransport(profile => new FluentFtpClientAdapter(profile.FtpsCertificateSha256, profile.FtpsCertificateAutoPinned), provider.GetRequiredService<DesktopFtpCredentialStore>(), provider.GetRequiredService<IServerProfileStore>());
             return new RemoteTransportRouter(new Dictionary<ServerTransportKind, IRemoteTransport>
             {
                 [ServerTransportKind.Sftp] = sftp,

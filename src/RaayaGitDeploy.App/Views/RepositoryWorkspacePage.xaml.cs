@@ -6,6 +6,7 @@ using RaayaGitDeploy.Core.Commands;
 using RaayaGitDeploy.Core.Deployment;
 using RaayaGitDeploy.Core.Git;
 using RaayaGitDeploy.Core.Review;
+using RaayaGitDeploy.Infrastructure.Deployment;
 using RaayaGitDeploy.Presentation.Commands;
 using RaayaGitDeploy.Presentation.Deployment;
 using RaayaGitDeploy.Presentation.Terminal;
@@ -25,6 +26,7 @@ public sealed partial class RepositoryWorkspacePage : Page
     private bool _refreshingServerList;
     private bool _serverFormBusy;
     private bool _populatingServerEditor;
+    private ServerProfile? _automaticallyVerifiedFtpsDraft;
     private CancellationTokenSource? _stopDeployment;
     private bool _deployClickInProgress;
 
@@ -222,6 +224,7 @@ public sealed partial class RepositoryWorkspacePage : Page
 
     private void PopulateServerEditor(ServerProfile? profile)
     {
+        _automaticallyVerifiedFtpsDraft = null;
         _populatingServerEditor = true;
         try
         {
@@ -245,6 +248,7 @@ public sealed partial class RepositoryWorkspacePage : Page
     private void ServerTransport_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_populatingServerEditor) return;
+        _automaticallyVerifiedFtpsDraft = null;
         if (FtpsCertificatePin is not null) FtpsCertificatePin.Text = string.Empty;
         UpdateServerTransportFields(SelectedServerTransport, resetDefaultPort: true);
     }
@@ -253,6 +257,7 @@ public sealed partial class RepositoryWorkspacePage : Page
     {
         if (_populatingServerEditor) return;
         // A pin entered for a previous host, port or account must never carry over.
+        _automaticallyVerifiedFtpsDraft = null;
         if (FtpsCertificatePin is not null) FtpsCertificatePin.Text = string.Empty;
         UpdateSavedPasswordHint();
     }
@@ -297,6 +302,69 @@ public sealed partial class RepositoryWorkspacePage : Page
         PlainFtpWarning.IsOpen = transport == ServerTransportKind.Ftp;
         if (resetDefaultPort) ServerPort.Text = ServerProfilePolicy.DefaultPort(transport).ToString();
         UpdateSavedPasswordHint();
+        UpdateFtpsCertificateHint();
+    }
+
+    private void FtpsCertificatePin_TextChanged(object sender, TextChangedEventArgs e) => UpdateFtpsCertificateHint();
+
+    private void UpdateFtpsCertificateHint()
+    {
+        if (FtpsCertificateHint is null || FtpsCertificatePin is null || ServerTransport is null) return;
+        FtpsCertificateHint.Text = string.IsNullOrWhiteSpace(FtpsCertificatePin.Text)
+            ? "No fingerprint required. Test Connection checks the certificate automatically."
+            : "A certificate fingerprint is recorded for this target. It must match on every FTPS connection.";
+    }
+
+    private async Task RefreshSavedCertificateBeforeEditingAsync()
+    {
+        if (_deployment.Servers.SelectedProfile is not { } previous || previous.Transport != ServerTransportKind.Ftps)
+            return;
+
+        await _deployment.Servers.LoadAsync(CancellationToken.None);
+        if (_deployment.Servers.SelectedProfile is not { } latest || latest.Id != previous.Id ||
+            ServerTargetIdentity.Fingerprint(latest) != ServerTargetIdentity.Fingerprint(previous) ||
+            latest.KeyReference != previous.KeyReference)
+            throw new InvalidOperationException("The saved FTPS target changed. Reselect it before saving or testing.");
+
+        if (string.Equals(previous.FtpsCertificateSha256, latest.FtpsCertificateSha256, StringComparison.OrdinalIgnoreCase) &&
+            previous.FtpsCertificateAutoPinned == latest.FtpsCertificateAutoPinned)
+            return;
+
+        // A direct deployment can pin the target after this editor was populated.
+        // Never allow a stale empty field to overwrite the newly stored certificate.
+        if (previous.FtpsCertificateSha256 is null && latest.FtpsCertificateSha256 is not null &&
+            string.IsNullOrWhiteSpace(FtpsCertificatePin.Text) && MatchesSavedConnection(latest))
+        {
+            FtpsCertificatePin.Text = latest.FtpsCertificateSha256;
+            return;
+        }
+        throw new InvalidOperationException("The saved FTPS certificate changed. Reselect the target before saving or testing.");
+    }
+
+    private async Task RememberAutomaticFtpsPinAsync(ServerProfile draft, string pin)
+    {
+        // Preserve all unsaved edits; testing an existing target only updates the public
+        // certificate fingerprint of that exact saved connection, not its password or mapping.
+        if (_deployment.Servers.SelectedProfile is { } selected && selected.Id == draft.Id && MatchesSavedConnection(selected))
+        {
+            await _deployment.Servers.LoadAsync(CancellationToken.None);
+            if (_deployment.Servers.SelectedProfile is not { } latest || latest.Id != draft.Id || !MatchesSavedConnection(latest))
+                throw new InvalidOperationException("The saved FTPS target changed while testing. Review the target and test again.");
+            if (latest.FtpsCertificateSha256 is null)
+                await _deployment.Servers.SaveAsync(latest with { FtpsCertificateSha256 = pin, FtpsCertificateAutoPinned = true }, CancellationToken.None);
+            else if (!string.Equals(latest.FtpsCertificateSha256, pin, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("A different certificate is already saved for this FTPS target. Connection blocked.");
+            ServerConnectionStatus.Text = "FTPS connection succeeded. The server certificate was automatically saved for this exact target. Password and other target edits were not changed.";
+        }
+        else
+        {
+            // New/edited targets still use the ordinary Save target action. No
+            // manual certificate entry or trust confirmation is required.
+            ServerConnectionStatus.Text = "FTPS connection succeeded. Certificate recorded automatically; Save target will keep it together with your connection settings.";
+        }
+
+        FtpsCertificatePin.Text = pin;
+        _automaticallyVerifiedFtpsDraft = draft with { FtpsCertificateSha256 = pin, FtpsCertificateAutoPinned = true };
     }
 
     private async Task<bool> ConfirmNewFtpsPinAsync(ServerProfile draft)
@@ -305,14 +373,18 @@ public sealed partial class RepositoryWorkspacePage : Page
         var savedPin = _deployment.Servers.SelectedProfile is { } saved && MatchesSavedConnection(saved)
             ? saved.FtpsCertificateSha256 : null;
         if (string.Equals(savedPin, draft.FtpsCertificateSha256, StringComparison.OrdinalIgnoreCase)) return true;
+        if (_automaticallyVerifiedFtpsDraft is { } verified &&
+            ServerProfilePolicy.HasSameConnection(verified, draft.Host, draft.Port, draft.Username, draft.Transport) &&
+            string.Equals(verified.FtpsCertificateSha256, draft.FtpsCertificateSha256, StringComparison.OrdinalIgnoreCase))
+            return true;
         if (draft.FtpsCertificateSha256 is null)
         {
             var remove = new ContentDialog
             {
                 XamlRoot = XamlRoot,
                 Title = "Remove the verified FTPS fingerprint?",
-                Content = $"Target: {draft.Host}:{draft.Port}. This deliberately removes the saved pin and uses system certificate trust only. An invalid certificate will still be rejected.",
-                PrimaryButtonText = "Use system trust",
+                Content = $"Target: {draft.Host}:{draft.Port}. This deliberately removes the saved pin. The next valid-chain hostname-mismatch certificate may be recorded automatically on first use; untrusted or invalid certificates will still be rejected. Verify the replacement with your hosting provider before resetting.",
+                PrimaryButtonText = "Reset saved certificate",
                 CloseButtonText = "Cancel",
                 DefaultButton = ContentDialogButton.Close
             };
@@ -363,10 +435,17 @@ public sealed partial class RepositoryWorkspacePage : Page
                 : selected?.KeyReference ?? string.Empty;
         if (transport != ServerTransportKind.Sftp && string.IsNullOrEmpty(ServerPassword.Password) && !CanReuseSavedPassword())
             throw new InvalidOperationException("Enter the FTP account password to create a protected credential.");
+        var fingerprint = transport == ServerTransportKind.Ftps
+            ? ServerProfilePolicy.NormalizeFtpsCertificateSha256(FtpsCertificatePin.Text) : null;
+        var automaticPin = fingerprint is not null &&
+            ((selected is { FtpsCertificateAutoPinned: true } && MatchesSavedConnection(selected) &&
+              string.Equals(selected.FtpsCertificateSha256, fingerprint, StringComparison.OrdinalIgnoreCase)) ||
+             (_automaticallyVerifiedFtpsDraft is { } verified && MatchesSavedConnection(verified) &&
+              string.Equals(verified.FtpsCertificateSha256, fingerprint, StringComparison.OrdinalIgnoreCase)));
         return ServerProfilePolicy.Create(selected?.Id ?? Guid.NewGuid().ToString("N"),
             ServerName.Text, ServerHost.Text, port, ServerUsername.Text, ServerRemoteRoot.Text, reference, transport,
             DeploymentPathMappings.Parse(ServerMappings.Text, ServerRemoteRoot.Text),
-            transport == ServerTransportKind.Ftps ? FtpsCertificatePin.Text : null);
+            fingerprint, automaticPin);
     }
 
     private bool BeginServerOperation()
@@ -388,34 +467,41 @@ public sealed partial class RepositoryWorkspacePage : Page
         RefreshDeploymentSurface();
     }
 
+    private async Task PersistServerDraftAsync(ServerProfile draft, string password, string successMessage)
+    {
+        var previousReference = _deployment.Servers.SelectedProfile?.KeyReference;
+        if (draft.Transport != ServerTransportKind.Sftp)
+        {
+            if (!string.IsNullOrEmpty(password))
+                await _ftpCredentials.SaveAsync(draft, password, CancellationToken.None);
+            else
+                _ = await _ftpCredentials.ResolveAsync(draft, CancellationToken.None);
+        }
+        await _deployment.Servers.SaveAsync(draft, CancellationToken.None);
+        ClearBaselineInput();
+        PopulateServerEditor(_deployment.Servers.SelectedProfile);
+        ServerConnectionStatus.Text = successMessage;
+        if (previousReference is not null && previousReference != draft.KeyReference &&
+            !_deployment.Servers.Profiles.Any(profile => profile.KeyReference == previousReference))
+        {
+            try { _ftpCredentials.Delete(previousReference); }
+            catch (IOException) { ServerConnectionStatus.Text += " An unused encrypted credential could not be removed."; }
+            catch (UnauthorizedAccessException) { ServerConnectionStatus.Text += " An unused encrypted credential could not be removed."; }
+        }
+    }
+
     private async void ServerSave_Click(object sender, RoutedEventArgs e)
     {
         if (!BeginServerOperation()) return;
         try
         {
-            var previousReference = _deployment.Servers.SelectedProfile?.KeyReference;
+            await RefreshSavedCertificateBeforeEditingAsync();
             var draft = ReadServerDraft();
             if (!await ConfirmNewFtpsPinAsync(draft)) return;
-            if (draft.Transport != ServerTransportKind.Sftp)
-            {
-                if (!string.IsNullOrEmpty(ServerPassword.Password))
-                    await _ftpCredentials.SaveAsync(draft, ServerPassword.Password, CancellationToken.None);
-                else
-                    _ = await _ftpCredentials.ResolveAsync(draft, CancellationToken.None);
-            }
-            await _deployment.Servers.SaveAsync(draft, CancellationToken.None);
-            ClearBaselineInput();
-            PopulateServerEditor(_deployment.Servers.SelectedProfile);
-            ServerConnectionStatus.Text = draft.Transport == ServerTransportKind.Sftp
-                ? "Profile saved. Test Connection verifies the account and remote root."
-                : "Target and protected password saved. You do not need to type the password again. Test Connection verifies the account and remote root.";
-            if (previousReference is not null && previousReference != draft.KeyReference &&
-                !_deployment.Servers.Profiles.Any(profile => profile.KeyReference == previousReference))
-            {
-                try { _ftpCredentials.Delete(previousReference); }
-                catch (IOException) { ServerConnectionStatus.Text += " An unused encrypted credential could not be removed."; }
-                catch (UnauthorizedAccessException) { ServerConnectionStatus.Text += " An unused encrypted credential could not be removed."; }
-            }
+            await PersistServerDraftAsync(draft, ServerPassword.Password,
+                draft.Transport == ServerTransportKind.Sftp
+                    ? "Profile saved. Test Connection verifies the account and remote root."
+                    : "Target and protected password saved. You do not need to type the password again. Test Connection verifies the account and remote root.");
         }
         catch (Exception ex) { ServerConnectionStatus.Text = "Profile was not saved or could not be reloaded."; ShowError(ex.Message); }
         finally { EndServerOperation(); }
@@ -444,18 +530,56 @@ public sealed partial class RepositoryWorkspacePage : Page
         IDisposable? temporary = null;
         try
         {
+            await RefreshSavedCertificateBeforeEditingAsync();
             var draft = ReadServerDraft();
+            if (draft.Transport == ServerTransportKind.Ftps && draft.FtpsCertificateSha256 is null &&
+                _deployment.Servers.SelectedProfile is { FtpsCertificateSha256: not null } saved && MatchesSavedConnection(saved))
+            {
+                ServerConnectionStatus.Text = "Save target to deliberately reset the previous certificate before testing again.";
+                return;
+            }
             if (!await ConfirmNewFtpsPinAsync(draft)) return;
             if (draft.Transport == ServerTransportKind.Ftp)
             {
                 var confirm = new ContentDialog { XamlRoot = XamlRoot, Title = "Test unencrypted FTP?", Content = "Plain FTP transmits the account password without TLS. Prefer FTPS when available.", PrimaryButtonText = "Test FTP", CloseButtonText = "Cancel", DefaultButton = ContentDialogButton.Close };
                 if (await confirm.ShowAsync() != ContentDialogResult.Primary) return;
             }
-            if (draft.Transport != ServerTransportKind.Sftp && !string.IsNullOrEmpty(ServerPassword.Password))
-                temporary = _ftpCredentials.UseTemporary(draft, ServerPassword.Password);
+            var password = ServerPassword.Password;
+            if (draft.Transport != ServerTransportKind.Sftp && !string.IsNullOrEmpty(password))
+                temporary = _ftpCredentials.UseTemporary(draft, password);
             ServerConnectionStatus.Text = $"Testing {draft.Transport} connection to {draft.Host}:{draft.Port}...";
-            await _deployment.Servers.TestDraftConnectionAsync(draft, CancellationToken.None);
-            ServerConnectionStatus.Text = _deployment.Servers.StatusMessage ?? "Connection succeeded.";
+            try
+            {
+                await _deployment.Servers.TestDraftConnectionAsync(draft, CancellationToken.None);
+                ServerConnectionStatus.Text = _deployment.Servers.StatusMessage ?? "Connection succeeded.";
+                // A direct deployment may have automatically pinned the exact saved
+                // target since this editor was populated.
+                if (draft.Transport == ServerTransportKind.Ftps && draft.FtpsCertificateSha256 is null &&
+                    _deployment.Servers.SelectedProfile is { } selected && selected.Id == draft.Id && MatchesSavedConnection(selected))
+                {
+                    await _deployment.Servers.LoadAsync(CancellationToken.None);
+                    if (_deployment.Servers.SelectedProfile is { FtpsCertificateSha256: { } latestPin } latest &&
+                        latest.Id == draft.Id && MatchesSavedConnection(latest))
+                    {
+                        FtpsCertificatePin.Text = latestPin;
+                        ServerConnectionStatus.Text = "FTPS connection succeeded using the saved server certificate.";
+                    }
+                }
+            }
+            catch (FtpsCertificateRejectedException ex) when (draft.FtpsCertificateSha256 is null && ex.Candidate is { CanAutoPin: true })
+            {
+                var certificate = ex.Candidate!;
+                if (draft.Transport != ServerTransportKind.Ftps ||
+                    !string.Equals(certificate.Host, draft.Host, StringComparison.OrdinalIgnoreCase) || certificate.Port != draft.Port)
+                    throw;
+                // Only an otherwise normally trusted, currently valid certificate
+                // with a hostname mismatch is eligible. The first handshake refused
+                // it; retry now using this exact leaf and never trust a replacement.
+                var confirmedDraft = draft with { FtpsCertificateSha256 = certificate.Sha256, FtpsCertificateAutoPinned = true };
+                ServerConnectionStatus.Text = $"Verifying the first server certificate for {draft.Host}:{draft.Port}...";
+                await _deployment.Servers.TestDraftConnectionAsync(confirmedDraft, CancellationToken.None);
+                await RememberAutomaticFtpsPinAsync(draft, certificate.Sha256);
+            }
         }
         catch (Exception ex)
         {

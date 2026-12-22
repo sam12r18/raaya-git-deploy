@@ -36,17 +36,31 @@ public sealed class FtpRemoteTransport : IRemoteTransport
 {
     private readonly Func<ServerProfile, IFtpClientAdapter> _clientFactory;
     private readonly IFtpCredentialResolver _credentialResolver;
+    private readonly IServerProfileStore? _profileStore;
+    private readonly SemaphoreSlim _firstUseGate = new(1, 1);
 
     public FtpRemoteTransport(
         Func<ServerProfile, IFtpClientAdapter> clientFactory,
-        IFtpCredentialResolver credentialResolver)
+        IFtpCredentialResolver credentialResolver,
+        IServerProfileStore? profileStore = null)
     {
+        _profileStore = profileStore;
         _clientFactory = clientFactory ?? throw new ArgumentNullException(nameof(clientFactory));
         _credentialResolver = credentialResolver ?? throw new ArgumentNullException(nameof(credentialResolver));
     }
 
     public async Task TestConnectionAsync(ServerProfile profile, CancellationToken cancellationToken)
     {
+        // A stale editor must not accidentally re-enter first-use trust for an
+        // existing saved target that was pinned by an earlier deployment.
+        if (profile.Transport == ServerTransportKind.Ftps && profile.FtpsCertificateSha256 is null && _profileStore is not null)
+        {
+            var saved = (await _profileStore.LoadAsync(cancellationToken).ConfigureAwait(false))
+                .FirstOrDefault(candidate => candidate.Id == profile.Id &&
+                    ServerProfilePolicy.HasSameConnection(candidate, profile.Host, profile.Port, profile.Username, profile.Transport));
+            if (saved?.FtpsCertificateSha256 is { } savedPin)
+                profile = profile with { FtpsCertificateSha256 = savedPin, FtpsCertificateAutoPinned = saved.FtpsCertificateAutoPinned };
+        }
         await using var client = await ConnectAsync(profile, cancellationToken).ConfigureAwait(false);
         // Validate that the selected deployment root is accessible, not just the login.
         await client.ListAsync(profile.RemoteRoot, cancellationToken).ConfigureAwait(false);
@@ -57,7 +71,7 @@ public sealed class FtpRemoteTransport : IRemoteTransport
         string remotePath,
         CancellationToken cancellationToken)
     {
-        await using var client = await ConnectAsync(profile, cancellationToken).ConfigureAwait(false);
+        await using var client = await ConnectForSavedProfileAsync(profile, cancellationToken).ConfigureAwait(false);
         return await client.ListAsync(remotePath, cancellationToken).ConfigureAwait(false);
     }
 
@@ -67,7 +81,7 @@ public sealed class FtpRemoteTransport : IRemoteTransport
         string remotePath,
         CancellationToken cancellationToken)
     {
-        await using var client = await ConnectAsync(profile, cancellationToken).ConfigureAwait(false);
+        await using var client = await ConnectForSavedProfileAsync(profile, cancellationToken).ConfigureAwait(false);
         await client.UploadAsync(localPath, remotePath, cancellationToken).ConfigureAwait(false);
     }
 
@@ -76,8 +90,63 @@ public sealed class FtpRemoteTransport : IRemoteTransport
         string remotePath,
         CancellationToken cancellationToken)
     {
-        await using var client = await ConnectAsync(profile, cancellationToken).ConfigureAwait(false);
+        await using var client = await ConnectForSavedProfileAsync(profile, cancellationToken).ConfigureAwait(false);
         await client.DeleteAsync(remotePath, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<IFtpClientAdapter> ConnectForSavedProfileAsync(ServerProfile profile, CancellationToken cancellationToken)
+    {
+        if (profile.Transport != ServerTransportKind.Ftps || _profileStore is null)
+            return await ConnectAsync(profile, cancellationToken).ConfigureAwait(false);
+
+        // Serialized first-use decision: concurrent operations cannot race and
+        // each trust a different certificate for the same saved destination.
+        await _firstUseGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var saved = await ReadExactSavedTargetAsync(profile, cancellationToken).ConfigureAwait(false);
+            if (profile.FtpsCertificateSha256 is not null &&
+                !string.Equals(profile.FtpsCertificateSha256, saved.FtpsCertificateSha256, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("The saved FTPS certificate setting changed. Review the target and run Dry Run again.");
+            var effective = profile with { FtpsCertificateSha256 = saved.FtpsCertificateSha256, FtpsCertificateAutoPinned = saved.FtpsCertificateAutoPinned };
+            try { return await ConnectAsync(effective, cancellationToken).ConfigureAwait(false); }
+            catch (FtpsCertificateRejectedException ex) when (effective.FtpsCertificateSha256 is null && ex.Candidate is { CanAutoPin: true })
+            {
+                var presented = ex.Candidate!;
+                if (!string.Equals(presented.Host, effective.Host, StringComparison.OrdinalIgnoreCase) || presented.Port != effective.Port)
+                    throw;
+                var pinned = effective with { FtpsCertificateSha256 = presented.Sha256, FtpsCertificateAutoPinned = true };
+                var client = await ConnectAsync(pinned, cancellationToken).ConfigureAwait(false);
+                try
+                {
+                    // Confirm the remote root and TLS-protected data path before
+                    // persisting the pin or allowing any remote mutation.
+                    await client.ListAsync(pinned.RemoteRoot, cancellationToken).ConfigureAwait(false);
+                    var latest = await ReadExactSavedTargetAsync(effective, cancellationToken).ConfigureAwait(false);
+                    if (latest.FtpsCertificateSha256 is null)
+                        await _profileStore.UpsertAsync(latest with { FtpsCertificateSha256 = presented.Sha256, FtpsCertificateAutoPinned = true }, cancellationToken).ConfigureAwait(false);
+                    else if (!string.Equals(latest.FtpsCertificateSha256, presented.Sha256, StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidOperationException("A different certificate was already saved for this FTPS target. Connection blocked.");
+                    return client;
+                }
+                catch
+                {
+                    await client.DisposeAsync().ConfigureAwait(false);
+                    throw;
+                }
+            }
+        }
+        finally { _firstUseGate.Release(); }
+    }
+
+    private async Task<ServerProfile> ReadExactSavedTargetAsync(ServerProfile expected, CancellationToken cancellationToken)
+    {
+        var current = (await _profileStore!.LoadAsync(cancellationToken).ConfigureAwait(false))
+            .FirstOrDefault(profile => profile.Id == expected.Id);
+        if (current is null || current.KeyReference != expected.KeyReference ||
+            ServerTargetIdentity.Fingerprint(current) != ServerTargetIdentity.Fingerprint(expected))
+            throw new InvalidOperationException("The saved FTPS target changed or is no longer available. Save the target and run Dry Run again.");
+        return current;
     }
 
     private async Task<IFtpClientAdapter> ConnectAsync(

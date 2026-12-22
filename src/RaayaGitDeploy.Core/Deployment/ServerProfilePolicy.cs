@@ -24,7 +24,8 @@ public static class ServerProfilePolicy
         string credentialReference,
         ServerTransportKind transport,
         IEnumerable<DeploymentPathMapping>? pathMappings = null,
-        string? ftpsCertificateSha256 = null)
+        string? ftpsCertificateSha256 = null,
+        bool ftpsCertificateAutoPinned = false)
     {
         if (string.IsNullOrWhiteSpace(id)) throw new ArgumentException("Profile id is required.", nameof(id));
         if (string.IsNullOrWhiteSpace(displayName)) throw new ArgumentException("Profile name is required.", nameof(displayName));
@@ -51,6 +52,8 @@ public static class ServerProfilePolicy
         var pin = NormalizeFtpsCertificateSha256(ftpsCertificateSha256);
         if (pin is not null && transport != ServerTransportKind.Ftps)
             throw new ArgumentException("A verified TLS certificate fingerprint is only valid for explicit FTPS.", nameof(ftpsCertificateSha256));
+        if (ftpsCertificateAutoPinned && pin is null)
+            throw new ArgumentException("An automatic FTPS trust decision requires a certificate fingerprint.", nameof(ftpsCertificateAutoPinned));
         return new ServerProfile(
             id.Trim(),
             displayName.Trim(),
@@ -62,7 +65,8 @@ public static class ServerProfilePolicy
             credentialReference.Trim(),
             transport,
             mappings.Count == 0 ? null : mappings,
-            pin);
+            pin,
+            ftpsCertificateAutoPinned);
     }
     public static string? NormalizeFtpsCertificateSha256(string? value)
     {
