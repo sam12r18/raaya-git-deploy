@@ -66,7 +66,40 @@
     </Grid>
   </Grid>
 </Grid>
-<Grid x:Name="TerminalWorkspace" Visibility="Collapsed" RowSpacing="8"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions><Grid ColumnSpacing="8"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><StackPanel Spacing="6" VerticalAlignment="Center"><TextBlock Text="Integrated terminal" Style="{ThemeResource TitleTextBlockStyle}"/><StackPanel Orientation="Horizontal" Spacing="8"><TextBlock Text="PowerShell / ConPTY" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/><TextBlock Text="•" Opacity=".5"/><TextBlock x:Name="TerminalState" Text="Stopped" FontWeight="SemiBold"/></StackPanel></StackPanel><Button Grid.Column="1" Style="{StaticResource AccentButtonStyle}" Content="Start / Restart" Click="TerminalStart_Click"/><Button Grid.Column="2" Content="Stop" Click="TerminalStop_Click"/></Grid><Border x:Name="TerminalSurface" Grid.Row="1" BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" CornerRadius="8" Padding="12" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" SizeChanged="TerminalSurface_SizeChanged"><ScrollViewer x:Name="TerminalScrollViewer" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"><TextBlock x:Name="TerminalOutput" FontFamily="Consolas" TextWrapping="NoWrap" IsTextSelectionEnabled="True"/></ScrollViewer></Border><Grid Grid.Row="2" ColumnSpacing="8"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><TextBox x:Name="TerminalInput" FontFamily="Consolas" PlaceholderText="Enter sends a line; Ctrl+C interrupts. Do not enter secrets here." KeyDown="TerminalInput_KeyDown" IsSpellCheckEnabled="False" IsTextPredictionEnabled="False"/><Button Grid.Column="1" Content="Send" Click="TerminalSend_Click"/></Grid></Grid>
+<Grid x:Name="TerminalWorkspace" Visibility="Collapsed" RowSpacing="6">
+    <Grid.RowDefinitions>
+        <RowDefinition Height="Auto"/>
+        <RowDefinition Height="*"/>
+        <RowDefinition Height="Auto"/>
+    </Grid.RowDefinitions>
+    <Grid ColumnSpacing="10">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*"/>
+            <ColumnDefinition Width="Auto"/>
+        </Grid.ColumnDefinitions>
+        <StackPanel Spacing="4" VerticalAlignment="Center">
+            <TextBlock Text="Terminal" Style="{ThemeResource TitleTextBlockStyle}"/>
+            <TextBlock x:Name="TerminalDirectory" Text="Open a repository to start PowerShell" FontFamily="Consolas" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+        </StackPanel>
+        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+            <Button x:Name="TerminalStartButton" Click="TerminalStart_Click" ToolTipService.ToolTip="Start a new PowerShell session" AutomationProperties.Name="New PowerShell session">
+                <StackPanel Orientation="Horizontal" Spacing="5"><SymbolIcon Symbol="Add"/><TextBlock Text="New session"/></StackPanel>
+            </Button>
+            <Button Click="TerminalCopy_Click" ToolTipService.ToolTip="Copy selection" AutomationProperties.Name="Copy terminal selection"><SymbolIcon Symbol="Copy"/></Button>
+            <Button Click="TerminalPaste_Click" ToolTipService.ToolTip="Paste" AutomationProperties.Name="Paste into terminal"><SymbolIcon Symbol="Paste"/></Button>
+            <Button Click="TerminalClear_Click" ToolTipService.ToolTip="Clear scrollback" AutomationProperties.Name="Clear terminal scrollback"><SymbolIcon Symbol="Clear"/></Button>
+            <Button x:Name="TerminalStopButton" Click="TerminalStop_Click" ToolTipService.ToolTip="Stop the shell" AutomationProperties.Name="Stop shell"><SymbolIcon Symbol="Stop"/></Button>
+        </StackPanel>
+    </Grid>
+    <Border Grid.Row="1" BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" CornerRadius="6" Background="#101318">
+        <WebView2 x:Name="TerminalWebView"/>
+    </Border>
+    <Grid Grid.Row="2" ColumnSpacing="12">
+        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+        <TextBlock x:Name="TerminalState" Text="Stopped" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis"/>
+        <TextBlock Grid.Column="1" Text="PowerShell · Ctrl+C interrupt · Ctrl+V paste" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="11"/>
+    </Grid>
+</Grid>
 <Grid x:Name="CommandsWorkspace" Visibility="Collapsed" ColumnSpacing="12" RowSpacing="8"><Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="0"/></Grid.RowDefinitions><Grid.ColumnDefinitions><ColumnDefinition Width="2*"/><ColumnDefinition Width="3*"/></Grid.ColumnDefinitions><Grid x:Name="CommandLibraryPane" RowSpacing="8" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" Padding="12"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions><StackPanel Spacing="4"><TextBlock Text="Saved commands" Style="{ThemeResource TitleTextBlockStyle}"/><TextBlock Text="Select a reusable build or maintenance command." TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/></StackPanel><ListView Grid.Row="1" x:Name="CommandsList" SelectionChanged="CommandsList_SelectionChanged"><ListView.ItemTemplate><DataTemplate><StackPanel Padding="6"><TextBlock Text="{Binding Name}" FontWeight="SemiBold"/><TextBlock Text="{Binding CommandText}" FontFamily="Consolas" TextTrimming="CharacterEllipsis"/></StackPanel></DataTemplate></ListView.ItemTemplate></ListView></Grid><ScrollViewer Grid.Column="1" x:Name="CommandsDetailPane" VerticalScrollBarVisibility="Auto"><StackPanel Spacing="10" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" Padding="12"><TextBlock Text="Command details" FontSize="16" FontWeight="SemiBold"/><TextBox x:Name="CommandName" Header="Name"/><TextBox x:Name="CommandText" Header="Command" FontFamily="Consolas" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="96"/><TextBox x:Name="CommandWorkingDirectory" Header="Working directory override (optional)"/><StackPanel Orientation="Horizontal" Spacing="8"><Button Content="New" Click="CommandNew_Click"/><Button Content="Save" Click="CommandSave_Click"/><Button Style="{StaticResource AccentButtonStyle}" Content="Run command" Click="CommandRun_Click"/><Button Content="Delete" Click="CommandDelete_Click"/></StackPanel></StackPanel></ScrollViewer></Grid>
 <Grid x:Name="DeployQueueWorkspace" Visibility="Collapsed" RowSpacing="12">
   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>

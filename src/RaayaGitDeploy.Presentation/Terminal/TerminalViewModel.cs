@@ -1,4 +1,5 @@
 using RaayaGitDeploy.Core.Terminal;
+using System.Text;
 
 namespace RaayaGitDeploy.Presentation.Terminal;
 
@@ -9,6 +10,10 @@ public sealed class TerminalViewModel : IAsyncDisposable
     public const int MaxScrollbackCharacters = 250_000;
     private readonly TerminalTranscript _transcript = new(MaxScrollbackCharacters);
     private bool _outputChanged;
+    // The full VT stream feeds the renderer; the old plain transcript stays useful for diagnostics.
+    public const int MaxRendererPendingCharacters = 1_000_000;
+    private readonly StringBuilder _rendererOutput = new();
+    private bool _rendererOverflow;
     private ITerminalSession? _session;
     private string? _repositoryPath;
 
@@ -93,6 +98,18 @@ public sealed class TerminalViewModel : IAsyncDisposable
         }
     }
 
+    public bool TryTakeRendererOutput(out string output, out bool reset)
+    {
+        lock (_outputGate)
+        {
+            reset = _rendererOverflow;
+            output = _rendererOutput.ToString();
+            _rendererOutput.Clear();
+            _rendererOverflow = false;
+            return reset || output.Length > 0;
+        }
+    }
+
     public void ClearOutput() => ResetOutput();
 
     public async Task StopAsync(CancellationToken cancellationToken)
@@ -120,6 +137,17 @@ public sealed class TerminalViewModel : IAsyncDisposable
     {
         lock (_outputGate)
         {
+            // Never strip, replay or re-encode ANSI. The terminal emulator maintains its own screen.
+            // If a renderer is offline or overwhelmed, discard the whole pending stream and signal reset
+            // rather than splice an arbitrary escape sequence into the next batch.
+            if (_rendererOutput.Length + text.Length > MaxRendererPendingCharacters)
+            {
+                _rendererOutput.Clear();
+                _rendererOverflow = true;
+            }
+            else
+                _rendererOutput.Append(text);
+
             _transcript.Append(text);
             Output = _transcript.Text;
             _outputChanged = true;
@@ -133,6 +161,8 @@ public sealed class TerminalViewModel : IAsyncDisposable
         lock (_outputGate)
         {
             _transcript.Clear();
+            _rendererOutput.Clear();
+            _rendererOverflow = false;
             Output = string.Empty;
             _outputChanged = false;
         }

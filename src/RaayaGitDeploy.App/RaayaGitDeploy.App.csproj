@@ -20,6 +20,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Content Include="Assets\Terminal\**\*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"/>
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\RaayaGitDeploy.Core\RaayaGitDeploy.Core.csproj" />
     <ProjectReference Include="..\RaayaGitDeploy.Infrastructure\RaayaGitDeploy.Infrastructure.csproj" />
     <ProjectReference Include="..\RaayaGitDeploy.Presentation\RaayaGitDeploy.Presentation.csproj" />

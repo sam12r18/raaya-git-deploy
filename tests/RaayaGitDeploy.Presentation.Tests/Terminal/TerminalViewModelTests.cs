@@ -93,6 +93,39 @@ public sealed class TerminalViewModelTests
         Assert.Equal(string.Empty, sut.Output);
     }
 
+    [Fact]
+    public async Task Renderer_receives_raw_VT_stream_once_in_original_order()
+    {
+        var session = new FakeTerminalSession();
+        var sut = new TerminalViewModel(new FakeTerminalSessionFactory(session));
+        sut.SetRepository(@"C:\repo");
+        await sut.StartAsync(CancellationToken.None);
+        session.EmitOutput("\u001b[31");
+        session.EmitOutput("mred\u001b[0m\r\n\u001b[?1049h");
+        Assert.True(sut.TryTakeRendererOutput(out var raw, out var reset));
+        Assert.False(reset);
+        Assert.Equal("\u001b[31mred\u001b[0m\r\n\u001b[?1049h", raw);
+        Assert.False(sut.TryTakeRendererOutput(out _, out _));
+        Assert.Equal("red\n", sut.Output);
+    }
+
+    [Fact]
+    public async Task Renderer_stream_is_bounded_and_reset_on_repository_switch()
+    {
+        var session = new FakeTerminalSession();
+        var sut = new TerminalViewModel(new FakeTerminalSessionFactory(session));
+        sut.SetRepository(@"C:\repo-a");
+        await sut.StartAsync(CancellationToken.None);
+        session.EmitOutput("old");
+        session.EmitOutput(new string('x', TerminalViewModel.MaxRendererPendingCharacters + 1));
+        Assert.True(sut.TryTakeRendererOutput(out var raw, out var reset));
+        Assert.True(reset);
+        Assert.Empty(raw);
+        session.EmitOutput("old-session");
+        await sut.SwitchRepositoryAsync(@"C:\repo-b", CancellationToken.None);
+        Assert.False(sut.TryTakeRendererOutput(out _, out _));
+    }
+
     private sealed class FakeTerminalSessionFactory(ITerminalSession session) : ITerminalSessionFactory
     {
         public ITerminalSession Create() => session;
