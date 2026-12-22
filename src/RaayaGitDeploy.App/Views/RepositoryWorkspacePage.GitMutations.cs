@@ -1,5 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using RaayaGitDeploy.Core.Deployment;
 using RaayaGitDeploy.Presentation.Workspace;
 using RaayaGitDeploy.Core.Git;
 
@@ -83,6 +85,64 @@ public sealed partial class RepositoryWorkspacePage
         }
     }
 
+    private string RequiredRepository() => ViewModel.RepositoryPath
+        ?? throw new InvalidOperationException("Open a repository first.");
+
+    private ServerProfile RequiredDeploymentTarget() => _deployment.Servers.SelectedProfile
+        ?? throw new InvalidOperationException("Select the intended server profile in Servers first.");
+
+    private async void LoadDeployedBaseline_Click(object sender, RoutedEventArgs e)
+    {
+        if (!TryBeginGitMutation("Looking up the recorded deployed commit...")) return;
+        try
+        {
+            var root = RequiredRepository();
+            var profile = RequiredDeploymentTarget();
+            var baselineService = ((App)Application.Current).Services.GetRequiredService<DeploymentBaselineService>();
+            var baseline = await baselineService.GetLastForTargetAsync(root, profile, CancellationToken.None);
+            if (_deployment.Servers.SelectedProfile != profile || ViewModel.RepositoryPath != root)
+                throw new InvalidOperationException("Repository or server changed. Load the baseline again.");
+            if (baseline is null)
+            {
+                DeploymentBaselineStatus.Text = "No verified baseline for this exact target. Enter the full SHA known to be deployed, then register it explicitly.";
+                return;
+            }
+            BaseRefTextBox.Text = baseline.ToHead!;
+            DeploymentBaselineStatus.Text = $"Recorded deployed commit: {baseline.ToHead} • {profile.DisplayName}";
+        }
+        catch (Exception ex) { ShowError(ex.Message); }
+        finally { EndGitMutation(); }
+    }
+
+    private async void MarkDeployedBaseline_Click(object sender, RoutedEventArgs e)
+    {
+        if (!TryBeginGitMutation("Reviewing the deployed baseline...")) return;
+        try
+        {
+            if (_deployment.Queue.Items.Count != 0)
+                throw new InvalidOperationException("Clear the deployment queue before registering a deployed baseline. This does not delete remote files.");
+            var root = RequiredRepository();
+            var profile = RequiredDeploymentTarget();
+            var sha = BaseRefTextBox.Text.Trim();
+            if (sha.Length is not (40 or 64) || !sha.All(Uri.IsHexDigit))
+                throw new InvalidOperationException("Enter the full SHA that you have actually deployed.");
+            var confirm = new ContentDialog { XamlRoot = XamlRoot, Title = "Register the already-deployed commit?",
+                Content = $"Target: {profile.DisplayName} • {profile.Host}:{profile.Port} • {profile.RemoteRoot}\nCommit: {sha}\nOnly confirm if the host really matches this version. No remote file will be uploaded or deleted.",
+                PrimaryButtonText = "Register baseline", CloseButtonText = "Cancel", DefaultButton = ContentDialogButton.Close };
+            if (await confirm.ShowAsync() != ContentDialogResult.Primary) return;
+            if (_deployment.Servers.SelectedProfile != profile || ViewModel.RepositoryPath != root)
+                throw new InvalidOperationException("Repository or server changed. Review again.");
+            var onboarding = ((App)Application.Current).Services.GetRequiredService<DeploymentBaselineOnboardingService>();
+            var entry = await onboarding.MarkRecentCommitAsync(root, profile, sha, CancellationToken.None);
+            if (_deployment.Servers.SelectedProfile != profile || ViewModel.RepositoryPath != root) return;
+            BaseRefTextBox.Text = entry.ToHead!;
+            DeploymentBaselineStatus.Text = $"Recorded deployed commit: {entry.ToHead} • {profile.DisplayName}";
+            await LoadHistoryAsync();
+        }
+        catch (Exception ex) { ShowError(ex.Message); }
+        finally { EndGitMutation(); }
+    }
+
     private async void PullAndReview_Click(object sender, RoutedEventArgs e)
     {
         if (!TryBeginGitMutation("Pulling and calculating changes from the deployed commit...")) return;
@@ -91,8 +151,21 @@ public sealed partial class RepositoryWorkspacePage
             if (_deployment.Queue.Items.Count != 0 || _deployment.CanDeploy)
                 throw new InvalidOperationException("Review or clear the existing deployment queue before pulling. No queued files were changed.");
 
-            var updater = ((App)Application.Current).Services.GetRequiredService<IGitUpdateService>();
-            var result = await ViewModel.PullAndReviewAsync(updater, BaseRefTextBox.Text, CancellationToken.None);
+            var services = ((App)Application.Current).Services;
+            var root = RequiredRepository();
+            var profile = RequiredDeploymentTarget();
+            var sha = BaseRefTextBox.Text.Trim();
+            if (string.IsNullOrWhiteSpace(sha))
+            {
+                var stored = await services.GetRequiredService<DeploymentBaselineService>()
+                    .GetLastForTargetAsync(root, profile, CancellationToken.None);
+                if (stored?.ToHead is null) throw new InvalidOperationException("No recorded baseline for this target. Register the known deployed commit first.");
+                sha = stored.ToHead;
+            }
+            if (_deployment.Servers.SelectedProfile != profile || ViewModel.RepositoryPath != root)
+                throw new InvalidOperationException("Repository or server changed. Review again.");
+            var updater = services.GetRequiredService<IGitUpdateService>();
+            var result = await ViewModel.PullAndReviewAsync(updater, sha, CancellationToken.None);
             if (result is null)
             {
                 GitMutationStatus.Text = "Pull/review did not complete. Refresh and check the error before preparing a deployment.";

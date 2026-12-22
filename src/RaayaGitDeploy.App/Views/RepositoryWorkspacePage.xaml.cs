@@ -46,9 +46,9 @@ public sealed partial class RepositoryWorkspacePage : Page
 
     public RepositoryWorkspaceViewModel ViewModel { get; }
 
-    private async void OpenRepository_Click(object sender, RoutedEventArgs e) => await _openCoordinator.OpenRepositoryAsync(CancellationToken.None);
-    private async void WorkingTree_Click(object sender, RoutedEventArgs e) { if (!ViewModel.IsBusy && !string.IsNullOrWhiteSpace(ViewModel.RepositoryPath)) await ViewModel.OpenRepositoryAsync(ViewModel.RepositoryPath, CancellationToken.None); }
-    private async void Compare_Click(object sender, RoutedEventArgs e) { if (!ViewModel.IsBusy && !string.IsNullOrWhiteSpace(BaseRefTextBox.Text)) await ViewModel.CompareSinceAsync(BaseRefTextBox.Text, CancellationToken.None); }
+    private async void OpenRepository_Click(object sender, RoutedEventArgs e) { if (!_gitMutationInProgress && !ViewModel.IsBusy) await _openCoordinator.OpenRepositoryAsync(CancellationToken.None); }
+    private async void WorkingTree_Click(object sender, RoutedEventArgs e) { if (!_gitMutationInProgress && !ViewModel.IsBusy && !string.IsNullOrWhiteSpace(ViewModel.RepositoryPath)) await ViewModel.OpenRepositoryAsync(ViewModel.RepositoryPath, CancellationToken.None); }
+    private async void Compare_Click(object sender, RoutedEventArgs e) { if (!_gitMutationInProgress && !ViewModel.IsBusy && !string.IsNullOrWhiteSpace(BaseRefTextBox.Text)) await ViewModel.CompareSinceAsync(BaseRefTextBox.Text, CancellationToken.None); }
 
     private async void WorkbenchNavigation_SelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
     {
@@ -145,8 +145,10 @@ public sealed partial class RepositoryWorkspacePage : Page
     private void HistoryList_SelectionChanged(object sender, SelectionChangedEventArgs e) { HistoryDetailsList.ItemsSource = (HistoryList.SelectedItem as DeploymentHistoryEntry)?.Items; }
     private void ServersList_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (_refreshingServerList || _serverFormBusy) return;
+        if (_refreshingServerList || _serverFormBusy || _gitMutationInProgress || ViewModel.IsBusy || _deployment.IsExecuting) return;
+        var prior = _deployment.Servers.SelectedProfile;
         _deployment.Servers.SelectedProfile = ServersList.SelectedItem as ServerProfile;
+        if (prior != _deployment.Servers.SelectedProfile) ClearBaselineInput();
         PopulateServerEditor(_deployment.Servers.SelectedProfile);
         RefreshDeploymentSurface();
     }
@@ -193,6 +195,7 @@ public sealed partial class RepositoryWorkspacePage : Page
     {
         if (_serverFormBusy || _deployment.IsExecuting) return;
         _deployment.Servers.SelectedProfile = null;
+        ClearBaselineInput();
         RefreshDeploymentSurface();
         PopulateServerEditor(null);
         ServerConnectionStatus.Text = "New server. You can test the connection before saving.";
@@ -221,7 +224,7 @@ public sealed partial class RepositoryWorkspacePage : Page
 
     private bool BeginServerOperation()
     {
-        if (_serverFormBusy || _deployment.IsExecuting) return false;
+        if (_serverFormBusy || _deployment.IsExecuting || _gitMutationInProgress || ViewModel.IsBusy) return false;
         _serverFormBusy = true;
         ServerEditor.IsEnabled = false;
         ServersList.IsEnabled = false;
@@ -253,6 +256,7 @@ public sealed partial class RepositoryWorkspacePage : Page
                     _ = await _ftpCredentials.ResolveAsync(draft, CancellationToken.None);
             }
             await _deployment.Servers.SaveAsync(draft, CancellationToken.None);
+            ClearBaselineInput();
             PopulateServerEditor(_deployment.Servers.SelectedProfile);
             ServerConnectionStatus.Text = "Profile saved. Test Connection verifies the account and remote root.";
             if (previousReference is not null && previousReference != draft.KeyReference &&
@@ -274,6 +278,7 @@ public sealed partial class RepositoryWorkspacePage : Page
         {
             var selected = _deployment.Servers.SelectedProfile;
             await _deployment.Servers.DeleteSelectedAsync(CancellationToken.None);
+            ClearBaselineInput();
             if (selected is not null && !_deployment.Servers.Profiles.Any(p => p.KeyReference == selected.KeyReference))
                 _ftpCredentials.Delete(selected.KeyReference);
             PopulateServerEditor(_deployment.Servers.SelectedProfile);
@@ -388,6 +393,12 @@ public sealed partial class RepositoryWorkspacePage : Page
     private async void CommitFilesList_SelectionChanged(object sender,SelectionChangedEventArgs e){if(!ViewModel.IsBusy&&CommitFilesList.SelectedItem is GitChange file)await ViewModel.SelectCommitFileAsync(file,CancellationToken.None);}
     private void ReviewStateComboBox_Loaded(object sender,RoutedEventArgs e){if(sender is ComboBox comboBox&&comboBox.DataContext is ChangeItemViewModel item)comboBox.SelectedIndex=(int)item.ReviewState;}
     private void ReviewStateComboBox_SelectionChanged(object sender,SelectionChangedEventArgs e){if(sender is ComboBox comboBox&&comboBox.DataContext is ChangeItemViewModel item&&comboBox.SelectedIndex>=0)item.ReviewState=(ReviewState)comboBox.SelectedIndex;}
-    private void ViewModel_PropertyChanged(object? sender,PropertyChangedEventArgs e){if(e.PropertyName==nameof(RepositoryWorkspaceViewModel.SelectedSection)){UpdateSectionSurface();return;}if(e.PropertyName==nameof(RepositoryWorkspaceViewModel.RepositoryPath))_commands.SetRepository(ViewModel.RepositoryPath);if(e.PropertyName==nameof(RepositoryWorkspaceViewModel.ErrorMessage))ShowError(ViewModel.ErrorMessage??string.Empty);}
+    private void ViewModel_PropertyChanged(object? sender,PropertyChangedEventArgs e){if(e.PropertyName==nameof(RepositoryWorkspaceViewModel.SelectedSection)){UpdateSectionSurface();return;}if(e.PropertyName==nameof(RepositoryWorkspaceViewModel.RepositoryPath)){_commands.SetRepository(ViewModel.RepositoryPath);ClearBaselineInput();}if(e.PropertyName==nameof(RepositoryWorkspaceViewModel.ErrorMessage))ShowError(ViewModel.ErrorMessage??string.Empty);}
+    private void ClearBaselineInput()
+    {
+        if (BaseRefTextBox is null || DeploymentBaselineStatus is null) return;
+        BaseRefTextBox.Text = string.Empty;
+        DeploymentBaselineStatus.Text = "Load the baseline for the current repository and server.";
+    }
     private void ShowError(string message){ErrorInfoBar.Message=message;ErrorInfoBar.IsOpen=!string.IsNullOrWhiteSpace(message);}
 }

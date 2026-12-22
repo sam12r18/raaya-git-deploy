@@ -24,6 +24,7 @@ public sealed class DeploymentBaselineOnboardingServiceTests
         Assert.Equal("prod", entry.ServerProfileId);
         Assert.Equal("Production", entry.ServerDisplayName);
         Assert.NotNull(entry.FinishedAt);
+        Assert.Equal(ServerTargetIdentity.Fingerprint(profile), entry.ServerTargetFingerprint);
         Assert.Single(history.Entries);
         Assert.Same(entry, history.Entries[0]);
     }

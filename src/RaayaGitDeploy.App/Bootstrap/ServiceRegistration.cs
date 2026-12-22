@@ -34,6 +34,8 @@ public static class ServiceRegistration
         var appData = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RaayaGitDeploy");
         services.AddSingleton<IServerProfileStore>(_ => new JsonServerProfileStore(Path.Combine(appData, "servers.json")));
         services.AddSingleton<IDeploymentHistoryStore>(_ => new JsonDeploymentHistoryStore(Path.Combine(appData, "deployment-history.json")));
+        services.AddTransient<DeploymentBaselineService>();
+        services.AddTransient<DeploymentBaselineOnboardingService>();
         services.AddSingleton<IHostKeyVerifier>(_ => new TofuHostKeyVerifier(Path.Combine(appData, "known-hosts")));
         services.AddTransient<ISftpClientAdapter>(_ => throw new InvalidOperationException("Resolve SFTP adapters through the profile factory."));
         services.AddSingleton(_ => new DesktopFtpCredentialStore(Path.Combine(appData, "ftp-credentials")));

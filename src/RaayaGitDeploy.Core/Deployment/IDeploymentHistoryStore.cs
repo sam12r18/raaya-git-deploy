@@ -18,7 +18,8 @@ public sealed record DeploymentHistoryEntry(
     string? FromHead = null,
     string? ToHead = null,
     DateTimeOffset? FinishedAt = null,
-    DeploymentHistoryEventKind EventKind = DeploymentHistoryEventKind.Deployment);
+    DeploymentHistoryEventKind EventKind = DeploymentHistoryEventKind.Deployment,
+    string? ServerTargetFingerprint = null);
 
 public interface IDeploymentHistoryStore
 {

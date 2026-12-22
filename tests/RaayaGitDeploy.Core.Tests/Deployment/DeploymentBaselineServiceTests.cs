@@ -62,4 +62,20 @@ public sealed class DeploymentBaselineServiceTests
 
         Assert.Null(baseline);
     }
+    [Fact]
+    public async Task Target_aware_lookup_does_not_reuse_baseline_after_remote_root_or_host_change()
+    {
+        var profile = new ServerProfile("prod","Production","example.test",22,"deploy","/var/www/a",ServerAuthenticationMode.SshKey,"key:one");
+        var time=DateTimeOffset.UtcNow;
+        var current = Entry("current", true, @"C:\work\app", "prod", "aaa", time)
+            with { ServerTargetFingerprint = ServerTargetIdentity.Fingerprint(profile) };
+        var legacy = Entry("legacy", true, @"C:\work\app", "prod", "bbb", time.AddMinutes(5));
+        var failed = Entry("failed", false, @"C:\work\app", "prod", "ccc", time.AddMinutes(9))
+            with { ServerTargetFingerprint = ServerTargetIdentity.Fingerprint(profile) };
+        var sut = new DeploymentBaselineService(new MemoryHistoryStore([current, legacy, failed]));
+        Assert.Equal("aaa", (await sut.GetLastForTargetAsync(@"C:\work\app",profile,CancellationToken.None))?.ToHead);
+        Assert.Null(await sut.GetLastForTargetAsync(@"C:\work\app",profile with {RemoteRoot="/var/www/b"},CancellationToken.None));
+        Assert.Null(await sut.GetLastForTargetAsync(@"C:\work\app",profile with {Host="other.test"},CancellationToken.None));
+        Assert.Equal("aaa",(await sut.GetLastForTargetAsync(@"C:\work\app",profile with {DisplayName="Renamed", KeyReference="key:two"},CancellationToken.None))?.ToHead);
+    }
 }

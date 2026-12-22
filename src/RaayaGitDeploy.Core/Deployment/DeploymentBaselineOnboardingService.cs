@@ -72,7 +72,8 @@ public sealed class DeploymentBaselineOnboardingService(
             null,
             baselineSha,
             now,
-            DeploymentHistoryEventKind.BaselineMarked);
+            DeploymentHistoryEventKind.BaselineMarked,
+            ServerTargetIdentity.Fingerprint(profile));
 
         await historyStore.AppendAsync(entry, cancellationToken).ConfigureAwait(false);
         return entry;
