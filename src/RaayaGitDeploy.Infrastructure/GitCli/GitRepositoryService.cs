@@ -99,7 +99,7 @@ public sealed class GitRepositoryService : IGitRepositoryService
         ArgumentException.ThrowIfNullOrWhiteSpace(repositoryPath);
         var root = await RunRequiredAsync(repositoryPath, ["rev-parse", "--show-toplevel"], cancellationToken);
         var commit = await ResolveCommitAsync(root, commitSha, cancellationToken);
-        var arguments = new[] { "diff-tree", "--root", "--no-commit-id", "--name-status", "-r", "-M", "-z", commit };
+        var arguments = new[] { "diff-tree", "--root", "--diff-merges=first-parent", "--no-commit-id", "--name-status", "-r", "-M", "-z", commit };
         var result = await _runner.RunAsync(root, arguments, cancellationToken);
         if (result.ExitCode != 0) throw new InvalidOperationException(BuildGitFailureMessage(arguments, result));
         return GitNameStatusParser.Parse(result.StandardOutput);
@@ -122,6 +122,27 @@ public sealed class GitRepositoryService : IGitRepositoryService
         var result = await _runner.RunAsync(root, arguments, cancellationToken);
         if (result.ExitCode != 0) throw new InvalidOperationException(BuildGitFailureMessage(arguments, result));
         return GitNameStatusParser.Parse(result.StandardOutput);
+    }
+
+    public async Task<IReadOnlyList<GitTreeEntry>> GetTreeEntriesAsync(
+        string repositoryPath, string commitSha, CancellationToken cancellationToken)
+    {
+        var root = await RunRequiredAsync(repositoryPath, ["rev-parse", "--show-toplevel"], cancellationToken);
+        var commit = await ResolveCommitAsync(root, commitSha, cancellationToken);
+        var arguments = new[] { "ls-tree", "--full-tree", "-r", "-t", "-z", commit };
+        var result = await _runner.RunAsync(root, arguments, cancellationToken);
+        if (result.ExitCode != 0) throw new InvalidOperationException(BuildGitFailureMessage(arguments, result));
+        var entries = new List<GitTreeEntry>();
+        foreach (var record in result.StandardOutput.Split('\0', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var tab = record.IndexOf('\t');
+            if (tab < 0) throw new InvalidOperationException("Git returned an invalid tree entry.");
+            var fields = record[..tab].Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (fields.Length != 3 || tab == record.Length - 1)
+                throw new InvalidOperationException("Git returned an invalid tree entry.");
+            entries.Add(new GitTreeEntry(record[(tab + 1)..], fields[0], fields[1]));
+        }
+        return entries;
     }
 
     public async Task<string> GetDiffBetweenAsync(string repositoryPath, string baseRef, string targetRef, string path, CancellationToken cancellationToken)
@@ -156,7 +177,7 @@ public sealed class GitRepositoryService : IGitRepositoryService
         var gitPath = NormalizeGitPath(repositoryRelativePath);
         ValidateRepositoryRelativePath(root, gitPath);
         var commit = await ResolveCommitAsync(root, commitSha, cancellationToken);
-        var arguments = new[] { "show", "--format=", "--no-color", commit, "--", gitPath };
+        var arguments = new[] { "--literal-pathspecs", "show", "--diff-merges=first-parent", "--format=", "--no-color", commit, "--", gitPath };
         var result = await _runner.RunAsync(root, arguments, cancellationToken);
         if (result.ExitCode != 0) throw new InvalidOperationException(BuildGitFailureMessage(arguments, result));
         return result.StandardOutput;

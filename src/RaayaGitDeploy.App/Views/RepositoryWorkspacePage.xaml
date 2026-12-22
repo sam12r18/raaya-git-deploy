@@ -47,14 +47,25 @@
     <Grid ColumnSpacing="8"><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
       <TextBlock Text="History:" FontWeight="SemiBold"/><TextBlock Grid.Column="1" Text="{x:Bind ViewModel.HistoryRef, Mode=OneWay}" TextWrapping="Wrap"/>
     </Grid>
+    <TextBlock Text="Use Ctrl/Shift to select several commits or files, collect them, then review current HEAD files. No old commit is checked out." TextWrapping="Wrap" FontSize="12"/>
+    <StackPanel Spacing="6">
+      <TextBlock x:Name="HistorySelectionStatus" Text="No commits or files collected." TextWrapping="Wrap" FontWeight="SemiBold"/>
+      <StackPanel Orientation="Horizontal" Spacing="8">
+        <Button Content="Review &amp; queue" Click="HistoryReviewQueue_Click" Style="{StaticResource AccentButtonStyle}"/>
+        <Button Content="Clear selection" Click="HistoryClearSelection_Click"/>
+      </StackPanel>
+    </StackPanel>
   </StackPanel>
   <Grid x:Name="CommitBrowserPanes" Grid.Row="1" ColumnSpacing="12" RowSpacing="8">
     <Grid.ColumnDefinitions><ColumnDefinition Width="5*"/><ColumnDefinition Width="7*"/></Grid.ColumnDefinitions>
     <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="0"/></Grid.RowDefinitions>
-    <Grid x:Name="CommitMasterPane" RowSpacing="8" Padding="12" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}">
+    <Grid x:Name="CommitMasterPane" RowSpacing="8" Style="{StaticResource WorkbenchCardGridStyle}">
       <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-      <TextBlock Text="Commits • subject / author / date / SHA" FontWeight="SemiBold" TextWrapping="Wrap"/>
-      <ListView Grid.Row="1" x:Name="CommitsList" ItemsSource="{x:Bind ViewModel.Commits}" SelectionChanged="CommitsList_SelectionChanged">
+      <StackPanel Spacing="6">
+        <TextBlock Text="Commits • subject / author / date / SHA" FontWeight="SemiBold" TextWrapping="Wrap"/>
+        <Button Content="Collect selected commits" Click="HistoryCollectCommits_Click" ToolTipService.ToolTip="Select several commits with Ctrl or Shift"/>
+      </StackPanel>
+      <ListView Grid.Row="1" x:Name="CommitsList" ItemsSource="{x:Bind ViewModel.Commits}" SelectionMode="Extended" SelectionChanged="CommitsList_SelectionChanged">
         <ListView.ItemContainerStyle><Style TargetType="ListViewItem"><Setter Property="HorizontalContentAlignment" Value="Stretch"/></Style></ListView.ItemContainerStyle>
         <ListView.ItemTemplate><DataTemplate><Grid Padding="6,5" RowSpacing="3">
           <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
@@ -67,15 +78,18 @@
         </Grid></DataTemplate></ListView.ItemTemplate>
       </ListView>
     </Grid>
-    <Grid x:Name="CommitDetailPane" Grid.Column="1" RowSpacing="8" Padding="12" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}">
+    <Grid x:Name="CommitDetailPane" Grid.Column="1" RowSpacing="8" Style="{StaticResource WorkbenchCardGridStyle}">
       <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="2*"/><RowDefinition Height="Auto"/><RowDefinition Height="5*"/></Grid.RowDefinitions>
-      <TextBlock Text="Changed paths" FontWeight="SemiBold"/>
-      <ListView Grid.Row="1" x:Name="CommitFilesList" ItemsSource="{x:Bind ViewModel.CommitChanges}" SelectionChanged="CommitFilesList_SelectionChanged">
+      <StackPanel Spacing="6">
+        <TextBlock x:Name="HistoryCommitPathsTitle" Text="Changed paths • select a commit" FontWeight="SemiBold" TextWrapping="Wrap"/>
+        <Button Content="Collect selected files" Click="HistoryCollectFiles_Click" ToolTipService.ToolTip="Select several files with Ctrl or Shift"/>
+      </StackPanel>
+      <ListView Grid.Row="1" x:Name="CommitFilesList" ItemsSource="{x:Bind ViewModel.CommitChanges}" SelectionMode="Extended" SelectionChanged="CommitFilesList_SelectionChanged">
         <ListView.ItemContainerStyle><Style TargetType="ListViewItem"><Setter Property="HorizontalContentAlignment" Value="Stretch"/></Style></ListView.ItemContainerStyle>
         <ListView.ItemTemplate><DataTemplate><Grid ColumnSpacing="8"><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><TextBlock Text="{Binding Kind}" FontSize="12"/><TextBlock Grid.Column="1" Text="{Binding Path}" FontFamily="Consolas" TextWrapping="Wrap" ToolTipService.ToolTip="{Binding Path}"/></Grid></DataTemplate></ListView.ItemTemplate>
       </ListView>
       <TextBlock Grid.Row="2" Text="Diff — select a changed path" FontWeight="SemiBold" TextWrapping="Wrap"/>
-      <ScrollViewer Grid.Row="3" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"><TextBlock Text="{x:Bind ViewModel.SelectedCommitDiffText, Mode=OneWay}" FontFamily="Consolas" TextWrapping="NoWrap" IsTextSelectionEnabled="True"/></ScrollViewer>
+      <Border Grid.Row="3" Style="{StaticResource WorkbenchCodePanelStyle}"><ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"><TextBlock Text="{x:Bind ViewModel.SelectedCommitDiffText, Mode=OneWay}" FontFamily="Consolas" Foreground="{ThemeResource WorkbenchCodeTextBrush}" TextWrapping="NoWrap" IsTextSelectionEnabled="True"/></ScrollViewer></Border>
     </Grid>
   </Grid>
 </Grid>

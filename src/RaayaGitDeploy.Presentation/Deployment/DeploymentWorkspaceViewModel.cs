@@ -51,6 +51,7 @@ public sealed class DeploymentWorkspaceViewModel
 
     public void RefreshDryRunPreview(string repositoryRoot)
     {
+        if (Queue.HistoryContext is not null) throw new InvalidOperationException("Run the pinned history selection Dry Run instead.");
         var profile = Servers.SelectedProfile ?? throw new InvalidOperationException("Select a server profile before Dry Run.");
         InvalidateReview();
         var plan = CreateDryRunPreview(repositoryRoot);
@@ -65,6 +66,9 @@ public sealed class DeploymentWorkspaceViewModel
     public async Task RefreshPendingDryRunAsync(string repositoryRoot, PendingGitRange range, string targetFingerprint, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(range);
+        if (Queue.HistoryContext is { } history && (range != history.Range ||
+            !string.Equals(targetFingerprint, history.TargetFingerprint, StringComparison.Ordinal)))
+            throw new InvalidOperationException("This history queue is pinned to its reviewed HEAD and target. Clear and review it again.");
         var profile = Servers.SelectedProfile ?? throw new InvalidOperationException("Select the intended server.");
         if (!string.Equals(ServerTargetIdentity.Fingerprint(profile), targetFingerprint, StringComparison.Ordinal) ||
             !string.Equals(Path.GetFullPath(repositoryRoot), Path.GetFullPath(range.RepositoryPath), StringComparison.OrdinalIgnoreCase))
@@ -105,6 +109,33 @@ public sealed class DeploymentWorkspaceViewModel
         var changes = await git.GetWorkingTreeChangesAsync(context.RepositoryPath, cancellationToken);
         if (changes.Any(change => change.Kind != GitChangeKind.Untracked))
             throw new InvalidOperationException("Tracked files changed after review. Commit or restore them before deploying a Git range.");
+        if (Queue.HistoryContext is not null)
+        {
+            var fileComparer = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            foreach (var deletion in Queue.Items.Where(item => item.Action == DeploymentQueueAction.Delete))
+            {
+                var relative = Path.GetRelativePath(context.RepositoryPath, deletion.LocalPath).Replace('\\', '/');
+                if (File.Exists(deletion.LocalPath) || Directory.Exists(deletion.LocalPath) ||
+                    changes.Any(change => string.Equals(change.Path, relative, fileComparer) ||
+                        change.Path.StartsWith(relative + "/", fileComparer) || relative.StartsWith(change.Path + "/", fileComparer)))
+                    throw new InvalidOperationException($"A local file or directory now occupies the selected deletion path: {deletion.LocalPath}. Clear the queue and review again.");
+            }
+            foreach (var upload in Queue.Items.Where(item => item.Action == DeploymentQueueAction.Upload))
+            {
+                var relative = Path.GetRelativePath(context.RepositoryPath, upload.LocalPath);
+                var local = context.RepositoryPath;
+                foreach (var part in relative.Split(new[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar }, StringSplitOptions.None))
+                {
+                    if (part is ".." or "." || string.IsNullOrEmpty(part))
+                        throw new InvalidOperationException("History upload path escapes the repository.");
+                    local = Path.Combine(local, part);
+                    if (File.GetAttributes(local).HasFlag(FileAttributes.ReparsePoint))
+                        throw new InvalidOperationException($"History upload path traverses a symbolic link or junction: {local}.");
+                }
+            }
+            if (await git.GetContextAsync(context.RepositoryPath, cancellationToken) != current)
+                throw new InvalidOperationException("Git changed while the history selection was being reviewed.");
+        }
     }
 
     public void ResetForRepositoryChange()
@@ -131,8 +162,22 @@ public sealed class DeploymentWorkspaceViewModel
         var normalizedRoot = Path.GetFullPath(repositoryRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
         if (retryablePaths.Any(path => !Path.GetFullPath(path).StartsWith(normalizedRoot, StringComparison.OrdinalIgnoreCase))) throw new InvalidOperationException("This deployment history contains files outside the currently open repository. Open the original repository before preparing a retry.");
 
-        Queue.Clear();
-        foreach (var localPath in retryablePaths) Queue.AddFile(localPath);
+        // A history selection records the same pinned HEAD as both endpoints. Keep this pin during recovery.
+        if (entry.FromHead is not null && entry.FromHead == entry.ToHead && entry.Branch is not null && entry.RepositoryPath is not null)
+        {
+            if (!string.Equals(Path.GetFullPath(repositoryRoot), Path.GetFullPath(entry.RepositoryPath), StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Open the original history-selection repository before retrying.");
+            Queue.Clear();
+            Queue.AddHistorySelection(new HistoryDeploymentPreview(
+                new GitRepositoryContext(entry.RepositoryPath, entry.Branch, entry.FromHead),
+                retryablePaths.Select(localPath => new GitChange(Path.GetRelativePath(repositoryRoot, localPath).Replace('\\', '/'), GitChangeKind.Modified)).ToArray(), 1),
+                ServerTargetIdentity.Fingerprint(profile));
+        }
+        else
+        {
+            Queue.Clear();
+            foreach (var localPath in retryablePaths) Queue.AddFile(localPath);
+        }
         Servers.SelectedProfile = profile;
         InvalidateReview();
         LastResult = null;

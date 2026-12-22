@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using RaayaGitDeploy.Core.Deployment;
 using RaayaGitDeploy.Core.Git;
+using RaayaGitDeploy.Presentation.Workspace;
 
 namespace RaayaGitDeploy.Presentation.Deployment;
 
@@ -10,6 +11,28 @@ public sealed class DeploymentQueueViewModel
 
     public IReadOnlyList<DeploymentQueueItem> Items => _items;
     public long Version { get; private set; }
+    public HistoryQueueContext? HistoryContext { get; private set; }
+
+    public void AddHistorySelection(HistoryDeploymentPreview preview, string targetFingerprint)
+    {
+        ArgumentNullException.ThrowIfNull(preview);
+        ArgumentException.ThrowIfNullOrWhiteSpace(targetFingerprint);
+        if (_items.Count != 0) throw new InvalidOperationException("Clear the existing Deploy Queue before adding a history selection.");
+        if (preview.Changes.Count == 0) throw new InvalidOperationException("No history files to queue.");
+        if (preview.Changes.Any(change => change.Kind is not (GitChangeKind.Modified or GitChangeKind.Deleted)))
+            throw new InvalidOperationException("History selection must contain reviewed final HEAD operations.");
+        var items = preview.Changes.Select(change => new DeploymentQueueItem(change.Path, DeploymentQueueSource.GitSelection,
+            Action: change.Kind == GitChangeKind.Deleted ? DeploymentQueueAction.Delete : DeploymentQueueAction.Upload)).ToArray();
+        AddGitChanges(preview.Context.RootPath, preview.Changes);
+        HistoryContext = new HistoryQueueContext(new PendingGitRange(preview.Context.RootPath, preview.Context.BranchName,
+            preview.Context.HeadSha, preview.Context.HeadSha, items, CanAdvanceBaseline: false), targetFingerprint);
+    }
+
+    private void RequireNoHistorySelection()
+    {
+        if (HistoryContext is not null)
+            throw new InvalidOperationException("This queue is pinned to a history selection. Clear it before adding unrelated files.");
+    }
 
     public void AddGitSelection(string localPath) => Add(localPath, DeploymentQueueSource.GitSelection);
 
@@ -18,6 +41,7 @@ public sealed class DeploymentQueueViewModel
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(repositoryRoot);
         ArgumentNullException.ThrowIfNull(changes);
+        RequireNoHistorySelection();
         var root = Path.GetFullPath(repositoryRoot);
         var comparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
         string FullPath(string relativePath)
@@ -73,6 +97,7 @@ public sealed class DeploymentQueueViewModel
 
     public int AddRepositoryPath(string repositoryRoot, string relativePath, bool generated)
     {
+        RequireNoHistorySelection();
         var paths = DeploymentOutputPaths.Expand(repositoryRoot, relativePath);
         var root = Path.GetFullPath(repositoryRoot);
         var input = Path.Combine(root, relativePath.Trim().Replace('\\', Path.DirectorySeparatorChar));
@@ -111,10 +136,12 @@ public sealed class DeploymentQueueViewModel
     public void Remove(DeploymentQueueItem item)
     {
         if (_items.Remove(item)) Version++;
+        if (_items.Count == 0) HistoryContext = null;
     }
 
     public void Clear()
     {
+        HistoryContext = null;
         if (_items.Count == 0) return;
         _items.Clear();
         Version++;
@@ -122,6 +149,7 @@ public sealed class DeploymentQueueViewModel
 
     private void Add(string localPath, DeploymentQueueSource source)
     {
+        RequireNoHistorySelection();
         ArgumentException.ThrowIfNullOrWhiteSpace(localPath);
 
         var normalizedPath = Normalize(localPath);
@@ -158,3 +186,5 @@ public sealed class DeploymentQueueViewModel
         return string.Join('/', segments);
     }
 }
+
+public sealed record HistoryQueueContext(PendingGitRange Range, string TargetFingerprint);

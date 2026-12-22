@@ -52,6 +52,10 @@ public interface IGitRepositoryService
     Task<bool> IsAncestorAsync(string repositoryPath, string ancestor, string descendant, CancellationToken cancellationToken) =>
         Task.FromResult(false);
 
+    Task<IReadOnlyList<GitTreeEntry>> GetTreeEntriesAsync(
+        string repositoryPath, string commitSha, CancellationToken cancellationToken) =>
+        throw new NotSupportedException("Reading Git tree entries is unavailable.");
+
     Task<string> GetCommitFileDiffAsync(
         string repositoryPath,
         string commitSha,

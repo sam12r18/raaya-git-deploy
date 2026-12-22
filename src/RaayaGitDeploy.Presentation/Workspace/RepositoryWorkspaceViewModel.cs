@@ -230,6 +230,20 @@ public partial class RepositoryWorkspaceViewModel : ObservableObject
         return result;
     }
 
+    public GitRepositoryContext GetHistoryContext() => new(GetRequiredRepositoryPath(),
+        BranchName ?? throw new InvalidOperationException("Open a Git branch first."),
+        HeadSha ?? throw new InvalidOperationException("Open a Git commit first."));
+
+    public Task<HistoryDeploymentPreview> ReviewHistoryDeploymentAsync(
+        GitRepositoryContext expected, IReadOnlyList<HistoryCommitSelection> selections, CancellationToken token = default)
+    {
+        if (expected != GetHistoryContext())
+            throw new InvalidOperationException("The history selection belongs to a different repository or HEAD.");
+        return new HistoryDeploymentSelection(_repositoryService).ReviewAsync(expected, selections, token);
+    }
+
+    public void ClearCommitFocus() { if (!IsBusy) ClearCommitSelection(); }
+
     public async Task BrowseHistoryRefAsync(string reference, CancellationToken cancellationToken = default)
     {
         var root = GetRequiredRepositoryPath();

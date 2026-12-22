@@ -87,6 +87,8 @@ public sealed partial class RepositoryWorkspacePage : Page
         DeployQueueList.ItemsSource = null;
         DeployQueueList.ItemsSource = _deployment.Queue.Items;
         DeployQueueCount.Text = _deployment.Queue.Items.Count == 0 ? "No files queued. Select changes or add a path." : $"{_deployment.Queue.Items.Count} queued operation(s)";
+        if (_deployment.Queue.HistoryContext is { } historyQueue)
+            DeployQueueCount.Text += $" • History @ {historyQueue.Range.ToHead[..Math.Min(8, historyQueue.Range.ToHead.Length)]} • pinned destination";
         // Changing ItemsSource raises SelectionChanged synchronously. Do not lose the
         // saved selection or overwrite an unsaved draft while refreshing the list.
         _refreshingServerList = true;
@@ -106,6 +108,9 @@ public sealed partial class RepositoryWorkspacePage : Page
         DeployTargetText.Text = _deployment.Servers.SelectedProfile is { } target
             ? $"Target: {target.DisplayName} • {target.Transport} • {target.Host}:{target.Port} • {target.RemoteRoot}"
             : "No deployment target selected. Open Targets & mappings.";
+        if (_deployment.Queue.HistoryContext is { } history && (_deployment.Servers.SelectedProfile is not { } activeTarget ||
+            !string.Equals(ServerTargetIdentity.Fingerprint(activeTarget), history.TargetFingerprint, StringComparison.Ordinal)))
+            DeployTargetText.Text += " • History queue target changed — select the original target or clear the queue.";
         DeployButton.IsEnabled = _deployment.CanDeploy && !_serverFormBusy && !ViewModel.IsBusy && !_gitMutationInProgress;
         DeployReadinessText.Text = _deployment.ReviewStatusMessage;
     }
@@ -157,7 +162,9 @@ public sealed partial class RepositoryWorkspacePage : Page
         try
         {
             var root = ViewModel.RepositoryPath ?? throw new InvalidOperationException("Open a repository first.");
-            if (ViewModel.PendingRange is { } range)
+            if (_deployment.Queue.HistoryContext is { } history)
+                await _deployment.RefreshPendingDryRunAsync(root, history.Range, history.TargetFingerprint, CancellationToken.None);
+            else if (ViewModel.PendingRange is { } range)
             {
                 if (_pendingTargetFingerprint is null && !range.CanAdvanceBaseline) _pendingTargetFingerprint = ServerTargetIdentity.Fingerprint(RequiredDeploymentTarget());
                 if (_pendingTargetFingerprint is null)
@@ -600,18 +607,9 @@ public sealed partial class RepositoryWorkspacePage : Page
     private async void CommandRun_Click(object sender,RoutedEventArgs e){try{await _commands.RunSelectedAsync(CancellationToken.None);}catch(Exception ex){ShowError(ex.Message);}}
 
     private void ChangesList_SelectionChanged(object sender,SelectionChangedEventArgs e){if(!ViewModel.IsBusy&&ChangesList.SelectedItem is ChangeItemViewModel item)_=ViewModel.LoadDiffAsync(item,CancellationToken.None);}
-    private async void BrowseCommitRef_Click(object sender, RoutedEventArgs e)
-    {
-        if (ViewModel.IsBusy || HistoryRefPicker.SelectedItem is not string reference) return;
-        try { await ViewModel.BrowseHistoryRefAsync(reference, CancellationToken.None); }
-        catch (Exception ex) { ShowError(ex.Message); }
-    }
-
-    private async void CommitsList_SelectionChanged(object sender,SelectionChangedEventArgs e){if(!ViewModel.IsBusy&&CommitsList.SelectedItem is GitCommitInfo commit){CommitFilesList.SelectedItem=null;await ViewModel.SelectCommitAsync(commit,CancellationToken.None);}}
-    private async void CommitFilesList_SelectionChanged(object sender,SelectionChangedEventArgs e){if(!ViewModel.IsBusy&&CommitFilesList.SelectedItem is GitChange file)await ViewModel.SelectCommitFileAsync(file,CancellationToken.None);}
     private void ReviewStateComboBox_Loaded(object sender,RoutedEventArgs e){if(sender is ComboBox comboBox&&comboBox.DataContext is ChangeItemViewModel item)comboBox.SelectedIndex=(int)item.ReviewState;}
     private void ReviewStateComboBox_SelectionChanged(object sender,SelectionChangedEventArgs e){if(sender is ComboBox comboBox&&comboBox.DataContext is ChangeItemViewModel item&&comboBox.SelectedIndex>=0)item.ReviewState=(ReviewState)comboBox.SelectedIndex;}
-    private void ViewModel_PropertyChanged(object? sender,PropertyChangedEventArgs e){if(e.PropertyName==nameof(RepositoryWorkspaceViewModel.SelectedSection)){UpdateSectionSurface();return;}if(e.PropertyName==nameof(RepositoryWorkspaceViewModel.RepositoryPath)){_commands.SetRepository(ViewModel.RepositoryPath);ClearBaselineInput();}if(e.PropertyName==nameof(RepositoryWorkspaceViewModel.ErrorMessage))ShowError(ViewModel.ErrorMessage??string.Empty);}
+    private void ViewModel_PropertyChanged(object? sender,PropertyChangedEventArgs e){if(e.PropertyName==nameof(RepositoryWorkspaceViewModel.SelectedSection)){UpdateSectionSurface();return;}if(e.PropertyName is nameof(RepositoryWorkspaceViewModel.RepositoryPath) or nameof(RepositoryWorkspaceViewModel.HeadSha) or nameof(RepositoryWorkspaceViewModel.BranchName) or nameof(RepositoryWorkspaceViewModel.HistoryRef)) ResetHistorySelection();if(e.PropertyName==nameof(RepositoryWorkspaceViewModel.RepositoryPath)){_commands.SetRepository(ViewModel.RepositoryPath);ClearBaselineInput();}if(e.PropertyName==nameof(RepositoryWorkspaceViewModel.ErrorMessage))ShowError(ViewModel.ErrorMessage??string.Empty);}
     private void ClearBaselineInput()
     {
         if (BaseRefTextBox is null || DeploymentBaselineStatus is null) return;

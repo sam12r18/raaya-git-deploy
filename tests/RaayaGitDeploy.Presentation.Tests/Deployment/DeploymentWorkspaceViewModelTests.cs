@@ -247,6 +247,75 @@ public sealed class DeploymentWorkspaceViewModelTests
         finally { Directory.Delete(root, true); }
     }
 
+    [Fact]
+    public async Task HistoryQueuePinsHeadAndTargetAndNeverAdvancesBaseline()
+    {
+        var root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            File.WriteAllText(Path.Combine(root, "app.js"), "current HEAD");
+            var target = new ServerProfile("prod", "Production", "example.test", 22, "user", "/public_html", ServerAuthenticationMode.SshKey, "key:prod");
+            var other = target with { Id = "other", Host = "other.example.test" };
+            var queue = new DeploymentQueueViewModel();
+            var planner = new DeploymentPlanner();
+            var transport = new FakeTransport();
+            var history = new FakeHistoryStore();
+            var git = new ReviewGitStub(new GitRepositoryContext(root, "main", "target"));
+            var servers = new ServersViewModel(new FakeStore(target, other), transport);
+            var sut = new DeploymentWorkspaceViewModel(queue, servers, new DeploymentDryRunViewModel(planner), planner, new DeploymentExecutor(transport), history, git);
+            await sut.LoadServersAsync(CancellationToken.None);
+            servers.SelectedProfile = target;
+            queue.AddHistorySelection(new HistoryDeploymentPreview(git.Context, [new("app.js", GitChangeKind.Modified)], 1), ServerTargetIdentity.Fingerprint(target));
+            var selected = queue.HistoryContext!;
+            Assert.Throws<InvalidOperationException>(() => sut.RefreshDryRunPreview(root));
+            servers.SelectedProfile = other;
+            await Assert.ThrowsAsync<InvalidOperationException>(() => sut.RefreshPendingDryRunAsync(root, selected.Range, selected.TargetFingerprint, CancellationToken.None));
+            servers.SelectedProfile = target;
+            await sut.RefreshPendingDryRunAsync(root, selected.Range, selected.TargetFingerprint, CancellationToken.None);
+            Assert.False(sut.PreviewPlan!.Context!.CoversAllGitChanges);
+            git.Context = git.Context with { HeadSha = "different" };
+            await Assert.ThrowsAsync<InvalidOperationException>(() => sut.ExecuteAsync(root, CancellationToken.None));
+            Assert.Empty(transport.Uploads);
+            git.Context = git.Context with { HeadSha = "target" };
+            await sut.RefreshPendingDryRunAsync(root, selected.Range, selected.TargetFingerprint, CancellationToken.None);
+            Assert.True((await sut.ExecuteAsync(root, CancellationToken.None)).Succeeded);
+            Assert.False(sut.LastBaselineAdvanced);
+            Assert.False(Assert.Single(await history.LoadAsync(CancellationToken.None)).BaselineAdvanced);
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public async Task HistoryRetryPreservesTheOriginalHeadAndTargetPin()
+    {
+        var root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var path = Path.Combine(root, "a.txt");
+            File.WriteAllText(path, "content");
+            var target = new ServerProfile("prod", "Production", "example.test", 22, "user", "/public_html", ServerAuthenticationMode.SshKey, "key:prod");
+            var queue = new DeploymentQueueViewModel();
+            var planner = new DeploymentPlanner();
+            var transport = new FakeTransport();
+            var git = new ReviewGitStub(new GitRepositoryContext(root, "main", "newer"));
+            var servers = new ServersViewModel(new FakeStore(target), transport);
+            var sut = new DeploymentWorkspaceViewModel(queue, servers, new DeploymentDryRunViewModel(planner), planner, new DeploymentExecutor(transport), new FakeHistoryStore(), git);
+            await sut.LoadServersAsync(CancellationToken.None);
+            sut.PrepareRetry(new DeploymentHistoryEntry("failed", DateTimeOffset.UtcNow, target.Id, target.DisplayName, false,
+                [new(new DeploymentOperation(DeploymentOperationKind.Upload, path, "/public_html/a.txt"), DeploymentItemStatus.Failed)],
+                RepositoryPath: root, Branch: "main", FromHead: "old", ToHead: "old", ServerTargetFingerprint: ServerTargetIdentity.Fingerprint(target)), root);
+            var pin = queue.HistoryContext!;
+            Assert.Equal("old", pin.Range.ToHead);
+            Assert.Equal(ServerTargetIdentity.Fingerprint(target), pin.TargetFingerprint);
+            Assert.False(pin.Range.CanAdvanceBaseline);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => sut.RefreshPendingDryRunAsync(root, pin.Range, pin.TargetFingerprint, CancellationToken.None));
+            Assert.Empty(transport.Uploads);
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
     private sealed class ReviewGitStub(GitRepositoryContext context) : IGitRepositoryService
     {
         public GitRepositoryContext Context {get;set;}=context;

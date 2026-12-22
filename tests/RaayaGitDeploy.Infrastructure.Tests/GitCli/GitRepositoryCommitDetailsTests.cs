@@ -40,6 +40,56 @@ public sealed class GitRepositoryCommitDetailsTests : IDisposable
     }
 
     [Fact]
+    public async Task GetTreeEntriesAsync_ReadsExactCommitAndIncludesDirectoriesAndLiteralPaths()
+    {
+        Directory.CreateDirectory(_repositoryPath);
+        RunGit("init");
+        RunGit("config", "user.name", "Tree Tester");
+        RunGit("config", "user.email", "tree@example.test");
+        Directory.CreateDirectory(Path.Combine(_repositoryPath, "folder"));
+        File.WriteAllText(Path.Combine(_repositoryPath, "folder", "space name.txt"), "file");
+        File.WriteAllText(Path.Combine(_repositoryPath, "old.txt"), "old");
+        RunGit("add", ".");
+        RunGit("commit", "-m", "baseline");
+        var before = RunGit("rev-parse", "HEAD").Trim();
+        File.Delete(Path.Combine(_repositoryPath, "old.txt"));
+        RunGit("add", "-A");
+        RunGit("commit", "-m", "delete");
+        var service = new GitRepositoryService(new GitProcessRunner());
+        var past = await service.GetTreeEntriesAsync(_repositoryPath, before, CancellationToken.None);
+        var current = await service.GetTreeEntriesAsync(_repositoryPath, "HEAD", CancellationToken.None);
+        Assert.Contains(past, entry => entry.Path == "old.txt" && entry.IsRegularFile);
+        Assert.DoesNotContain(current, entry => entry.Path == "old.txt");
+        Assert.Contains(current, entry => entry.Path == "folder" && !entry.IsRegularFile && entry.ObjectType == "tree");
+        Assert.Contains(current, entry => entry.Path == "folder/space name.txt" && entry.IsRegularFile);
+    }
+
+    [Fact]
+    public async Task MergeCommitDetailsCompareFirstParentOnly()
+    {
+        Directory.CreateDirectory(_repositoryPath);
+        RunGit("init", "-b", "main");
+        RunGit("config", "user.name", "Merge Tester");
+        RunGit("config", "user.email", "merge@example.test");
+        File.WriteAllText(Path.Combine(_repositoryPath, "base.txt"), "base");
+        RunGit("add", ".");
+        RunGit("commit", "-m", "baseline");
+        RunGit("switch", "-c", "topic");
+        File.WriteAllText(Path.Combine(_repositoryPath, "feature.txt"), "feature");
+        RunGit("add", ".");
+        RunGit("commit", "-m", "feature");
+        RunGit("switch", "main");
+        File.WriteAllText(Path.Combine(_repositoryPath, "main.txt"), "main");
+        RunGit("add", ".");
+        RunGit("commit", "-m", "main");
+        RunGit("merge", "--no-ff", "-m", "merge", "topic");
+        var git = new GitRepositoryService(new GitProcessRunner());
+        var files = await git.GetCommitChangesAsync(_repositoryPath, "HEAD", CancellationToken.None);
+        Assert.Equal("feature.txt", Assert.Single(files).Path);
+        Assert.Contains("+feature", await git.GetCommitFileDiffAsync(_repositoryPath, "HEAD", "feature.txt", CancellationToken.None));
+    }
+
+    [Fact]
     public async Task GetCommitFileDiffAsync_ReturnsOnlyRequestedCommitFile()
     {
         Directory.CreateDirectory(_repositoryPath);
