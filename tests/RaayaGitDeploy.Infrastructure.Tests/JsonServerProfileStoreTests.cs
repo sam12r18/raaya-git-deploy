@@ -76,6 +76,20 @@ public sealed class JsonServerProfileStoreTests : IDisposable
         Assert.Equal("new-key", saved.KeyReference);
     }
 
+    [Fact]
+    public async Task VerifiedFtpsPinSurvivesProfileReloadWithoutChangingCredentialReference()
+    {
+        var store = new JsonServerProfileStore(Path.Combine(_root, "servers.json"));
+        var token = TestContext.Current.CancellationToken;
+        var pin = new string('A', 64);
+        var profile = ServerProfilePolicy.Create("prod", "FTPS", "ftp.example.test", 21, "account", "/", "credential:prod", ServerTransportKind.Ftps, ftpsCertificateSha256: pin);
+        await store.UpsertAsync(profile, token);
+        var loaded = Assert.Single(await store.LoadAsync(token));
+        Assert.Equal(pin, loaded.FtpsCertificateSha256);
+        Assert.Equal(profile.KeyReference, loaded.KeyReference);
+        Assert.Equal(profile, loaded);
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_root)) Directory.Delete(_root, recursive: true);

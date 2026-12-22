@@ -26,4 +26,5 @@ public sealed record ServerProfile(
     ServerAuthenticationMode AuthenticationMode,
     string KeyReference,
     ServerTransportKind Transport = ServerTransportKind.Sftp,
-    IReadOnlyList<DeploymentPathMapping>? PathMappings = null);
+    IReadOnlyList<DeploymentPathMapping>? PathMappings = null,
+    string? FtpsCertificateSha256 = null);

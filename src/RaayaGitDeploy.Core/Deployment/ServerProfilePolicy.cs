@@ -23,7 +23,8 @@ public static class ServerProfilePolicy
         string remoteRoot,
         string credentialReference,
         ServerTransportKind transport,
-        IEnumerable<DeploymentPathMapping>? pathMappings = null)
+        IEnumerable<DeploymentPathMapping>? pathMappings = null,
+        string? ftpsCertificateSha256 = null)
     {
         if (string.IsNullOrWhiteSpace(id)) throw new ArgumentException("Profile id is required.", nameof(id));
         if (string.IsNullOrWhiteSpace(displayName)) throw new ArgumentException("Profile name is required.", nameof(displayName));
@@ -47,6 +48,9 @@ public static class ServerProfilePolicy
             : ServerAuthenticationMode.ExternalCredentialReference;
 
         var mappings = DeploymentPathMappings.Normalize(pathMappings, root);
+        var pin = NormalizeFtpsCertificateSha256(ftpsCertificateSha256);
+        if (pin is not null && transport != ServerTransportKind.Ftps)
+            throw new ArgumentException("A verified TLS certificate fingerprint is only valid for explicit FTPS.", nameof(ftpsCertificateSha256));
         return new ServerProfile(
             id.Trim(),
             displayName.Trim(),
@@ -57,6 +61,21 @@ public static class ServerProfilePolicy
             authenticationMode,
             credentialReference.Trim(),
             transport,
-            mappings.Count == 0 ? null : mappings);
+            mappings.Count == 0 ? null : mappings,
+            pin);
     }
+    public static string? NormalizeFtpsCertificateSha256(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return null;
+        var normalized = string.Concat(value.Where(c => c != ':' && c != '-' && !char.IsWhiteSpace(c))).ToUpperInvariant();
+        if (normalized.Length != 64 || normalized.Any(c => !Uri.IsHexDigit(c)))
+            throw new ArgumentException("Enter the certificate SHA-256 fingerprint (64 hexadecimal digits).", nameof(value));
+        return normalized;
+    }
+
+    /// <summary>A saved password or verified certificate must not silently cross account or protocol boundaries.</summary>
+    public static bool HasSameConnection(ServerProfile profile, string host, int port, string username, ServerTransportKind transport) =>
+        string.Equals(profile.Host, host.Trim(), StringComparison.OrdinalIgnoreCase) &&
+        profile.Port == port && string.Equals(profile.Username, username.Trim(), StringComparison.Ordinal) &&
+        profile.Transport == transport;
 }

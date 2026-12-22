@@ -82,6 +82,8 @@ public sealed class JsonServerProfileStore : IServerProfileStore
         if (profile.Port is < 1 or > 65535) throw new ArgumentOutOfRangeException(nameof(profile), "Server port must be between 1 and 65535.");
 
         _ = DeploymentPathMappings.Normalize(profile.PathMappings, profile.RemoteRoot);
+        if (ServerProfilePolicy.NormalizeFtpsCertificateSha256(profile.FtpsCertificateSha256) is not null && profile.Transport != ServerTransportKind.Ftps)
+            throw new InvalidDataException("A verified TLS certificate fingerprint is only valid for explicit FTPS.");
         var expectedAuthentication = profile.Transport == ServerTransportKind.Sftp
             ? ServerAuthenticationMode.SshKey
             : ServerAuthenticationMode.ExternalCredentialReference;

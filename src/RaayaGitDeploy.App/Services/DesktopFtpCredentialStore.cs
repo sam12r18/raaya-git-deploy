@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Security.Cryptography;
+using System.Runtime.Versioning;
 using System.Text.Json;
 using RaayaGitDeploy.Core.Deployment;
 using RaayaGitDeploy.Infrastructure.Deployment;
@@ -7,6 +8,7 @@ using RaayaGitDeploy.Infrastructure.Deployment;
 namespace RaayaGitDeploy.App.Services;
 
 /// <summary>Windows-only FTP secret boundary. Profile JSON contains an opaque reference only.</summary>
+[SupportedOSPlatform("windows")]
 public sealed class DesktopFtpCredentialStore(string directory) : IFtpCredentialResolver
 {
     private const string Prefix = "ftp:";
@@ -16,6 +18,11 @@ public sealed class DesktopFtpCredentialStore(string directory) : IFtpCredential
     public static bool IsManagedReference(string? reference) =>
         reference is not null && reference.StartsWith(Prefix, StringComparison.Ordinal) &&
         Guid.TryParseExact(reference[Prefix.Length..], "N", out _);
+
+    /// <summary>Indicates that a protected file is available; actual DPAPI decryption and account validation still happen at use.</summary>
+    public bool HasSavedPassword(ServerProfile profile) =>
+        (profile.Transport is ServerTransportKind.Ftp or ServerTransportKind.Ftps) &&
+        IsManagedReference(profile.KeyReference) && File.Exists(GetPath(profile.KeyReference));
 
     public async Task SaveAsync(ServerProfile profile, string password, CancellationToken cancellationToken)
     {

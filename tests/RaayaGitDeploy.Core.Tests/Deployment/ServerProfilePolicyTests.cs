@@ -49,4 +49,24 @@ public sealed class ServerProfilePolicyTests
         Assert.Throws<ArgumentOutOfRangeException>(() => ServerProfilePolicy.Create(
             "server", "Server", "example.com", port, "user", "/app", "credential:server", ServerTransportKind.Ftp));
     }
+    [Fact]
+    public void Create_NormalizesVerifiedPinForFtpsOnly()
+    {
+        var colonSeparated = string.Join(":", Enumerable.Repeat("aB", 32));
+        var profile = ServerProfilePolicy.Create("server", "Server", "ftp.example.com", 21, "user", "/", "credential:server", ServerTransportKind.Ftps, ftpsCertificateSha256: colonSeparated);
+        Assert.Equal(string.Concat(Enumerable.Repeat("AB", 32)), profile.FtpsCertificateSha256);
+        Assert.Throws<ArgumentException>(() => ServerProfilePolicy.Create("server", "Server", "ftp.example.com", 21, "user", "/", "credential:server", ServerTransportKind.Ftp, ftpsCertificateSha256: colonSeparated));
+        Assert.Throws<ArgumentException>(() => ServerProfilePolicy.Create("server", "Server", "ftp.example.com", 21, "user", "/", "credential:server", ServerTransportKind.Ftps, ftpsCertificateSha256: "not-a-fingerprint"));
+    }
+
+    [Fact]
+    public void CredentialScopeIgnoresRootButRejectsChangedAccountHostPortOrProtocol()
+    {
+        var profile = ServerProfilePolicy.Create("server", "Server", "ftp.example.com", 21, "user", "/", "credential:server", ServerTransportKind.Ftps);
+        Assert.True(ServerProfilePolicy.HasSameConnection(profile, "FTP.EXAMPLE.COM", 21, "user", ServerTransportKind.Ftps));
+        Assert.False(ServerProfilePolicy.HasSameConnection(profile, "other.example.com", 21, "user", ServerTransportKind.Ftps));
+        Assert.False(ServerProfilePolicy.HasSameConnection(profile, "ftp.example.com", 22, "user", ServerTransportKind.Ftps));
+        Assert.False(ServerProfilePolicy.HasSameConnection(profile, "ftp.example.com", 21, "another-user", ServerTransportKind.Ftps));
+        Assert.False(ServerProfilePolicy.HasSameConnection(profile, "ftp.example.com", 21, "user", ServerTransportKind.Ftp));
+    }
 }
