@@ -83,6 +83,7 @@ public sealed partial class RepositoryWorkspacePage : Page
     {
         DeployQueueList.ItemsSource = null;
         DeployQueueList.ItemsSource = _deployment.Queue.Items;
+        DeployQueueCount.Text = _deployment.Queue.Items.Count == 0 ? "No files queued. Select changes or add a path." : $"{_deployment.Queue.Items.Count} queued operation(s)";
         // Changing ItemsSource raises SelectionChanged synchronously. Do not lose the
         // saved selection or overwrite an unsaved draft while refreshing the list.
         _refreshingServerList = true;
@@ -101,7 +102,7 @@ public sealed partial class RepositoryWorkspacePage : Page
         DestructiveDryRunInfo.IsOpen = review?.RequiresExplicitConfirmation == true;
         DeployTargetText.Text = _deployment.Servers.SelectedProfile is { } target
             ? $"Target: {target.DisplayName} • {target.Transport} • {target.Host}:{target.Port} • {target.RemoteRoot}"
-            : "No deployment target selected. Choose a server in Servers.";
+            : "No deployment target selected. Open Targets & mappings.";
         DeployButton.IsEnabled = _deployment.CanDeploy && !_serverFormBusy && !ViewModel.IsBusy && !_gitMutationInProgress;
         DeployReadinessText.Text = _deployment.ReviewStatusMessage;
     }

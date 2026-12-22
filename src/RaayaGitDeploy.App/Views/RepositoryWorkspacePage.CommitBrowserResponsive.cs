@@ -16,11 +16,13 @@ public sealed partial class RepositoryWorkspacePage
         WorkbenchNavigation.PaneClosed += (_, _) => UpdateNavigationWidth();
         CommitsWorkspace.SizeChanged += (_, e) => ApplyCommitBrowserResponsiveLayout(e.NewSize.Width);
         ServersWorkspace.SizeChanged += (_, e) => ApplyServersResponsiveLayout(e.NewSize.Width);
+        DeploymentReviewPanes.SizeChanged += (_, e) => ApplyDeploymentResponsiveLayout(e.NewSize.Width);
         Loaded += (_, _) =>
         {
             ApplyNavigationLayout(WorkbenchLayout.ActualWidth);
             ApplyCommitBrowserResponsiveLayout(CommitsWorkspace.ActualWidth);
             ApplyServersResponsiveLayout(ServersWorkspace.ActualWidth);
+            ApplyDeploymentResponsiveLayout(DeploymentReviewPanes.ActualWidth);
         };
     }
 
@@ -58,4 +60,17 @@ public sealed partial class RepositoryWorkspacePage
         ServersWorkspace.ColumnDefinitions[0].MinWidth = compact ? 100 : 220;
         ServersWorkspace.ColumnDefinitions[1].MinWidth = compact ? 160 : 320;
     }
+
+    private void ApplyDeploymentResponsiveLayout(double width)
+    {
+        if (width <= 0) return;
+        var narrow = width < 720;
+        Grid.SetColumn(DeployPreviewPane, narrow ? 0 : 1);
+        Grid.SetRow(DeployPreviewPane, narrow ? 1 : 0);
+        DeploymentReviewPanes.ColumnDefinitions[0].Width = new GridLength(narrow ? 1 : 4, GridUnitType.Star);
+        DeploymentReviewPanes.ColumnDefinitions[1].Width = narrow ? new GridLength(0) : new GridLength(6, GridUnitType.Star);
+        DeploymentReviewPanes.RowDefinitions[0].Height = new GridLength(1, GridUnitType.Star);
+        DeploymentReviewPanes.RowDefinitions[1].Height = narrow ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+    }
+
 }
