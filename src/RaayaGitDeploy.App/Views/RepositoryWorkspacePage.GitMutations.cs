@@ -10,6 +10,7 @@ namespace RaayaGitDeploy.App.Views;
 public sealed partial class RepositoryWorkspacePage
 {
     private bool _gitMutationInProgress;
+    private string? _pendingTargetFingerprint;
 
     private RepositoryCommitWorkflow CommitWorkflow =>
         ((App)Application.Current).Services.GetRequiredService<RepositoryCommitWorkflow>();
@@ -172,6 +173,7 @@ public sealed partial class RepositoryWorkspacePage
                 return;
             }
 
+            _pendingTargetFingerprint = ServerTargetIdentity.Fingerprint(profile);
             BaseRefTextBox.Text = ViewModel.BaseRef ?? string.Empty;
             ChangesList.SelectedItems.Clear();
             RefreshGitMutationSurface($"Pending changes: {ViewModel.Changes.Count} path(s). Review and queue only the intended files. Nothing was uploaded.");

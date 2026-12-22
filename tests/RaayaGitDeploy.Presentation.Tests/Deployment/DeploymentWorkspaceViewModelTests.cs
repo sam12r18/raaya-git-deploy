@@ -1,4 +1,6 @@
 using RaayaGitDeploy.Core.Deployment;
+using RaayaGitDeploy.Core.Git;
+using RaayaGitDeploy.Presentation.Workspace;
 using RaayaGitDeploy.Presentation.Deployment;
 
 namespace RaayaGitDeploy.Presentation.Tests.Deployment;
@@ -141,6 +143,76 @@ public sealed class DeploymentWorkspaceViewModelTests
         var error = Assert.Throws<InvalidOperationException>(() => sut.PrepareRetry(entry, root));
         Assert.Contains("no longer available", error.Message, StringComparison.Ordinal);
         Assert.Empty(sut.Queue.Items);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    public async Task Only_full_reviewed_git_range_advances_baseline(bool queueAll, bool advances)
+    {
+        var root=Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            File.WriteAllText(Path.Combine(root,"a.js"),"a");
+            File.WriteAllText(Path.Combine(root,"b.js"),"b");
+            var profile = new ServerProfile("prod","Production","example.test",22,"user","/public_html",ServerAuthenticationMode.SshKey,"key:prod");
+            var transport=new FakeTransport();
+            var history=new FakeHistoryStore();
+            var queue=new DeploymentQueueViewModel();
+            var git=new ReviewGitStub(new GitRepositoryContext(root,"main","target"));
+            var planner=new DeploymentPlanner();
+            var sut=new DeploymentWorkspaceViewModel(queue,new ServersViewModel(new FakeStore(profile),transport),
+                new DeploymentDryRunViewModel(planner),planner,new DeploymentExecutor(transport),history,git);
+            await sut.LoadServersAsync(CancellationToken.None);
+            var required=new DeploymentQueueItem[] {new("a.js",DeploymentQueueSource.GitDetected),new("b.js",DeploymentQueueSource.GitDetected)};
+            queue.AddGitChanges(root, queueAll ? [new GitChange("a.js",GitChangeKind.Modified),new GitChange("b.js",GitChangeKind.Modified)] : [new GitChange("a.js",GitChangeKind.Modified)]);
+            await sut.RefreshPendingDryRunAsync(root,new PendingGitRange(root,"main","base","target",required),ServerTargetIdentity.Fingerprint(profile),CancellationToken.None);
+            Assert.Equal(advances,sut.PreviewPlan?.Context?.CoversAllGitChanges);
+            Assert.True((await sut.ExecuteAsync(root,CancellationToken.None)).Succeeded);
+            var record=Assert.Single(await history.LoadAsync(CancellationToken.None));
+            Assert.Equal(advances,record.BaselineAdvanced);
+            Assert.Equal("target",record.ToHead);
+            var baseline=await new DeploymentBaselineService(history).GetLastForTargetAsync(root,profile,CancellationToken.None);
+            if(advances) Assert.Equal("target",baseline?.ToHead); else Assert.Null(baseline);
+        }
+        finally { Directory.Delete(root,true); }
+    }
+
+    [Fact]
+    public async Task Changed_head_blocks_reviewed_range_before_remote_upload()
+    {
+        var root=Path.Combine(Path.GetTempPath(),Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            File.WriteAllText(Path.Combine(root,"app.js"),"bundle");
+            var profile=new ServerProfile("prod","Production","example.test",22,"user","/public_html",ServerAuthenticationMode.SshKey,"key:prod");
+            var transport=new FakeTransport();
+            var git=new ReviewGitStub(new GitRepositoryContext(root,"main","target"));
+            var planner=new DeploymentPlanner();
+            var queue=new DeploymentQueueViewModel();
+            var sut=new DeploymentWorkspaceViewModel(queue,new ServersViewModel(new FakeStore(profile),transport),
+                new DeploymentDryRunViewModel(planner),planner,new DeploymentExecutor(transport),new FakeHistoryStore(),git);
+            await sut.LoadServersAsync(CancellationToken.None);
+            queue.AddGitChanges(root,[new GitChange("app.js",GitChangeKind.Modified)]);
+            var range=new PendingGitRange(root,"main","base","target",[new("app.js",DeploymentQueueSource.GitDetected)]);
+            await sut.RefreshPendingDryRunAsync(root,range,ServerTargetIdentity.Fingerprint(profile),CancellationToken.None);
+            git.Context=git.Context with {HeadSha="other"};
+            await Assert.ThrowsAsync<InvalidOperationException>(()=>sut.ExecuteAsync(root,CancellationToken.None));
+            Assert.Empty(transport.Uploads);
+        }
+        finally { Directory.Delete(root,true); }
+    }
+
+    private sealed class ReviewGitStub(GitRepositoryContext context) : IGitRepositoryService
+    {
+        public GitRepositoryContext Context {get;set;}=context;
+        public Task<GitRepositoryContext> GetContextAsync(string path,CancellationToken token)=>Task.FromResult(Context);
+        public Task<IReadOnlyList<GitWorkingTreeChange>> GetWorkingTreeChangesAsync(string path,CancellationToken token)=>Task.FromResult<IReadOnlyList<GitWorkingTreeChange>>([]);
+        public Task<IReadOnlyList<GitChange>> GetChangesSinceAsync(string path,GitComparisonRequest request,CancellationToken token)=>Task.FromResult<IReadOnlyList<GitChange>>([]);
+        public Task<string> GetDiffAsync(string path,string file,string? baseRef,CancellationToken token)=>Task.FromResult(string.Empty);
+        public Task<string> GetDiffAsync(string path,string file,string? baseRef,long max,CancellationToken token)=>Task.FromResult(string.Empty);
     }
 
     private static DeploymentWorkspaceViewModel CreateSut(DeploymentQueueViewModel queue, ServersViewModel servers, IRemoteTransport transport)

@@ -68,11 +68,13 @@ public sealed class DeploymentBaselineServiceTests
         var profile = new ServerProfile("prod","Production","example.test",22,"deploy","/var/www/a",ServerAuthenticationMode.SshKey,"key:one");
         var time=DateTimeOffset.UtcNow;
         var current = Entry("current", true, @"C:\work\app", "prod", "aaa", time)
-            with { ServerTargetFingerprint = ServerTargetIdentity.Fingerprint(profile) };
+            with { ServerTargetFingerprint = ServerTargetIdentity.Fingerprint(profile), BaselineAdvanced = true };
         var legacy = Entry("legacy", true, @"C:\work\app", "prod", "bbb", time.AddMinutes(5));
         var failed = Entry("failed", false, @"C:\work\app", "prod", "ccc", time.AddMinutes(9))
             with { ServerTargetFingerprint = ServerTargetIdentity.Fingerprint(profile) };
-        var sut = new DeploymentBaselineService(new MemoryHistoryStore([current, legacy, failed]));
+        var partial = Entry("partial", true, @"C:\work\app", "prod", "ddd", time.AddMinutes(10))
+            with { ServerTargetFingerprint = ServerTargetIdentity.Fingerprint(profile) };
+        var sut = new DeploymentBaselineService(new MemoryHistoryStore([current, legacy, failed, partial]));
         Assert.Equal("aaa", (await sut.GetLastForTargetAsync(@"C:\work\app",profile,CancellationToken.None))?.ToHead);
         Assert.Null(await sut.GetLastForTargetAsync(@"C:\work\app",profile with {RemoteRoot="/var/www/b"},CancellationToken.None));
         Assert.Null(await sut.GetLastForTargetAsync(@"C:\work\app",profile with {Host="other.test"},CancellationToken.None));

@@ -144,7 +144,28 @@ public sealed partial class RepositoryWorkspacePage : Page
     }
 
     private void DeployClear_Click(object sender, RoutedEventArgs e) { if (_deployment.IsExecuting || _serverFormBusy) return; _deployment.Queue.Clear(); RefreshDeploymentSurface(); }
-    private void DryRun_Click(object sender, RoutedEventArgs e) { try { if (_deployment.IsExecuting || _serverFormBusy || ViewModel.IsBusy || _gitMutationInProgress) return; if (string.IsNullOrWhiteSpace(ViewModel.RepositoryPath)) throw new InvalidOperationException("Open a repository first."); _deployment.RefreshDryRunPreview(ViewModel.RepositoryPath); DeployResultText.Text = _deployment.MissingUploadCount > 0 ? "Dry Run contains missing upload files. Restore or remove them before deploying." : "Dry Run ready. Review the mapping before Deploy."; RefreshDeploymentSurface(); } catch (Exception ex) { ShowError(ex.Message); } }
+    private async void DryRun_Click(object sender, RoutedEventArgs e)
+    {
+        if (!TryBeginGitMutation("Reviewing deployment plan...")) return;
+        try
+        {
+            var root = ViewModel.RepositoryPath ?? throw new InvalidOperationException("Open a repository first.");
+            if (ViewModel.PendingRange is { } range)
+            {
+                if (_pendingTargetFingerprint is null)
+                    throw new InvalidOperationException("The target changed. Run Pull & review for the selected destination first.");
+                await _deployment.RefreshPendingDryRunAsync(root, range, _pendingTargetFingerprint, CancellationToken.None);
+            }
+            else _deployment.RefreshDryRunPreview(root);
+            DeployResultText.Text = _deployment.MissingUploadCount > 0
+                ? "Dry Run contains missing upload files. Restore or remove them before deploying."
+                : _deployment.PreviewPlan?.Context is { } git && git.CoversAllGitChanges
+                    ? "Dry Run ready. All pending Git paths are present; the baseline advances only after complete success."
+                    : "Dry Run ready. This is a partial/manual selection; the deployed baseline will not advance automatically.";
+        }
+        catch (Exception ex) { ShowError(ex.Message); }
+        finally { EndGitMutation(); RefreshDeploymentSurface(); }
+    }
     private async void Deploy_Click(object sender, RoutedEventArgs e)
     {
         try
@@ -160,7 +181,7 @@ public sealed partial class RepositoryWorkspacePage : Page
             var result = await _deployment.ExecuteAsync(ViewModel.RepositoryPath, CancellationToken.None);
             var failed = result.Items.Count(item => item.Status == DeploymentItemStatus.Failed);
             var blocked = result.Items.Count(item => item.Status == DeploymentItemStatus.Blocked);
-            DeployResultText.Text = result.Succeeded ? $"Deployment succeeded ({result.Items.Count} operation(s))." : $"Deployment completed with {failed} failed and {blocked} blocked operation(s). Open History for details and recovery guidance.";
+            DeployResultText.Text = result.Succeeded ? $"Deployment succeeded ({result.Items.Count} operation(s)). " + (_deployment.LastBaselineAdvanced ? "All pending Git paths were transferred; deployed SHA recorded." : "The deployed baseline was not changed.") : $"Deployment completed with {failed} failed and {blocked} blocked operation(s). Open History for details and recovery guidance.";
             await LoadHistoryAsync();
         }
         catch (Exception ex) { DeployResultText.Text = "Deployment failed before completion. Correct the error and run Dry Run again before retrying."; ShowError(ex.Message); }
@@ -424,6 +445,7 @@ public sealed partial class RepositoryWorkspacePage : Page
     private void ClearBaselineInput()
     {
         if (BaseRefTextBox is null || DeploymentBaselineStatus is null) return;
+        _pendingTargetFingerprint = null;
         BaseRefTextBox.Text = string.Empty;
         DeploymentBaselineStatus.Text = "Load the baseline for the current repository and server.";
     }

@@ -24,12 +24,14 @@ public sealed class DeploymentBaselineService(IDeploymentHistoryStore store)
         var entries = await store.LoadAsync(cancellationToken).ConfigureAwait(false);
 
         return entries.Where(entry =>
-                entry.Succeeded && !string.IsNullOrWhiteSpace(entry.RepositoryPath) &&
+                entry.Succeeded && (entry.ServerTargetFingerprint is null || entry.EventKind == DeploymentHistoryEventKind.BaselineMarked || entry.BaselineAdvanced) &&
+                !string.IsNullOrWhiteSpace(entry.RepositoryPath) &&
                 !string.IsNullOrWhiteSpace(entry.ToHead) &&
                 string.Equals(NormalizeRepositoryPath(entry.RepositoryPath!), targetRepository,
                     StringComparison.OrdinalIgnoreCase) &&
                 string.Equals(entry.ServerProfileId, serverProfileId, StringComparison.Ordinal) &&
-                (fingerprint is null || string.Equals(entry.ServerTargetFingerprint, fingerprint, StringComparison.Ordinal)))
+                (fingerprint is null || (string.Equals(entry.ServerTargetFingerprint, fingerprint, StringComparison.Ordinal) &&
+                    (entry.EventKind == DeploymentHistoryEventKind.BaselineMarked || entry.BaselineAdvanced))))
             .OrderByDescending(entry => entry.FinishedAt ?? entry.StartedAt)
             .FirstOrDefault();
     }

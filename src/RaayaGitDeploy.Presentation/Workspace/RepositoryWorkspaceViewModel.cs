@@ -31,6 +31,7 @@ public partial class RepositoryWorkspaceViewModel : ObservableObject
     public RepositoryWorkspaceViewModel(IGitRepositoryService repositoryService) =>
         _repositoryService = repositoryService ?? throw new ArgumentNullException(nameof(repositoryService));
 
+    public PendingGitRange? PendingRange { get; private set; }
     public ObservableCollection<ChangeItemViewModel> Changes { get; } = new();
     public ObservableCollection<GitCommitInfo> Commits { get; } = new();
     public ObservableCollection<string> HistoryRefs { get; } = new() { "HEAD" };
@@ -108,6 +109,7 @@ public partial class RepositoryWorkspaceViewModel : ObservableObject
 
             var fromHead = known?.Sha ?? before.HeadSha;
             BaseRef = null;
+            PendingRange = null;
             SelectedDiffText = null;
             ClearChanges();
             var update = await updater.UpdateFastForwardOnlyAsync(root, cancellationToken);
@@ -129,6 +131,7 @@ public partial class RepositoryWorkspaceViewModel : ObservableObject
             HeadSha = current.HeadSha;
             BaseRef = fromHead;
             SetChanges(changes);
+            PendingRange = new PendingGitRange(current.RootPath, current.BranchName, fromHead, current.HeadSha, changes.SelectMany(ToDeploymentQueueItems).ToArray());
             foreach (var reference in refs) HistoryRefs.Add(reference);
             foreach (var commit in commits) Commits.Add(commit);
             result = update;
@@ -172,7 +175,7 @@ public partial class RepositoryWorkspaceViewModel : ObservableObject
     public async Task CompareSinceAsync(string baseRef, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(baseRef); var path = GetRequiredRepositoryPath(); var normalized = baseRef.Trim();
-        await ExecuteAsync(async () => { BaseRef = null; SelectedDiffText = null; ClearChanges(); var changes = await _repositoryService.GetChangesSinceAsync(path, new GitComparisonRequest(normalized), cancellationToken); BaseRef = normalized; SetChanges(changes); }, cancellationToken);
+        await ExecuteAsync(async () => { BaseRef = null; PendingRange = null; SelectedDiffText = null; ClearChanges(); var changes = await _repositoryService.GetChangesSinceAsync(path, new GitComparisonRequest(normalized), cancellationToken); BaseRef = normalized; SetChanges(changes); }, cancellationToken);
     }
 
     public async Task LoadDiffAsync(ChangeItemViewModel item, CancellationToken cancellationToken = default)
@@ -184,7 +187,7 @@ public partial class RepositoryWorkspaceViewModel : ObservableObject
         try { await operation(); } catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; } catch (Exception exception) { ErrorMessage = exception.Message; } finally { IsBusy = false; }
     }
 
-    private void ClearRepositoryState() { RepositoryPath = null; BranchName = null; HeadSha = null; BaseRef = null; SelectedDiffText = null; DryRunPlan = null; ClearChanges(); Commits.Clear(); HistoryRefs.Clear(); HistoryRefs.Add("HEAD"); HistoryRef = "HEAD"; ClearCommitSelection(); }
+    private void ClearRepositoryState() { PendingRange = null; RepositoryPath = null; BranchName = null; HeadSha = null; BaseRef = null; SelectedDiffText = null; DryRunPlan = null; ClearChanges(); Commits.Clear(); HistoryRefs.Clear(); HistoryRefs.Add("HEAD"); HistoryRef = "HEAD"; ClearCommitSelection(); }
     private void ClearCommitSelection() { SelectedCommit = null; CommitChanges.Clear(); SelectedCommitFile = null; SelectedCommitDiffText = null; }
     private void SetWorkingTreeChanges(IReadOnlyList<GitWorkingTreeChange> changes)
     { var domainChanges = changes.Select(static change => new GitChange(change.Path, change.Kind, change.OriginalPath)).ToArray(); var flagsByPath = changes.ToDictionary(static change => change.Path, static change => (change.IsStaged, change.IsUnstaged), StringComparer.Ordinal); SetChanges(domainChanges, item => flagsByPath.TryGetValue(item.Path, out var flags) ? flags : default); }
@@ -214,3 +217,5 @@ public partial class RepositoryWorkspaceViewModel : ObservableObject
     private void ClearChanges() { _reviewSession = null; Changes.Clear(); NotifyDeploymentQueueChanged(); }
     private string GetRequiredRepositoryPath() => !string.IsNullOrWhiteSpace(RepositoryPath) ? RepositoryPath : throw new InvalidOperationException("Open a Git repository before running this operation.");
 }
+
+public sealed record PendingGitRange(string RepositoryPath, string Branch, string FromHead, string ToHead, IReadOnlyList<DeploymentQueueItem> RequiredItems);

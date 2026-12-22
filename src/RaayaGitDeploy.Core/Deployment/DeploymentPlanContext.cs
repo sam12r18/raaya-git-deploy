@@ -5,4 +5,6 @@ public sealed record DeploymentPlanContext(
     string Branch,
     string? FromHead,
     string ToHead,
-    string ServerProfileId);
+    string ServerProfileId,
+    string? ServerTargetFingerprint = null,
+    bool CoversAllGitChanges = false);
