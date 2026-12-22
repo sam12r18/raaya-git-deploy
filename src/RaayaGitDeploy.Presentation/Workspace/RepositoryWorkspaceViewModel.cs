@@ -88,6 +88,54 @@ public partial class RepositoryWorkspaceViewModel : ObservableObject
         }, cancellationToken);
     }
 
+    /// <summary>Review a known deployed commit; never infer deployment from the previous pull.</summary>
+    public async Task<GitUpdateResult?> PullAndReviewAsync(IGitUpdateService updater, string deployedSha, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(updater);
+        var root = GetRequiredRepositoryPath();
+        var baseline = deployedSha.Trim();
+        GitUpdateResult? result = null;
+        await ExecuteAsync(async () =>
+        {
+            if (baseline.Length is not (40 or 64) || !baseline.All(Uri.IsHexDigit))
+                throw new InvalidOperationException("Enter the full commit SHA known to be deployed on this host.");
+
+            var before = await _repositoryService.GetContextAsync(root, cancellationToken);
+            var recent = await _repositoryService.GetRecentCommitsAsync(root, 200, cancellationToken);
+            var known = recent.FirstOrDefault(commit => string.Equals(commit.Sha, baseline, StringComparison.OrdinalIgnoreCase));
+            if (!string.Equals(before.HeadSha, baseline, StringComparison.OrdinalIgnoreCase) && known is null)
+                throw new InvalidOperationException("The deployed commit must be reachable in the current branch's last 200 commits. No Pull was performed.");
+
+            var fromHead = known?.Sha ?? before.HeadSha;
+            BaseRef = null;
+            SelectedDiffText = null;
+            ClearChanges();
+            var update = await updater.UpdateFastForwardOnlyAsync(root, cancellationToken);
+            var current = await _repositoryService.GetContextAsync(root, cancellationToken);
+            if (!string.Equals(current.HeadSha, update.NewHead, StringComparison.Ordinal) ||
+                !string.Equals(current.BranchName, update.Branch, StringComparison.Ordinal))
+                throw new InvalidOperationException("The repository changed during Pull. Refresh and review again.");
+
+            if ((await _repositoryService.GetWorkingTreeChangesAsync(root, cancellationToken)).Count != 0)
+                throw new InvalidOperationException("The working tree changed during Pull. Refresh and resolve local changes before reviewing a deployment.");
+            var changes = await _repositoryService.GetChangesBetweenAsync(root, fromHead, current.HeadSha, cancellationToken);
+            var commits = await _repositoryService.GetRecentCommitsAsync(root, RecentCommitLimit, cancellationToken);
+            var refs = await _repositoryService.GetHistoryRefsAsync(root, cancellationToken);
+            var finalContext = await _repositoryService.GetContextAsync(root, cancellationToken);
+            if (current != finalContext) throw new InvalidOperationException("The repository changed during review. Refresh and review again.");
+            ClearRepositoryState();
+            RepositoryPath = current.RootPath;
+            BranchName = current.BranchName;
+            HeadSha = current.HeadSha;
+            BaseRef = fromHead;
+            SetChanges(changes);
+            foreach (var reference in refs) HistoryRefs.Add(reference);
+            foreach (var commit in commits) Commits.Add(commit);
+            result = update;
+        }, cancellationToken);
+        return result;
+    }
+
     public async Task BrowseHistoryRefAsync(string reference, CancellationToken cancellationToken = default)
     {
         var root = GetRequiredRepositoryPath();

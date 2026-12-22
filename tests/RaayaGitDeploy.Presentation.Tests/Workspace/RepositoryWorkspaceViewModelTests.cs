@@ -136,6 +136,59 @@ public sealed class RepositoryWorkspaceViewModelTests
         Assert.Empty(viewModel.Changes);
     }
 
+    [Fact]
+    public async Task PullAndReview_preserves_explicit_deployed_commit_over_multiple_updates()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var service = CreateService();
+        var baseline = new string('a', 40);
+        var next = new string('b', 40);
+        var commit = new GitCommitInfo(baseline, baseline[..8], "deployed", "test", DateTimeOffset.UtcNow);
+        service.RecentCommits = [commit];
+        service.ComparedChanges = [new GitChange("src/Changed.cs", GitChangeKind.Modified)];
+        var vm = new RepositoryWorkspaceViewModel(service);
+        await vm.OpenRepositoryAsync(service.Context.RootPath, token);
+        var update = new StubUpdateService(service, next);
+
+        var result = await vm.PullAndReviewAsync(update, baseline, token);
+
+        Assert.NotNull(result);
+        Assert.NotNull(service.ExactRange);
+        Assert.Equal((baseline, next), service.ExactRange.Value);
+        Assert.Equal(baseline, vm.BaseRef);
+        Assert.Equal(next, vm.HeadSha);
+        Assert.Equal("src/Changed.cs", Assert.Single(vm.Changes).Path);
+        Assert.False(vm.Changes[0].IsSelectedForDeployment);
+    }
+
+    [Fact]
+    public async Task PullAndReview_rejects_unverified_baseline_without_pulling()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var service = CreateService();
+        var vm = new RepositoryWorkspaceViewModel(service);
+        await vm.OpenRepositoryAsync(service.Context.RootPath, token);
+        var update = new StubUpdateService(service, new string('b', 40));
+
+        Assert.Null(await vm.PullAndReviewAsync(update, new string('c', 40), token));
+        Assert.Equal(0, update.Calls);
+        Assert.NotNull(vm.ErrorMessage);
+        Assert.Null(service.ExactRange);
+    }
+
+    private sealed class StubUpdateService(StubGitRepositoryService service, string next) : IGitUpdateService
+    {
+        public int Calls { get; private set; }
+        public Task<GitUpdateResult> UpdateFastForwardOnlyAsync(string repositoryPath, CancellationToken cancellationToken)
+        {
+            Calls++;
+            var before = service.Context;
+            service.Context = before with { HeadSha = next };
+            service.WorkingTreeChanges = [];
+            return Task.FromResult(new GitUpdateResult(repositoryPath, before.BranchName, before.HeadSha, next, true));
+        }
+    }
+
     private static StubGitRepositoryService CreateService() => new()
     {
         Context = new GitRepositoryContext(
@@ -155,8 +208,12 @@ public sealed class RepositoryWorkspaceViewModelTests
 
     private sealed class StubGitRepositoryService : IGitRepositoryService
     {
-        public required GitRepositoryContext Context { get; init; }
-        public IReadOnlyList<GitWorkingTreeChange> WorkingTreeChanges { get; init; } = [];
+        public required GitRepositoryContext Context { get; set; }
+        public IReadOnlyList<GitCommitInfo> RecentCommits { get; set; } = [];
+        public (string From, string To)? ExactRange { get; private set; }
+        public Task<IReadOnlyList<GitCommitInfo>> GetRecentCommitsAsync(string repositoryPath, int limit, CancellationToken cancellationToken) => Task.FromResult(RecentCommits);
+        public Task<IReadOnlyList<GitChange>> GetChangesBetweenAsync(string repositoryPath, string baseRef, string targetRef, CancellationToken cancellationToken) { ExactRange = (baseRef, targetRef); return Task.FromResult(ComparedChanges); }
+        public IReadOnlyList<GitWorkingTreeChange> WorkingTreeChanges { get; set; } = [];
         public IReadOnlyList<GitChange> ComparedChanges { get; set; } = [];
         public string DiffText { get; set; } = string.Empty;
         public Exception? ContextException { get; set; }

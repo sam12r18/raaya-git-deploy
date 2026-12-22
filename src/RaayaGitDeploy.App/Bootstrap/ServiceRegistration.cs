@@ -23,6 +23,7 @@ public static class ServiceRegistration
         services.AddSingleton<IGitProcessRunner, GitProcessRunner>();
         services.AddSingleton<IGitRepositoryService, GitRepositoryService>();
         services.AddSingleton<IGitMutationService, GitMutationService>();
+        services.AddSingleton<IGitUpdateService, GitUpdateService>();
         services.AddTransient<ITerminalProcessAdapter, WindowsConPtyProcessAdapter>();
         services.AddTransient<ITerminalSessionFactory>(provider => new ConPtyTerminalSessionFactory(() => provider.GetRequiredService<ITerminalProcessAdapter>()));
         services.AddTransient<TerminalViewModel>();

@@ -100,7 +100,7 @@ public sealed partial class RepositoryWorkspacePage : Page
         DeployTargetText.Text = _deployment.Servers.SelectedProfile is { } target
             ? $"Target: {target.DisplayName} • {target.Transport} • {target.Host}:{target.Port} • {target.RemoteRoot}"
             : "No deployment target selected. Choose a server in Servers.";
-        DeployButton.IsEnabled = _deployment.CanDeploy && !_serverFormBusy;
+        DeployButton.IsEnabled = _deployment.CanDeploy && !_serverFormBusy && !ViewModel.IsBusy && !_gitMutationInProgress;
         DeployReadinessText.Text = _deployment.ReviewStatusMessage;
     }
     private void RefreshHistorySurface() { HistoryList.ItemsSource = null; HistoryList.ItemsSource = _deployment.History; if (_deployment.History.Count > 0) HistoryList.SelectedIndex = 0; }
@@ -108,7 +108,7 @@ public sealed partial class RepositoryWorkspacePage : Page
     {
         try
         {
-            if (_deployment.IsExecuting || _serverFormBusy) throw new InvalidOperationException("Wait for the current deployment/server operation.");
+            if (_deployment.IsExecuting || _serverFormBusy || ViewModel.IsBusy || _gitMutationInProgress) throw new InvalidOperationException("Wait for the current Git/deployment/server operation.");
             if (string.IsNullOrWhiteSpace(ViewModel.RepositoryPath)) throw new InvalidOperationException("Open a repository first.");
             var selected = ChangesList.SelectedItems.OfType<ChangeItemViewModel>().ToArray();
             if (selected.Length == 0) throw new InvalidOperationException("Select one or more changed files first.");
@@ -119,11 +119,12 @@ public sealed partial class RepositoryWorkspacePage : Page
         catch (Exception ex) { ShowError(ex.Message); }
     }
     private void DeployClear_Click(object sender, RoutedEventArgs e) { if (_deployment.IsExecuting || _serverFormBusy) return; _deployment.Queue.Clear(); RefreshDeploymentSurface(); }
-    private void DryRun_Click(object sender, RoutedEventArgs e) { try { if (_deployment.IsExecuting || _serverFormBusy) return; if (string.IsNullOrWhiteSpace(ViewModel.RepositoryPath)) throw new InvalidOperationException("Open a repository first."); _deployment.RefreshDryRunPreview(ViewModel.RepositoryPath); DeployResultText.Text = "Dry Run ready. Review the mapping before Deploy."; RefreshDeploymentSurface(); } catch (Exception ex) { ShowError(ex.Message); } }
+    private void DryRun_Click(object sender, RoutedEventArgs e) { try { if (_deployment.IsExecuting || _serverFormBusy || ViewModel.IsBusy || _gitMutationInProgress) return; if (string.IsNullOrWhiteSpace(ViewModel.RepositoryPath)) throw new InvalidOperationException("Open a repository first."); _deployment.RefreshDryRunPreview(ViewModel.RepositoryPath); DeployResultText.Text = "Dry Run ready. Review the mapping before Deploy."; RefreshDeploymentSurface(); } catch (Exception ex) { ShowError(ex.Message); } }
     private async void Deploy_Click(object sender, RoutedEventArgs e)
     {
         try
         {
+            if (ViewModel.IsBusy || _gitMutationInProgress || _serverFormBusy) throw new InvalidOperationException("Wait for the active Git/server operation.");
             if (string.IsNullOrWhiteSpace(ViewModel.RepositoryPath)) throw new InvalidOperationException("Open a repository first.");
             if (_deployment.PreviewPlan is null) throw new InvalidOperationException("Run Dry Run before deployment.");
             var review = _deployment.PreviewReview ?? throw new InvalidOperationException("Dry Run review is missing or stale. Run Dry Run again before deployment.");
