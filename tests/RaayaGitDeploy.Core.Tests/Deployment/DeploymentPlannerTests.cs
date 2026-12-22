@@ -125,6 +125,6 @@ public sealed class DeploymentPlannerTests
         var planner=new DeploymentPlanner();
         var profile=Mapped(new("one","/public_html"),new("two","/public_html"));
         Assert.Throws<InvalidOperationException>(()=>planner.Plan(repo,profile,[new("one/app.js",DeploymentQueueSource.GitDetected),new("two/app.js",DeploymentQueueSource.GitDetected)],true));
-        Assert.Throws<InvalidOperationException>(()=>planner.Plan(repo,Mapped(new(".","/raaya_core")),[new(".env",DeploymentQueueSource.GitDetected)],true));
+        Assert.Throws<InvalidOperationException>(()=>planner.Plan(repo,Mapped(new DeploymentPathMapping(".","/raaya_core")),[new(".env",DeploymentQueueSource.GitDetected)],true));
     }
 }

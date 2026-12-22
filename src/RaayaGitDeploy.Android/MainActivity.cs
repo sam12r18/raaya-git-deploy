@@ -84,7 +84,7 @@ public sealed class MainActivity : Activity
         _busy = true;
         RenderControls();
         try { await action(_lifetime.Token); }
-        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        catch (global::System.OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
         catch (CompanionAuthenticationRequiredException)
         {
             try { await ClearSessionAsync(); }
@@ -161,7 +161,7 @@ public sealed class MainActivity : Activity
             _agentEndpoint.Text = endpoint.AbsoluteUri;
             await ConnectAsync(endpoint, token);
         }
-        catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
+        catch (global::System.OperationCanceledException) when (token.IsCancellationRequested) { throw; }
         catch
         {
             await ClearSessionAsync();

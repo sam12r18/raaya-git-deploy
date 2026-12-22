@@ -39,7 +39,7 @@ public sealed class GitProcessRunnerTests
             await Git("config", "commit.gpgsign", "false");
             await Git("config", "i18n.commitEncoding", "UTF-8");
             await Git("config", "i18n.logOutputEncoding", "ISO-8859-1");
-            await File.WriteAllTextAsync(Path.Combine(root, "متن.txt"), "نمایش صحیح فارسی\n", new System.Text.UTF8Encoding(false));
+            await File.WriteAllTextAsync(Path.Combine(root, "متن.txt"), "نمایش صحیح فارسی\n", new System.Text.UTF8Encoding(false), TestContext.Current.CancellationToken);
             await Git("add", "--", "متن.txt");
             await Git("commit", "-m", "اصلاح نمایش متن");
             var log = await Git("log", "-1", "--format=%an%n%s");
