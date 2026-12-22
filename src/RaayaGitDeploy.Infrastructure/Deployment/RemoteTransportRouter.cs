@@ -25,6 +25,10 @@ public sealed class RemoteTransportRouter : IRemoteTransport
     public Task UploadAsync(ServerProfile profile, string localPath, string remotePath, CancellationToken cancellationToken) =>
         Resolve(profile).UploadAsync(profile, localPath, remotePath, cancellationToken);
 
+    public Task UploadWithProgressAsync(ServerProfile profile, string localPath, string remotePath,
+        IProgress<TransferByteProgress> progress, CancellationToken cancellationToken) =>
+        Resolve(profile).UploadWithProgressAsync(profile, localPath, remotePath, progress, cancellationToken);
+
     public Task DeleteAsync(ServerProfile profile, string remotePath, CancellationToken cancellationToken) =>
         Resolve(profile).DeleteAsync(profile, remotePath, cancellationToken);
 

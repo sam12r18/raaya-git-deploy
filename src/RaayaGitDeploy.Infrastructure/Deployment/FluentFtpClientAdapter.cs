@@ -76,19 +76,39 @@ public sealed class FluentFtpClientAdapter(string? verifiedCertificateSha256 = n
         return items.Select(item => item.FullName).ToArray();
     }
 
-    public async Task UploadAsync(string localPath, string remotePath, CancellationToken cancellationToken)
+    public Task UploadAsync(string localPath, string remotePath, CancellationToken cancellationToken) =>
+        UploadCoreAsync(localPath, remotePath, null, cancellationToken);
+
+    public Task UploadWithProgressAsync(string localPath, string remotePath, IProgress<TransferByteProgress> progress, CancellationToken cancellationToken) =>
+        UploadCoreAsync(localPath, remotePath, progress, cancellationToken);
+
+    private async Task UploadCoreAsync(string localPath, string remotePath, IProgress<TransferByteProgress>? progress, CancellationToken cancellationToken)
     {
         var client = GetConnectedClient();
+        var total = progress is null ? 0L : new FileInfo(localPath).Length;
+        var reporter = progress is null ? null : new InlineFtpProgress(progress, total);
         var status = await WithCertificateDiagnosticsAsync(() => client.UploadFile(
             localPath,
             remotePath,
             FtpRemoteExists.Overwrite,
             createRemoteDir: true,
+            progress: reporter,
             token: cancellationToken)).ConfigureAwait(false);
 
         if (status == FtpStatus.Failed)
         {
             throw new IOException($"FTP upload failed for remote path '{remotePath}'.");
+        }
+    }
+
+    private sealed class InlineFtpProgress(IProgress<TransferByteProgress> output, long total) : IProgress<FtpProgress>
+    {
+        public void Report(FtpProgress value)
+        {
+            if (value.TransferredBytes < 0) return;
+            var speed = value.TransferSpeed;
+            output.Report(new TransferByteProgress(value.TransferredBytes, total,
+                speed > 0 && double.IsFinite(speed) ? speed : null));
         }
     }
 

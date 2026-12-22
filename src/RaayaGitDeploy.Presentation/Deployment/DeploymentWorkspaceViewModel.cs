@@ -102,7 +102,7 @@ public sealed class DeploymentWorkspaceViewModel
     }
 
     public async Task<DeploymentResult> ExecuteProjectFilesUploadAsync(DeploymentWorkspaceViewModel direct, string repositoryRoot,
-        bool sensitiveConfirmed, CancellationToken token, CancellationToken stopAfterCurrent = default)
+        bool sensitiveConfirmed, CancellationToken token, CancellationToken stopAfterCurrent = default, IProgress<DeploymentTransferProgress>? progress = null)
     {
         if (Interlocked.CompareExchange(ref _executionInProgress, 1, 0) != 0)
             throw new InvalidOperationException("A deployment is already in progress.");
@@ -115,7 +115,7 @@ public sealed class DeploymentWorkspaceViewModel
                 ProjectFileBrowser.IsSensitivePath(Path.GetRelativePath(repositoryRoot, operation.LocalPath))))
                 throw new InvalidOperationException("Explicitly confirm sensitive-file transfer.");
             direct._manualBrowserSensitiveApproved = sensitiveConfirmed;
-            var result = await direct.ExecuteAsync(repositoryRoot, token, stopAfterCurrent, sensitiveConfirmed);
+            var result = await direct.ExecuteAsync(repositoryRoot, token, stopAfterCurrent, sensitiveConfirmed, progress);
             LastResult = result;
             LastBaselineAdvanced = false;
             History = direct.History;
@@ -172,7 +172,7 @@ public sealed class DeploymentWorkspaceViewModel
     /// <summary>Execute precisely the reviewed subset without replacing the advanced queue or its target.</summary>
     public async Task<DeploymentResult> ExecuteSelectedQueueUploadAsync(DeploymentWorkspaceViewModel direct,
         string repositoryRoot, long expectedVersion, IReadOnlyList<DeploymentQueueItem> selected, bool removeSuccessful,
-        CancellationToken token, CancellationToken stopAfterCurrent = default, bool sensitiveConfirmed = false)
+        CancellationToken token, CancellationToken stopAfterCurrent = default, bool sensitiveConfirmed = false, IProgress<DeploymentTransferProgress>? progress = null)
     {
         if (Interlocked.CompareExchange(ref _executionInProgress, 1, 0) != 0)
             throw new InvalidOperationException("A deployment is already in progress.");
@@ -186,7 +186,7 @@ public sealed class DeploymentWorkspaceViewModel
             var normalized = uploads.Select(item => item with { LocalPath = Path.GetFullPath(item.LocalPath, repositoryRoot) });
             if (!normalized.SequenceEqual(direct.Queue.Items))
                 throw new InvalidOperationException("The reviewed subset is not the selected queue.");
-            var result = await direct.ExecuteAsync(repositoryRoot, token, stopAfterCurrent, sensitiveConfirmed);
+            var result = await direct.ExecuteAsync(repositoryRoot, token, stopAfterCurrent, sensitiveConfirmed, progress);
             LastResult = result;
             LastBaselineAdvanced = false;
             History = direct.History;
@@ -390,7 +390,7 @@ public sealed class DeploymentWorkspaceViewModel
         LastBaselineAdvanced = false;
     }
 
-    public async Task<DeploymentResult> ExecuteAsync(string repositoryRoot, CancellationToken cancellationToken, CancellationToken stopAfterCurrent = default, bool sensitiveConfirmed = false)
+    public async Task<DeploymentResult> ExecuteAsync(string repositoryRoot, CancellationToken cancellationToken, CancellationToken stopAfterCurrent = default, bool sensitiveConfirmed = false, IProgress<DeploymentTransferProgress>? progress = null)
     {
         if (Interlocked.CompareExchange(ref _executionInProgress, 1, 0) != 0) throw new InvalidOperationException("A deployment is already in progress.");
         try
@@ -429,7 +429,7 @@ public sealed class DeploymentWorkspaceViewModel
             catch { InvalidateReview(); throw; }
             using var reviewedFilesLease = lease;
             var startedAt = DateTimeOffset.UtcNow;
-            var result = await _executor.ExecuteAsync(profile, plan, cancellationToken, stopAfterCurrent);
+            var result = await _executor.ExecuteAsync(profile, plan, cancellationToken, stopAfterCurrent, progress);
             LastResult = result;
             var context = plan.Context;
             var advance = false;

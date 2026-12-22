@@ -29,32 +29,64 @@ public sealed class DeploymentExecutor(IRemoteTransport transport)
         ServerProfile profile,
         DeploymentPlan plan,
         CancellationToken cancellationToken,
-        CancellationToken stopAfterCurrent = default)
+        CancellationToken stopAfterCurrent = default,
+        IProgress<DeploymentTransferProgress>? progress = null)
     {
         if (plan.IsDryRun)
             throw new InvalidOperationException("A dry-run deployment plan cannot mutate the remote server.");
 
         var results = new List<DeploymentItemResult>(plan.Operations.Count);
-        var uploads = plan.Operations.Where(operation => operation.Kind == DeploymentOperationKind.Upload).ToArray();
-        var deletes = plan.Operations.Where(operation => operation.Kind == DeploymentOperationKind.Delete).ToArray();
-        var skips = plan.Operations.Where(operation => operation.Kind == DeploymentOperationKind.Skip).ToArray();
+        var indexed = plan.Operations.Select((operation, index) => (Operation: operation, Index: index)).ToArray();
+        var uploads = indexed.Where(item => item.Operation.Kind == DeploymentOperationKind.Upload).ToArray();
+        var deletes = indexed.Where(item => item.Operation.Kind == DeploymentOperationKind.Delete).ToArray();
+        var skips = indexed.Where(item => item.Operation.Kind == DeploymentOperationKind.Skip).ToArray();
         var uploadFailed = false;
         var stopped = false;
         const string stopReason = "Stopped by user before this operation started. Review again before retrying.";
 
-        foreach (var operation in uploads)
+        // Progress is observational. A failed/disposed UI observer must not break an authorized transfer.
+        void Notify(int index, DeploymentTransferState state, string? reason = null, TransferByteProgress? bytes = null)
         {
+            try { progress?.Report(new DeploymentTransferProgress(index, state, reason, bytes)); }
+            catch (Exception) { }
+        }
+        void Record((DeploymentOperation Operation, int Index) item, DeploymentItemStatus status, string? reason = null,
+            bool stoppedByUser = false)
+        {
+            results.Add(new(item.Operation, status, reason));
+            Notify(item.Index, status switch
+            {
+                DeploymentItemStatus.Succeeded => DeploymentTransferState.Succeeded,
+                DeploymentItemStatus.Skipped => DeploymentTransferState.Skipped,
+                DeploymentItemStatus.Failed => DeploymentTransferState.Failed,
+                _ => stoppedByUser ? DeploymentTransferState.Stopped : DeploymentTransferState.Blocked
+            }, reason);
+        }
+
+        // Review already identified skips; display them immediately, while preserving historical result order.
+        foreach (var item in skips)
+            Notify(item.Index, DeploymentTransferState.Skipped, item.Operation.SkipReason ?? "Not transferred by the reviewed deployment plan.");
+
+        foreach (var item in uploads)
+        {
+            var operation = item.Operation;
             if (stopAfterCurrent.IsCancellationRequested)
             {
                 stopped = true;
-                results.Add(new(operation, DeploymentItemStatus.Blocked, stopReason));
+                Record(item, DeploymentItemStatus.Blocked, stopReason, stoppedByUser: true);
                 continue;
             }
             cancellationToken.ThrowIfCancellationRequested();
+            Notify(item.Index, DeploymentTransferState.Uploading);
             try
             {
-                await transport.UploadAsync(profile, operation.LocalPath, operation.RemotePath, cancellationToken);
-                results.Add(new(operation, DeploymentItemStatus.Succeeded));
+                if (progress is null)
+                    await transport.UploadAsync(profile, operation.LocalPath, operation.RemotePath, cancellationToken).ConfigureAwait(false);
+                else
+                    await transport.UploadWithProgressAsync(profile, operation.LocalPath, operation.RemotePath,
+                        new InlineProgress<TransferByteProgress>(bytes => Notify(item.Index, DeploymentTransferState.Uploading, bytes: bytes)),
+                        cancellationToken).ConfigureAwait(false);
+                Record(item, DeploymentItemStatus.Succeeded);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -63,36 +95,38 @@ public sealed class DeploymentExecutor(IRemoteTransport transport)
             catch (Exception exception)
             {
                 uploadFailed = true;
-                results.Add(new(operation, DeploymentItemStatus.Failed, exception.Message));
+                Record(item, DeploymentItemStatus.Failed, exception.Message);
             }
         }
 
-        foreach (var operation in skips)
-            results.Add(new(operation, DeploymentItemStatus.Skipped, operation.SkipReason ?? "Not transferred by the reviewed deployment plan."));
+        foreach (var item in skips)
+            results.Add(new(item.Operation, DeploymentItemStatus.Skipped,
+                item.Operation.SkipReason ?? "Not transferred by the reviewed deployment plan."));
 
         if (uploadFailed || skips.Length > 0)
         {
-            foreach (var operation in deletes)
-                results.Add(new(operation, DeploymentItemStatus.Blocked, stopAfterCurrent.IsCancellationRequested ? stopReason : uploadFailed ? "Delete blocked because at least one upload failed." : "Delete deferred because the deployment contains unmapped or skipped paths."));
-
+            foreach (var item in deletes)
+                Record(item, DeploymentItemStatus.Blocked, stopAfterCurrent.IsCancellationRequested ? stopReason : uploadFailed ?
+                    "Delete blocked because at least one upload failed." : "Delete deferred because the deployment contains unmapped or skipped paths.",
+                    stoppedByUser: stopAfterCurrent.IsCancellationRequested);
             if (deletes.Length > 0 && stopAfterCurrent.IsCancellationRequested) stopped = true;
-
             return new DeploymentResult(results, stopped);
         }
 
-        foreach (var operation in deletes)
+        foreach (var item in deletes)
         {
             if (stopAfterCurrent.IsCancellationRequested)
             {
                 stopped = true;
-                results.Add(new(operation, DeploymentItemStatus.Blocked, stopReason));
+                Record(item, DeploymentItemStatus.Blocked, stopReason, stoppedByUser: true);
                 continue;
             }
             cancellationToken.ThrowIfCancellationRequested();
+            Notify(item.Index, DeploymentTransferState.Deleting);
             try
             {
-                await transport.DeleteAsync(profile, operation.RemotePath, cancellationToken);
-                results.Add(new(operation, DeploymentItemStatus.Succeeded));
+                await transport.DeleteAsync(profile, item.Operation.RemotePath, cancellationToken).ConfigureAwait(false);
+                Record(item, DeploymentItemStatus.Succeeded);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -100,10 +134,15 @@ public sealed class DeploymentExecutor(IRemoteTransport transport)
             }
             catch (Exception exception)
             {
-                results.Add(new(operation, DeploymentItemStatus.Failed, exception.Message));
+                Record(item, DeploymentItemStatus.Failed, exception.Message);
             }
         }
 
         return new DeploymentResult(results, stopped);
+    }
+
+    private sealed class InlineProgress<T>(Action<T> report) : IProgress<T>
+    {
+        public void Report(T value) => report(value);
     }
 }

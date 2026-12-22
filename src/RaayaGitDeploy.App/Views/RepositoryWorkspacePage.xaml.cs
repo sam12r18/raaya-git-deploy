@@ -49,7 +49,7 @@ public sealed partial class RepositoryWorkspacePage : Page
         _terminalRefreshTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
         _terminalRefreshTimer.Tick += (_, _) => RefreshTerminalSurface();
         _terminalRefreshTimer.Start();
-        Unloaded += async (_, _) => { await DisposeTerminalWorkspaceAsync(); };
+        Unloaded += async (_, _) => { _transferMonitorTimer?.Stop(); await DisposeTerminalWorkspaceAsync(); };
         Loaded += Workspace_Loaded;
         UpdateSectionSurface();
     }
@@ -223,14 +223,23 @@ public sealed partial class RepositoryWorkspacePage : Page
         catch (Exception ex) { DeployResultText.Text = "Deployment failed before completion. Correct the error and run Dry Run again before retrying."; ShowError(ex.Message); }
         finally { _stopDeployment = null; _deployClickInProgress = false; StopDeploymentButton.IsEnabled = false; RefreshDeploymentSurface(); }
     }
-    private async Task ExecuteReviewedUploadAsync(Func<CancellationToken, Task<DeploymentResult>>? execute = null, bool sensitiveConfirmed = false)
+    private async Task ExecuteReviewedUploadAsync(Func<CancellationToken, IProgress<DeploymentTransferProgress>, Task<DeploymentResult>>? execute = null, bool sensitiveConfirmed = false, DeploymentReviewSnapshot? review = null, ServerProfile? target = null)
     {
             using var stop = new CancellationTokenSource();
             _stopDeployment = stop;
             DeployButton.IsEnabled = false;
             StopDeploymentButton.IsEnabled = true;
             DeployResultText.Text = "Deployment in progress...";
-            var result = execute is null ? await _deployment.ExecuteAsync(RequiredRepository(), CancellationToken.None, stop.Token, sensitiveConfirmed) : await execute(stop.Token);
+            var progress = BeginTransferMonitor(review ?? _deployment.PreviewReview ?? throw new InvalidOperationException("Review is missing."),
+                target ?? _deployment.Servers.SelectedProfile ?? throw new InvalidOperationException("Select the intended server."));
+            DeploymentResult result;
+            try
+            {
+                await Task.Yield();
+                result = execute is null ? await _deployment.ExecuteAsync(RequiredRepository(), CancellationToken.None, stop.Token, sensitiveConfirmed, progress) : await execute(stop.Token, progress);
+                FinishTransferMonitor(result);
+            }
+            catch (Exception ex) { FinishTransferMonitor(null, ex.Message); throw; }
             var failed = result.Items.Count(item => item.Status == DeploymentItemStatus.Failed);
             var blocked = result.Items.Count(item => item.Status == DeploymentItemStatus.Blocked);
             var deleted = result.Items.Count(item => item.Operation.Kind == DeploymentOperationKind.Delete && item.Status == DeploymentItemStatus.Succeeded);

@@ -218,8 +218,8 @@ public sealed partial class RepositoryWorkspacePage
             if (projectFiles is not null)
             {
                 NavigateToSection(WorkspaceSection.DeployQueue);
-                await ExecuteReviewedUploadAsync(stop => _deployment.ExecuteProjectFilesUploadAsync(reviewed,
-                    selection.Context.RootPath, confirmSensitive.IsChecked == true, CancellationToken.None, stop));
+                await ExecuteReviewedUploadAsync((stop, progress) => _deployment.ExecuteProjectFilesUploadAsync(reviewed,
+                    selection.Context.RootPath, confirmSensitive.IsChecked == true, CancellationToken.None, stop, progress), review: reviewed.PreviewReview, target: chosen.Profile);
             }
             else if (queueSelection is null)
             {
@@ -238,8 +238,8 @@ public sealed partial class RepositoryWorkspacePage
             }
             else
             {
-                await ExecuteReviewedUploadAsync((stop) => _deployment.ExecuteSelectedQueueUploadAsync(reviewed,
-                    selection.Context.RootPath, queueVersion, queueSelection, remove.IsChecked == true, CancellationToken.None, stop, confirmSensitive.IsChecked == true));
+                await ExecuteReviewedUploadAsync((stop, progress) => _deployment.ExecuteSelectedQueueUploadAsync(reviewed,
+                    selection.Context.RootPath, queueVersion, queueSelection, remove.IsChecked == true, CancellationToken.None, stop, confirmSensitive.IsChecked == true, progress), review: reviewed.PreviewReview, target: chosen.Profile);
             }
         }
         catch (Exception ex) { ShowError(ex.Message); }

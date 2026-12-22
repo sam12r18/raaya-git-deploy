@@ -26,6 +26,8 @@ public interface IFtpClientAdapter : IAsyncDisposable
 
     Task<IReadOnlyList<string>> ListAsync(string remotePath, CancellationToken cancellationToken);
     Task UploadAsync(string localPath, string remotePath, CancellationToken cancellationToken);
+    Task UploadWithProgressAsync(string localPath, string remotePath, IProgress<TransferByteProgress> progress, CancellationToken cancellationToken) =>
+        UploadAsync(localPath, remotePath, cancellationToken);
     Task DeleteAsync(string remotePath, CancellationToken cancellationToken);
 }
 
@@ -83,6 +85,13 @@ public sealed class FtpRemoteTransport : IRemoteTransport
     {
         await using var client = await ConnectForSavedProfileAsync(profile, cancellationToken).ConfigureAwait(false);
         await client.UploadAsync(localPath, remotePath, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task UploadWithProgressAsync(ServerProfile profile, string localPath, string remotePath,
+        IProgress<TransferByteProgress> progress, CancellationToken cancellationToken)
+    {
+        await using var client = await ConnectForSavedProfileAsync(profile, cancellationToken).ConfigureAwait(false);
+        await client.UploadWithProgressAsync(localPath, remotePath, progress, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task DeleteAsync(
