@@ -1,8 +1,20 @@
 namespace RaayaGitDeploy.Presentation.Workspace;
 
 /// <summary>Filesystem-only browser. Enumerates one directory per expansion; never reads file contents.</summary>
-public sealed record ProjectFileRow(string RelativePath, string Name, int Depth, bool IsFolder, bool IsExpanded, bool IsSensitive)
+public sealed record ProjectFileRow(string RelativePath, string Name, int Depth, bool IsFolder, bool IsExpanded, bool IsSensitive) : System.ComponentModel.INotifyPropertyChanged
 {
+    private bool? _isChecked = false;
+    public bool? IsChecked
+    {
+        get => _isChecked;
+        set
+        {
+            if (_isChecked == value) return;
+            _isChecked = value;
+            PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(nameof(IsChecked)));
+        }
+    }
+    public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;
     public string Label => new string(' ', Depth * 3) + Name;
     public string ExpandGlyph => IsFolder ? (IsExpanded ? "▾" : "▸") : "";
     public string Kind => IsFolder ? "Folder" : IsSensitive ? "Sensitive file" : "File";
@@ -13,7 +25,10 @@ public sealed class ProjectFileBrowser
     private readonly Dictionary<string, IReadOnlyList<ProjectFileRow>> _children = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _expanded = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _selected = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, IReadOnlyList<string>> _folderInventories = new(StringComparer.OrdinalIgnoreCase);
+    public const int MaximumSelectionFiles = 10000;
     public string Root { get; }
+    public int LastInvalidatedSelectionCount { get; private set; }
     public IReadOnlyCollection<string> Selected => _selected.ToArray();
 
     public ProjectFileBrowser(string root)
@@ -33,7 +48,7 @@ public sealed class ProjectFileBrowser
                 foreach (var row in _children[parent])
                 {
                     var expanded = row.IsFolder && _expanded.Contains(row.RelativePath);
-                    rows.Add(row with { IsExpanded = expanded });
+                    rows.Add(row with { IsExpanded = expanded, IsChecked = SelectionState(row) });
                     if (expanded) Visit(row.RelativePath);
                 }
             }
@@ -44,6 +59,7 @@ public sealed class ProjectFileBrowser
 
     public void Toggle(ProjectFileRow row)
     {
+        LastInvalidatedSelectionCount = 0;
         if (!row.IsFolder) return;
         if (_expanded.Remove(row.RelativePath))
         {
@@ -51,14 +67,123 @@ public sealed class ProjectFileBrowser
             return;
         }
         // Re-enumerate on expansion, but never descend into children until requested.
-        _children[row.RelativePath] = ReadDirectory(row.RelativePath, row.Depth + 1);
+        var children = ReadDirectory(row.RelativePath, row.Depth + 1);
+        var prefix = row.RelativePath + "/";
+        var names = children.Select(child => child.RelativePath).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var removed = _selected.Where(path => path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) &&
+            !names.Contains(prefix + path[prefix.Length..].Split('/')[0])).ToArray();
+        LastInvalidatedSelectionCount = removed.Length;
+        _selected.ExceptWith(removed);
+        foreach (var pair in _folderInventories.Where(pair => pair.Key == row.RelativePath ||
+                     row.RelativePath.StartsWith(pair.Key + "/", StringComparison.OrdinalIgnoreCase)).ToArray())
+        {
+            var known = pair.Value.Where(path => path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)).ToArray();
+            if (known.Any(path => !names.Contains(prefix + path[prefix.Length..].Split('/')[0])) ||
+                children.Any(child => !known.Any(path => child.IsFolder
+                    ? path.StartsWith(child.RelativePath + "/", StringComparison.OrdinalIgnoreCase)
+                    : string.Equals(path, child.RelativePath, StringComparison.OrdinalIgnoreCase))))
+                _folderInventories.Remove(pair.Key);
+        }
+        _children[row.RelativePath] = children;
         _expanded.Add(row.RelativePath);
+    }
+
+    public bool? SelectionState(ProjectFileRow row)
+    {
+        if (!row.IsFolder) return _selected.Contains(row.RelativePath);
+        var prefix = row.RelativePath + "/";
+        if (!_selected.Any(path => path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))) return false;
+        if (_folderInventories.TryGetValue(row.RelativePath, out var inventory))
+            return inventory.Count > 0 && inventory.All(_selected.Contains) ? true : null;
+        var ancestorInventory = _folderInventories.Where(pair => row.RelativePath.StartsWith(pair.Key + "/", StringComparison.OrdinalIgnoreCase))
+            .OrderByDescending(pair => pair.Key.Length).FirstOrDefault().Value;
+        if (ancestorInventory is not null)
+        {
+            var descendants = ancestorInventory.Where(path => path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)).ToArray();
+            if (descendants.Length > 0) return descendants.All(_selected.Contains) ? true : null;
+        }
+        // An explicitly expanded tree may also be fully selected file by file.
+        bool? AllKnownSelected(string folder)
+        {
+            if (_folderInventories.TryGetValue(folder, out var files))
+                return files.All(_selected.Contains);
+            if (!_children.TryGetValue(folder, out var children)) return null;
+            foreach (var child in children)
+            {
+                if (child.IsFolder && AllKnownSelected(child.RelativePath) != true) return null;
+                if (!child.IsFolder && !_selected.Contains(child.RelativePath)) return null;
+            }
+            return true;
+        }
+        return AllKnownSelected(row.RelativePath) == true ? true : null;
+    }
+
+    /// <summary>Atomically prepare a bounded recursive selection; neither errors nor cancellation mutate selection.</summary>
+    public IReadOnlyList<string> EnumerateFolderSelection(ProjectFileRow row, CancellationToken token = default)
+    {
+        if (!row.IsFolder) throw new InvalidOperationException("Select a folder first.");
+        var files = new List<string>();
+        var paths = new Stack<string>();
+        paths.Push(row.RelativePath);
+        var directories = 0;
+        while (paths.Count > 0)
+        {
+            token.ThrowIfCancellationRequested();
+            var folder = paths.Pop();
+            if (++directories > MaximumSelectionFiles)
+                throw new InvalidOperationException("This folder contains too many subfolders. Choose a narrower folder.");
+            var directory = ValidateDirectory(Root, folder);
+            foreach (var entry in Directory.EnumerateFileSystemEntries(directory))
+            {
+                token.ThrowIfCancellationRequested();
+                var name = Path.GetFileName(entry);
+                if (name.Equals(".git", StringComparison.OrdinalIgnoreCase)) continue;
+                // Unlike visual browsing, an inaccessible item aborts a recursive selection.
+                var attrs = File.GetAttributes(entry);
+                if (attrs.HasFlag(FileAttributes.ReparsePoint)) continue;
+                var relative = folder + "/" + name;
+                if (attrs.HasFlag(FileAttributes.Directory))
+                {
+                    if (directories + paths.Count >= MaximumSelectionFiles)
+                        throw new InvalidOperationException("This folder contains too many subfolders. Choose a narrower folder.");
+                    paths.Push(relative);
+                }
+                else
+                {
+                    if (files.Count >= MaximumSelectionFiles)
+                        throw new InvalidOperationException($"This folder contains more than {MaximumSelectionFiles} files. Choose a narrower folder.");
+                    ValidateFile(Root, relative);
+                    files.Add(relative);
+                }
+            }
+            ValidateDirectory(Root, folder);
+        }
+        return files;
+    }
+
+    public void SelectFolder(ProjectFileRow row, IReadOnlyList<string> files)
+    {
+        if (!row.IsFolder || files.Any(path => !path.StartsWith(row.RelativePath + "/", StringComparison.OrdinalIgnoreCase)))
+            throw new InvalidOperationException("Folder selection contains an unrelated path.");
+        if (_selected.Union(files, StringComparer.OrdinalIgnoreCase).Count() > MaximumSelectionFiles)
+            throw new InvalidOperationException($"Select at most {MaximumSelectionFiles} files at a time.");
+        foreach (var key in _folderInventories.Keys.Where(key => key.StartsWith(row.RelativePath + "/", StringComparison.OrdinalIgnoreCase) ||
+                     row.RelativePath.StartsWith(key + "/", StringComparison.OrdinalIgnoreCase)).ToArray())
+            _folderInventories.Remove(key);
+        _folderInventories[row.RelativePath] = files.ToArray();
+        _selected.UnionWith(files);
+    }
+
+    public void DeselectFolder(ProjectFileRow row)
+    {
+        if (!row.IsFolder) return;
+        _selected.RemoveWhere(path => path.StartsWith(row.RelativePath + "/", StringComparison.OrdinalIgnoreCase));
     }
 
     public void SetSelected(ProjectFileRow row, bool selected)
     {
         if (row.IsFolder) return;
-        if (selected) _selected.Add(row.RelativePath); else _selected.Remove(row.RelativePath);
+        if (selected) { if (_selected.Count >= MaximumSelectionFiles && !_selected.Contains(row.RelativePath)) throw new InvalidOperationException($"Select at most {MaximumSelectionFiles} files at a time."); _selected.Add(row.RelativePath); } else _selected.Remove(row.RelativePath);
     }
     public void ClearSelection() => _selected.Clear();
 

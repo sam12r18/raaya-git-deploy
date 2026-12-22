@@ -47,6 +47,79 @@ public sealed class ProjectFileBrowserTests
     }
 
     [Fact]
+    public void SelectingCollapsedFolderIncludesAllEligibleNestedFilesAndShowsPartialState()
+    {
+        var root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            foreach (var path in new[] { "web/dist/index.js", "web/dist/.htaccess", "web/dist/assets/app.js", "web/dist/.git/config", "api/keep.php" })
+            {
+                var full = Path.Combine(root, path);
+                Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+                File.WriteAllText(full, path);
+            }
+            var browser = new ProjectFileBrowser(root);
+            browser.Toggle(browser.Rows.Single(row => row.RelativePath == "web"));
+            var dist = browser.Rows.Single(row => row.RelativePath == "web/dist");
+            var files = browser.EnumerateFolderSelection(dist, TestContext.Current.CancellationToken);
+            Assert.Equal(3, files.Count);
+            Assert.Empty(browser.Selected);
+            browser.SelectFolder(dist, files);
+            Assert.True(browser.SelectionState(dist));
+            Assert.DoesNotContain(browser.Rows, row => row.RelativePath == "web/dist/index.js");
+            browser.Toggle(dist);
+            var nested = browser.Rows.Single(row => row.RelativePath == "web/dist/assets");
+            Assert.True(browser.SelectionState(nested));
+            var hidden = browser.Rows.Single(row => row.RelativePath == "web/dist/.htaccess");
+            Assert.True(hidden.IsChecked);
+            browser.SetSelected(hidden, false);
+            Assert.Null(browser.SelectionState(dist));
+            browser.SelectFolder(dist, files);
+            Assert.True(browser.SelectionState(dist));
+            browser.DeselectFolder(nested);
+            Assert.Null(browser.SelectionState(dist));
+            Assert.False(browser.SelectionState(nested));
+            browser.DeselectFolder(dist);
+            Assert.Empty(browser.Selected);
+            Assert.False(browser.SelectionState(dist));
+            using var cancel = new CancellationTokenSource();
+            cancel.Cancel();
+            Assert.Throws<OperationCanceledException>(() => browser.EnumerateFolderSelection(dist, cancel.Token));
+            Assert.Empty(browser.Selected);
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public void FolderStateTracksIndividualSelectionsAndChangedDirectoryContents()
+    {
+        var root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        var folder = Path.Combine(root, "dist");
+        Directory.CreateDirectory(folder);
+        try
+        {
+            File.WriteAllText(Path.Combine(folder, "first.js"), "first");
+            File.WriteAllText(Path.Combine(folder, "second.js"), "second");
+            var browser = new ProjectFileBrowser(root);
+            var dist = browser.Rows.Single(row => row.RelativePath == "dist");
+            browser.Toggle(dist);
+            foreach (var child in browser.Rows.Where(row => !row.IsFolder)) browser.SetSelected(child, true);
+            Assert.True(browser.SelectionState(dist));
+            browser.Toggle(dist);
+            File.Delete(Path.Combine(folder, "first.js"));
+            File.WriteAllText(Path.Combine(folder, "third.js"), "third");
+            browser.Toggle(dist);
+            Assert.Equal(1, browser.LastInvalidatedSelectionCount);
+            Assert.DoesNotContain("dist/first.js", browser.Selected);
+            Assert.Null(browser.SelectionState(dist));
+            browser.SetSelected(browser.Rows.Single(row => row.RelativePath == "dist/third.js"), true);
+            Assert.True(browser.SelectionState(dist));
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [Fact]
     public void RejectsLinkedDirectoriesAndFilesWithoutTraversingOutsideRepository()
     {
         var root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));

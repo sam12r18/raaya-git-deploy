@@ -105,7 +105,7 @@ public sealed class DeploymentWorkspaceViewModel
             if (!sensitiveConfirmed && files.Any(ProjectFileBrowser.IsSensitivePath))
                 throw new InvalidOperationException("Explicitly confirm sensitive-file transfer.");
             direct._manualBrowserSensitiveApproved = sensitiveConfirmed;
-            var result = await direct.ExecuteAsync(repositoryRoot, token, stopAfterCurrent);
+            var result = await direct.ExecuteAsync(repositoryRoot, token, stopAfterCurrent, sensitiveConfirmed);
             LastResult = result;
             LastBaselineAdvanced = false;
             History = direct.History;
@@ -140,9 +140,18 @@ public sealed class DeploymentWorkspaceViewModel
             throw new InvalidOperationException("Selected paths cannot be mapped. Cancel and deselect these rows or update Targets & mappings, then try again.\n" + string.Join("\n", errors));
         var direct = new DeploymentWorkspaceViewModel(new DeploymentQueueViewModel(), Servers.ForReview(target),
             _dryRun, _planner, _executor, _historyStore, _git);
-        direct.Queue.AddSelectedUploadItems(context, uploads, ServerTargetIdentity.Fingerprint(target));
-        var pin = direct.Queue.HistoryContext!;
-        await direct.RefreshPendingDryRunAsync(context.RootPath, pin.Range, pin.TargetFingerprint, token);
+        if (Queue.HistoryContext is null && uploads.All(item => item.Source == DeploymentQueueSource.ProjectBrowser))
+        {
+            direct.Queue.AddProjectFiles(context.RootPath, uploads.Select(item =>
+                Path.GetRelativePath(context.RootPath, item.LocalPath).Replace('\\', '/')).ToArray());
+            direct.RefreshDryRunPreview(context.RootPath);
+        }
+        else
+        {
+            direct.Queue.AddSelectedUploadItems(context, uploads, ServerTargetIdentity.Fingerprint(target));
+            var pin = direct.Queue.HistoryContext!;
+            await direct.RefreshPendingDryRunAsync(context.RootPath, pin.Range, pin.TargetFingerprint, token);
+        }
         if (!direct.CanDeploy || direct.PreviewReview?.DeleteCount != 0 || Queue.Version != expectedVersion)
             throw new InvalidOperationException("This selected queue upload is incomplete or stale.");
         return direct;
@@ -151,7 +160,7 @@ public sealed class DeploymentWorkspaceViewModel
     /// <summary>Execute precisely the reviewed subset without replacing the advanced queue or its target.</summary>
     public async Task<DeploymentResult> ExecuteSelectedQueueUploadAsync(DeploymentWorkspaceViewModel direct,
         string repositoryRoot, long expectedVersion, IReadOnlyList<DeploymentQueueItem> selected, bool removeSuccessful,
-        CancellationToken token, CancellationToken stopAfterCurrent = default)
+        CancellationToken token, CancellationToken stopAfterCurrent = default, bool sensitiveConfirmed = false)
     {
         if (Interlocked.CompareExchange(ref _executionInProgress, 1, 0) != 0)
             throw new InvalidOperationException("A deployment is already in progress.");
@@ -165,7 +174,7 @@ public sealed class DeploymentWorkspaceViewModel
             var normalized = uploads.Select(item => item with { LocalPath = Path.GetFullPath(item.LocalPath, repositoryRoot) });
             if (!normalized.SequenceEqual(direct.Queue.Items))
                 throw new InvalidOperationException("The reviewed subset is not the selected queue.");
-            var result = await direct.ExecuteAsync(repositoryRoot, token, stopAfterCurrent);
+            var result = await direct.ExecuteAsync(repositoryRoot, token, stopAfterCurrent, sensitiveConfirmed);
             LastResult = result;
             LastBaselineAdvanced = false;
             History = direct.History;
@@ -204,11 +213,18 @@ public sealed class DeploymentWorkspaceViewModel
     public async Task LoadHistoryAsync(CancellationToken cancellationToken) => History = await _historyStore.LoadAsync(cancellationToken);
     public DeploymentPlan CreateDryRunPreview(string repositoryRoot) => _dryRun.Preview(repositoryRoot, Servers.SelectedProfile, Queue.Items);
 
+    private void ValidateProjectBrowserQueueFiles(string repositoryRoot)
+    {
+        foreach (var item in Queue.Items.Where(item => item.Source == DeploymentQueueSource.ProjectBrowser))
+            ProjectFileBrowser.ValidateFile(repositoryRoot, Path.GetRelativePath(repositoryRoot, item.LocalPath).Replace('\\', '/'));
+    }
+
     public void RefreshDryRunPreview(string repositoryRoot)
     {
         if (Queue.HistoryContext is not null) throw new InvalidOperationException("Run the pinned history selection Dry Run instead.");
         var profile = Servers.SelectedProfile ?? throw new InvalidOperationException("Select a server profile before Dry Run.");
         InvalidateReview();
+        ValidateProjectBrowserQueueFiles(repositoryRoot);
         var plan = CreateDryRunPreview(repositoryRoot);
         var files = ReviewedUploadFiles.Capture(plan);
         PreviewPlan = plan;
@@ -232,13 +248,14 @@ public sealed class DeploymentWorkspaceViewModel
         InvalidateReview();
         var context = new DeploymentPlanContext(range.RepositoryPath, range.Branch, range.FromHead, range.ToHead, profile.Id, targetFingerprint);
         await ValidateGitContextAsync(context, cancellationToken);
+        ValidateProjectBrowserQueueFiles(repositoryRoot);
         var plan = CreateDryRunPreview(repositoryRoot);
         var coversAll = false;
         try
         {
             var expected = _planner.Plan(repositoryRoot, profile, range.RequiredItems, dryRun: true);
             var selected = plan.Operations.ToHashSet();
-            coversAll = range.CanAdvanceBaseline && expected.Operations.Count > 0 && expected.Operations.All(selected.Contains);
+            coversAll = range.CanAdvanceBaseline && !Queue.Items.Any(item => item.Source == DeploymentQueueSource.ProjectBrowser) && expected.Operations.Count > 0 && expected.Operations.All(selected.Contains);
         }
         catch (ArgumentException) { /* an excluded/unmapped pending path cannot establish full coverage */ }
         catch (InvalidOperationException) { /* an excluded/unmapped pending path cannot establish full coverage */ }
@@ -339,7 +356,7 @@ public sealed class DeploymentWorkspaceViewModel
         LastBaselineAdvanced = false;
     }
 
-    public async Task<DeploymentResult> ExecuteAsync(string repositoryRoot, CancellationToken cancellationToken, CancellationToken stopAfterCurrent = default)
+    public async Task<DeploymentResult> ExecuteAsync(string repositoryRoot, CancellationToken cancellationToken, CancellationToken stopAfterCurrent = default, bool sensitiveConfirmed = false)
     {
         if (Interlocked.CompareExchange(ref _executionInProgress, 1, 0) != 0) throw new InvalidOperationException("A deployment is already in progress.");
         try
@@ -350,6 +367,10 @@ public sealed class DeploymentWorkspaceViewModel
 
             LastBaselineAdvanced = false;
             var plan = _planner.Plan(repositoryRoot, profile, Queue.Items, dryRun: false);
+            if (!sensitiveConfirmed && plan.Operations.Any(operation => operation.Kind == DeploymentOperationKind.Upload &&
+                ProjectFileBrowser.IsSensitivePath(Path.GetRelativePath(repositoryRoot, operation.LocalPath))))
+                throw new InvalidOperationException("Explicitly confirm sensitive-file transfer.");
+            ValidateProjectBrowserQueueFiles(repositoryRoot);
             if (preview.Context is { } reviewedContext)
             {
                 if (!string.Equals(reviewedContext.RepositoryPath, repositoryRoot, StringComparison.OrdinalIgnoreCase) ||

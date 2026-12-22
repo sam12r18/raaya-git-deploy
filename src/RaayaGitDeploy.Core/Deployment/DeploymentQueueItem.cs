@@ -6,7 +6,8 @@ public enum DeploymentQueueSource
     GitDetected,
     GeneratedRule,
     ManualFile,
-    ManualFolder
+    ManualFolder,
+    ProjectBrowser
 }
 
 public enum DeploymentQueueAction

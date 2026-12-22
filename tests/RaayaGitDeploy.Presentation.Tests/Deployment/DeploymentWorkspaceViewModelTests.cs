@@ -496,6 +496,80 @@ public sealed class DeploymentWorkspaceViewModelTests
     }
 
     [Fact]
+    public async Task AddProjectFolderFilesToQueueUsesManualMappingAndRequiresSensitiveConfirmation()
+    {
+        var root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(Path.Combine(root, "web", "dist"));
+        try
+        {
+            File.WriteAllText(Path.Combine(root, "web", "dist", "app.js"), "generated");
+            File.WriteAllText(Path.Combine(root, "web", "dist", "private.pem"), "example test key");
+            var target = new ServerProfile("target", "Target", "example.test", 22, "user", "/", ServerAuthenticationMode.SshKey, "key:target",
+                PathMappings: [new("web/dist", "/card.raayasun.ir/app")]);
+            var planner = new DeploymentPlanner();
+            var transport = new FakeTransport();
+            var servers = new ServersViewModel(new FakeStore(target), transport);
+            var queue = new DeploymentQueueViewModel();
+            var sut = new DeploymentWorkspaceViewModel(queue, servers, new DeploymentDryRunViewModel(planner),
+                planner, new DeploymentExecutor(transport), new FakeHistoryStore());
+            await sut.LoadServersAsync(CancellationToken.None);
+            Assert.Equal(2, queue.AddProjectFiles(root, ["web/dist/app.js", "web/dist/private.pem"]));
+            Assert.Equal(0, queue.AddProjectFiles(root, ["web/dist/app.js"]));
+            Assert.All(queue.Items, item => Assert.Equal(DeploymentQueueSource.ProjectBrowser, item.Source));
+            Assert.Throws<InvalidOperationException>(() => queue.AddProjectFiles(root, ["../outside"]));
+            Assert.Equal(2, queue.Items.Count);
+            sut.RefreshDryRunPreview(root);
+            Assert.Equal(new[] { "/card.raayasun.ir/app/app.js", "/card.raayasun.ir/app/private.pem" }, sut.PreviewReview!.Operations.Select(operation => operation.RemotePath));
+            Assert.Empty(transport.Uploads);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => sut.ExecuteAsync(root, CancellationToken.None));
+            Assert.Empty(transport.Uploads);
+            Assert.True((await sut.ExecuteAsync(root, CancellationToken.None, sensitiveConfirmed: true)).Succeeded);
+            Assert.Equal(2, transport.Uploads.Count);
+            Assert.False(sut.LastBaselineAdvanced);
+            var context = new GitRepositoryContext(root, "main", "head");
+            var reviewed = await sut.PrepareSelectedQueueUploadAsync(context, queue.Items.ToArray(), target, queue.Version, CancellationToken.None);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => sut.ExecuteSelectedQueueUploadAsync(reviewed, root, queue.Version, queue.Items.ToArray(), false, CancellationToken.None));
+            Assert.Equal(2, transport.Uploads.Count);
+            Assert.True((await sut.ExecuteSelectedQueueUploadAsync(reviewed, root, queue.Version, queue.Items.ToArray(), false, CancellationToken.None, sensitiveConfirmed: true)).Succeeded);
+            Assert.Equal(4, transport.Uploads.Count);
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public async Task MixedQueueRetainsGitItemsAndBrowserFilesButNeverAdvancesBaseline()
+    {
+        var root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(Path.Combine(root, "dist"));
+        try
+        {
+            File.WriteAllText(Path.Combine(root, "app.js"), "committed");
+            File.WriteAllText(Path.Combine(root, "dist", "build.js"), "generated");
+            var target = new ServerProfile("target", "Target", "example.test", 22, "user", "/", ServerAuthenticationMode.SshKey, "key:target",
+                PathMappings: [new(".", "/core"), new("dist", "/public_html")]);
+            var planner = new DeploymentPlanner();
+            var transport = new FakeTransport();
+            var git = new ReviewGitStub(new GitRepositoryContext(root, "main", "target"));
+            var servers = new ServersViewModel(new FakeStore(target), transport);
+            var queue = new DeploymentQueueViewModel();
+            var sut = new DeploymentWorkspaceViewModel(queue, servers, new DeploymentDryRunViewModel(planner),
+                planner, new DeploymentExecutor(transport), new FakeHistoryStore(), git);
+            await sut.LoadServersAsync(CancellationToken.None);
+            queue.AddGitChanges(root, [new("app.js", GitChangeKind.Modified)]);
+            Assert.Equal(1, queue.AddProjectFiles(root, ["dist/build.js"]));
+            Assert.Equal(2, queue.Items.Count);
+            var range = new PendingGitRange(root, "main", "previous", "target", [new("app.js", DeploymentQueueSource.GitSelection)], CanAdvanceBaseline: true);
+            await sut.RefreshPendingDryRunAsync(root, range, ServerTargetIdentity.Fingerprint(target), CancellationToken.None);
+            Assert.Equal(new[] { "/core/app.js", "/public_html/build.js" }, sut.PreviewReview!.Operations.Select(operation => operation.RemotePath));
+            Assert.False(sut.PreviewPlan!.Context!.CoversAllGitChanges);
+            Assert.True((await sut.ExecuteAsync(root, CancellationToken.None)).Succeeded);
+            Assert.Equal(2, transport.Uploads.Count);
+            Assert.False(sut.LastBaselineAdvanced);
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [Fact]
     public async Task HistoryRetryPreservesTheOriginalHeadAndTargetPin()
     {
         var root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));

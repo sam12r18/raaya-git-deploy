@@ -178,6 +178,8 @@ public sealed partial class RepositoryWorkspacePage : Page
             var root = ViewModel.RepositoryPath ?? throw new InvalidOperationException("Open a repository first.");
             if (_deployment.Queue.HistoryContext is { } history)
                 await _deployment.RefreshPendingDryRunAsync(root, history.Range, history.TargetFingerprint, CancellationToken.None);
+            else if (_deployment.Queue.Items.All(item => item.Source == DeploymentQueueSource.ProjectBrowser))
+                _deployment.RefreshDryRunPreview(root);
             else if (ViewModel.PendingRange is { } range)
             {
                 if (_pendingTargetFingerprint is null && !range.CanAdvanceBaseline) _pendingTargetFingerprint = ServerTargetIdentity.Fingerprint(RequiredDeploymentTarget());
@@ -205,21 +207,24 @@ public sealed partial class RepositoryWorkspacePage : Page
             if (string.IsNullOrWhiteSpace(ViewModel.RepositoryPath)) throw new InvalidOperationException("Open a repository first.");
             if (_deployment.PreviewPlan is null) throw new InvalidOperationException("Run Dry Run before deployment.");
             var review = _deployment.PreviewReview ?? throw new InvalidOperationException("Dry Run review is missing or stale. Run Dry Run again before deployment.");
-            var dialog = DeploymentConfirmationDialogFactory.Create(XamlRoot, review, _deployment.Servers.SelectedProfile?.Transport == ServerTransportKind.Ftp);
+            var sensitive = review.Operations.Where(operation => operation.Kind == DeploymentOperationKind.Upload)
+                .Select(operation => System.IO.Path.GetRelativePath(RequiredRepository(), operation.LocalPath))
+                .Where(ProjectFileBrowser.IsSensitivePath).ToArray();
+            var dialog = DeploymentConfirmationDialogFactory.Create(XamlRoot, review, _deployment.Servers.SelectedProfile?.Transport == ServerTransportKind.Ftp, sensitive);
             if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
-            await ExecuteReviewedUploadAsync();
+            await ExecuteReviewedUploadAsync(sensitiveConfirmed: sensitive.Length > 0);
         }
         catch (Exception ex) { DeployResultText.Text = "Deployment failed before completion. Correct the error and run Dry Run again before retrying."; ShowError(ex.Message); }
         finally { _stopDeployment = null; _deployClickInProgress = false; StopDeploymentButton.IsEnabled = false; RefreshDeploymentSurface(); }
     }
-    private async Task ExecuteReviewedUploadAsync(Func<CancellationToken, Task<DeploymentResult>>? execute = null)
+    private async Task ExecuteReviewedUploadAsync(Func<CancellationToken, Task<DeploymentResult>>? execute = null, bool sensitiveConfirmed = false)
     {
             using var stop = new CancellationTokenSource();
             _stopDeployment = stop;
             DeployButton.IsEnabled = false;
             StopDeploymentButton.IsEnabled = true;
             DeployResultText.Text = "Deployment in progress...";
-            var result = execute is null ? await _deployment.ExecuteAsync(RequiredRepository(), CancellationToken.None, stop.Token) : await execute(stop.Token);
+            var result = execute is null ? await _deployment.ExecuteAsync(RequiredRepository(), CancellationToken.None, stop.Token, sensitiveConfirmed) : await execute(stop.Token);
             var failed = result.Items.Count(item => item.Status == DeploymentItemStatus.Failed);
             var blocked = result.Items.Count(item => item.Status == DeploymentItemStatus.Blocked);
             DeployResultText.Text = result.Succeeded ? $"Deployment succeeded ({result.Items.Count} operation(s)). " + (_deployment.LastBaselineAdvanced ? "All pending Git paths were transferred; deployed SHA recorded." : "The deployed baseline was not changed.") : $"{(result.Stopped ? "Deployment stopped" : "Deployment completed")} with {failed} failed and {blocked} blocked operation(s). Open History for details and recovery guidance.";

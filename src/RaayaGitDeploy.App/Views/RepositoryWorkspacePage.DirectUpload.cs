@@ -145,7 +145,7 @@ public sealed partial class RepositoryWorkspacePage
             };
             var replace = new CheckBox { Content = "Replace the existing advanced queue", Visibility = queueSelection is null && projectFiles is null && _deployment.Queue.Items.Count > 0 ? Visibility.Visible : Visibility.Collapsed };
             var remove = new CheckBox { Content = "Remove successfully uploaded selected rows from the queue", IsChecked = false, Visibility = queueSelection is not null ? Visibility.Visible : Visibility.Collapsed };
-            var sensitive = projectFiles?.Where(ProjectFileBrowser.IsSensitivePath).ToArray() ?? Array.Empty<string>();
+            var sensitive = selection.Changes.Where(change => change.Kind != GitChangeKind.Deleted).Select(change => change.Path).Where(ProjectFileBrowser.IsSensitivePath).ToArray();
             var confirmSensitive = new CheckBox { Content = "I understand these files may contain credentials and authorize uploading them to the selected destination.", Visibility = sensitive.Length > 0 ? Visibility.Visible : Visibility.Collapsed };
             var sensitiveWarning = new InfoBar { IsOpen = sensitive.Length > 0, IsClosable = false, Severity = InfoBarSeverity.Warning,
                 Title = "Sensitive files selected", Message = string.Join(", ", sensitive) + "\nUploading secrets to publicly accessible folders can expose credentials. Check the mapped destinations carefully." };
@@ -204,13 +204,13 @@ public sealed partial class RepositoryWorkspacePage
                 ClearBaselineInput();
                 RefreshDeploymentSurface();
                 NavigateToSection(WorkspaceSection.DeployQueue);
-                await ExecuteReviewedUploadAsync();
+                await ExecuteReviewedUploadAsync(sensitiveConfirmed: confirmSensitive.IsChecked == true);
                 if (_deployment.LastResult?.Succeeded == true) _deployment.Queue.Clear();
             }
             else
             {
                 await ExecuteReviewedUploadAsync((stop) => _deployment.ExecuteSelectedQueueUploadAsync(reviewed,
-                    selection.Context.RootPath, queueVersion, queueSelection, remove.IsChecked == true, CancellationToken.None, stop));
+                    selection.Context.RootPath, queueVersion, queueSelection, remove.IsChecked == true, CancellationToken.None, stop, confirmSensitive.IsChecked == true));
             }
         }
         catch (Exception ex) { ShowError(ex.Message); }

@@ -39,6 +39,30 @@ public sealed class DeploymentQueueViewModel
         Version++;
     }
 
+    /// <summary>Append a verified browser selection atomically, without touching the advanced target or existing files.</summary>
+    public int AddProjectFiles(string root, IReadOnlyCollection<string> files)
+    {
+        RequireNoHistorySelection();
+        if (files.Count == 0) throw new InvalidOperationException("Select project files first.");
+        var repositoryRoot = Path.GetFullPath(root);
+        var planned = _items.ToDictionary(item => Path.GetFullPath(item.LocalPath, repositoryRoot), item => item.Action, StringComparer.OrdinalIgnoreCase);
+        var additions = new List<DeploymentQueueItem>();
+        foreach (var file in files)
+        {
+            var full = ProjectFileBrowser.ValidateFile(repositoryRoot, file);
+            if (planned.TryGetValue(full, out var action))
+            {
+                if (action != DeploymentQueueAction.Upload) throw new InvalidOperationException($"This file is already queued for deletion: {file}");
+                continue;
+            }
+            planned.Add(full, DeploymentQueueAction.Upload);
+            additions.Add(new DeploymentQueueItem(full, DeploymentQueueSource.ProjectBrowser));
+        }
+        foreach (var item in additions) _items.Add(item);
+        if (additions.Count > 0) Version++;
+        return additions.Count;
+    }
+
     internal void AddManualBrowserFiles(string root, IReadOnlyList<string> files)
     {
         if (_items.Count != 0 || files.Count == 0) throw new InvalidOperationException("Select regular project files first.");

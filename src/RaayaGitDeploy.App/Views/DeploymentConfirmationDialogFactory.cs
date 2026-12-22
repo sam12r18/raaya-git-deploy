@@ -7,7 +7,7 @@ namespace RaayaGitDeploy.App.Views;
 
 internal static class DeploymentConfirmationDialogFactory
 {
-    public static ContentDialog Create(XamlRoot xamlRoot, DeploymentReviewSnapshot review, bool plainFtp = false)
+    public static ContentDialog Create(XamlRoot xamlRoot, DeploymentReviewSnapshot review, bool plainFtp = false, IReadOnlyList<string>? sensitivePaths = null)
     {
         ArgumentNullException.ThrowIfNull(xamlRoot);
         ArgumentNullException.ThrowIfNull(review);
@@ -36,9 +36,17 @@ internal static class DeploymentConfirmationDialogFactory
                 Message = "Only continue if the target profile, remote root, and destructive paths below are correct."
             });
         }
+        CheckBox? sensitiveConfirmation = null;
+        if (sensitivePaths is { Count: > 0 })
+        {
+            content.Children.Add(new InfoBar { IsOpen = true, IsClosable = false, Severity = InfoBarSeverity.Warning,
+                Title = "Sensitive files selected", Message = string.Join(", ", sensitivePaths) + "\nCheck the mapped paths; public destinations may expose secrets." });
+            sensitiveConfirmation = new CheckBox { Content = "I explicitly authorize uploading these sensitive files." };
+            content.Children.Add(sensitiveConfirmation);
+        }
         content.Children.Add(detail);
 
-        return new ContentDialog
+        var dialog = new ContentDialog
         {
             XamlRoot = xamlRoot,
             Title = confirmation.Title,
@@ -51,7 +59,14 @@ internal static class DeploymentConfirmationDialogFactory
             },
             PrimaryButtonText = confirmation.PrimaryActionText,
             CloseButtonText = "Cancel",
-            DefaultButton = ContentDialogButton.Close
+            DefaultButton = ContentDialogButton.Close,
+            IsPrimaryButtonEnabled = sensitiveConfirmation is null
         };
+        if (sensitiveConfirmation is not null)
+        {
+            sensitiveConfirmation.Checked += (_, _) => dialog.IsPrimaryButtonEnabled = true;
+            sensitiveConfirmation.Unchecked += (_, _) => dialog.IsPrimaryButtonEnabled = false;
+        }
+        return dialog;
     }
 }
