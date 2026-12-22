@@ -85,8 +85,8 @@ public sealed class TerminalViewModelTests
         await sut.StartAsync(CancellationToken.None);
         session.EmitOutput("\u001b[31");
         session.EmitOutput("mفارسی\u001b[0m\r\n");
-        Assert.Contains("فارسی", sut.Output);
-        Assert.DoesNotContain("\u001b", sut.Output);
+        Assert.Equal("فارسی\n", sut.Output);
+        Assert.DoesNotContain("\u001b", sut.Output, StringComparison.Ordinal);
         session.EmitOutput(new string('x', TerminalViewModel.MaxScrollbackCharacters + 100));
         Assert.True(sut.Output.Length <= TerminalViewModel.MaxScrollbackCharacters);
         sut.ClearOutput();
