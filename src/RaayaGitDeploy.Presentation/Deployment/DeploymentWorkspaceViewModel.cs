@@ -11,6 +11,7 @@ public sealed class DeploymentWorkspaceViewModel
     private ServerProfile? _previewProfile;
     private DeploymentReviewSnapshot? _previewReview;
     private long _previewQueueVersion = -1;
+    private ReviewedUploadFiles? _previewFiles;
     private int _executionInProgress;
 
     public DeploymentWorkspaceViewModel(DeploymentQueueViewModel queue, ServersViewModel servers, DeploymentDryRunViewModel dryRun, DeploymentPlanner planner, DeploymentExecutor executor, IDeploymentHistoryStore historyStore)
@@ -31,11 +32,12 @@ public sealed class DeploymentWorkspaceViewModel
     public IReadOnlyList<DeploymentHistoryEntry> History { get; private set; } = Array.Empty<DeploymentHistoryEntry>();
     public bool IsExecuting => Volatile.Read(ref _executionInProgress) != 0;
     public bool IsReviewCurrent => _previewReview is not null && PreviewPlan is not null && _previewProfile is not null && ReferenceEquals(Servers.SelectedProfile, _previewProfile) && Queue.Version == _previewQueueVersion;
-    public bool CanDeploy => IsReviewCurrent && !IsExecuting;
+    public int MissingUploadCount => _previewFiles?.MissingCount ?? 0;
+    public bool CanDeploy => IsReviewCurrent && !IsExecuting && _previewFiles is not null && MissingUploadCount == 0;
     public string ReviewStatusMessage => _previewReview is null
         ? "Run Dry Run to create a reviewed deployment snapshot."
         : IsReviewCurrent
-            ? "Dry Run review is current and ready for deployment confirmation."
+            ? MissingUploadCount > 0 ? $"{MissingUploadCount} upload file(s) were missing during Dry Run. Restore or remove them and run Dry Run again." : "Dry Run review is current and ready for deployment confirmation."
             : "Deployment inputs changed after Dry Run. Run Dry Run again before deploying.";
 
     public Task LoadServersAsync(CancellationToken cancellationToken) => Servers.LoadAsync(cancellationToken);
@@ -45,7 +47,11 @@ public sealed class DeploymentWorkspaceViewModel
     public void RefreshDryRunPreview(string repositoryRoot)
     {
         var profile = Servers.SelectedProfile ?? throw new InvalidOperationException("Select a server profile before Dry Run.");
-        PreviewPlan = CreateDryRunPreview(repositoryRoot);
+        InvalidateReview();
+        var plan = CreateDryRunPreview(repositoryRoot);
+        var files = ReviewedUploadFiles.Capture(plan);
+        PreviewPlan = plan;
+        _previewFiles = files;
         _previewProfile = profile;
         _previewQueueVersion = Queue.Version;
         _previewReview = DeploymentReviewSnapshot.From(profile, PreviewPlan);
@@ -91,6 +97,10 @@ public sealed class DeploymentWorkspaceViewModel
             var plan = _planner.Plan(repositoryRoot, profile.RemoteRoot, Queue.Items, dryRun: false);
             if (!preview.Operations.SequenceEqual(plan.Operations)) throw new InvalidOperationException("Deployment inputs changed after Dry Run. Run Dry Run again and review the updated plan before deploying.");
 
+            IDisposable lease;
+            try { lease = (_previewFiles ?? throw new InvalidOperationException("Run Dry Run again.")).AcquireValidated(cancellationToken); }
+            catch { InvalidateReview(); throw; }
+            using var reviewedFilesLease = lease;
             var startedAt = DateTimeOffset.UtcNow;
             var result = await _executor.ExecuteAsync(profile, plan, cancellationToken);
             LastResult = result;
@@ -108,6 +118,7 @@ public sealed class DeploymentWorkspaceViewModel
         _previewReview = null;
         _previewProfile = null;
         _previewQueueVersion = -1;
+        _previewFiles = null;
     }
 }
 
