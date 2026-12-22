@@ -2,12 +2,87 @@
     x:Class="RaayaGitDeploy.App.App"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    RequestedTheme="Dark">
+    RequestedTheme="Light">
     <Application.Resources>
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
                 <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
             </ResourceDictionary.MergedDictionaries>
+            <!-- Shared workbench palette. Use native WinUI controls for focus, disabled and contrast states. -->
+            <ResourceDictionary.ThemeDictionaries>
+                <ResourceDictionary x:Key="Light">
+                    <SolidColorBrush x:Key="WorkbenchCanvasBrush" Color="#F2F5F8"/>
+                    <SolidColorBrush x:Key="WorkbenchNavigationBrush" Color="#F8FAFC"/>
+                    <SolidColorBrush x:Key="WorkbenchSoftFillBrush" Color="#EAF2F6"/>
+                    <SolidColorBrush x:Key="WorkbenchAccentBrush" Color="#12627C"/>
+                    <SolidColorBrush x:Key="WorkbenchAccentTextBrush" Color="#FFFFFF"/>
+                    <SolidColorBrush x:Key="WorkbenchCodeSurfaceBrush" Color="#F5F8FB"/>
+                    <SolidColorBrush x:Key="WorkbenchCodeTextBrush" Color="#1C3445"/>
+                    <SolidColorBrush x:Key="CardBackgroundFillColorDefaultBrush" Color="#FFFFFF"/>
+                    <SolidColorBrush x:Key="CardStrokeColorDefaultBrush" Color="#D3DEE5"/>
+                    <SolidColorBrush x:Key="TextFillColorSecondaryBrush" Color="#475E6D"/>
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="Dark">
+                    <SolidColorBrush x:Key="WorkbenchCanvasBrush" Color="#172432"/>
+                    <SolidColorBrush x:Key="WorkbenchNavigationBrush" Color="#20303E"/>
+                    <SolidColorBrush x:Key="WorkbenchSoftFillBrush" Color="#344A58"/>
+                    <SolidColorBrush x:Key="WorkbenchAccentBrush" Color="#96DAEA"/>
+                    <SolidColorBrush x:Key="WorkbenchAccentTextBrush" Color="#112C39"/>
+                    <SolidColorBrush x:Key="WorkbenchCodeSurfaceBrush" Color="#1A2936"/>
+                    <SolidColorBrush x:Key="WorkbenchCodeTextBrush" Color="#E3EEF4"/>
+                    <SolidColorBrush x:Key="CardBackgroundFillColorDefaultBrush" Color="#243543"/>
+                    <SolidColorBrush x:Key="CardStrokeColorDefaultBrush" Color="#4B6575"/>
+                    <SolidColorBrush x:Key="TextFillColorSecondaryBrush" Color="#BFCFD8"/>
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="HighContrast">
+                    <SolidColorBrush x:Key="WorkbenchCanvasBrush" Color="{ThemeResource SystemColorWindowColor}"/>
+                    <SolidColorBrush x:Key="WorkbenchNavigationBrush" Color="{ThemeResource SystemColorWindowColor}"/>
+                    <SolidColorBrush x:Key="WorkbenchSoftFillBrush" Color="{ThemeResource SystemColorWindowColor}"/>
+                    <SolidColorBrush x:Key="WorkbenchAccentBrush" Color="{ThemeResource SystemColorHighlightColor}"/>
+                    <SolidColorBrush x:Key="WorkbenchAccentTextBrush" Color="{ThemeResource SystemColorHighlightTextColor}"/>
+                    <SolidColorBrush x:Key="WorkbenchCodeSurfaceBrush" Color="{ThemeResource SystemColorWindowColor}"/>
+                    <SolidColorBrush x:Key="WorkbenchCodeTextBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
+                    <SolidColorBrush x:Key="CardBackgroundFillColorDefaultBrush" Color="{ThemeResource SystemColorWindowColor}"/>
+                    <SolidColorBrush x:Key="CardStrokeColorDefaultBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
+                    <SolidColorBrush x:Key="TextFillColorSecondaryBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
+                </ResourceDictionary>
+            </ResourceDictionary.ThemeDictionaries>
+            <!-- Override the native WinUI accent ramp consistently, not only the primary button. -->
+            <Color x:Key="SystemAccentColor">#12627C</Color>
+            <Color x:Key="SystemAccentColorDark1">#10566E</Color>
+            <Color x:Key="SystemAccentColorDark2">#0C485D</Color>
+            <Color x:Key="SystemAccentColorDark3">#07384C</Color>
+            <Color x:Key="SystemAccentColorLight1">#58A2B6</Color>
+            <Color x:Key="SystemAccentColorLight2">#80C4D5</Color>
+            <Color x:Key="SystemAccentColorLight3">#B9E4EE</Color>
+            <Style x:Key="WorkbenchCardGridStyle" TargetType="Grid">
+                <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}"/>
+                <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}"/>
+                <Setter Property="BorderThickness" Value="1"/>
+                <Setter Property="CornerRadius" Value="10"/>
+                <Setter Property="Padding" Value="12"/>
+            </Style>
+            <Style x:Key="WorkbenchCardBorderStyle" TargetType="Border">
+                <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}"/>
+                <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}"/>
+                <Setter Property="BorderThickness" Value="1"/>
+                <Setter Property="CornerRadius" Value="10"/>
+                <Setter Property="Padding" Value="12"/>
+            </Style>
+            <Style x:Key="WorkbenchCardStackStyle" TargetType="StackPanel">
+                <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}"/>
+                <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}"/>
+                <Setter Property="BorderThickness" Value="1"/>
+                <Setter Property="CornerRadius" Value="10"/>
+                <Setter Property="Padding" Value="12"/>
+            </Style>
+            <Style x:Key="WorkbenchCodePanelStyle" TargetType="Border">
+                <Setter Property="Background" Value="{ThemeResource WorkbenchCodeSurfaceBrush}"/>
+                <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}"/>
+                <Setter Property="BorderThickness" Value="1"/>
+                <Setter Property="CornerRadius" Value="6"/>
+                <Setter Property="Padding" Value="8"/>
+            </Style>
         </ResourceDictionary>
     </Application.Resources>
 </Application>
