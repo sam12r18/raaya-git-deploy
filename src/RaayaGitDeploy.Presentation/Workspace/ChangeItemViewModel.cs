@@ -35,6 +35,8 @@ public sealed class ChangeItemViewModel : ObservableObject
 
     public bool IsUnstaged { get; }
 
+    public string LocalStateText => Kind == GitChangeKind.Untracked ? "Untracked" : IsStaged && IsUnstaged ? "Staged + edited" : IsStaged ? "Staged" : IsUnstaged ? "Unstaged" : "Committed";
+
     public ReviewState ReviewState
     {
         get => _reviewState;

@@ -19,7 +19,7 @@ public sealed class RepositoryOpenCoordinator
         _deployment = deployment;
     }
 
-    public async Task OpenRepositoryAsync(CancellationToken cancellationToken = default)
+    public async Task OpenRepositoryAsync(CancellationToken cancellationToken = default, bool showDeploymentOverview = false)
     {
         if (_viewModel.IsBusy || Interlocked.CompareExchange(ref _openAttemptInProgress, 1, 0) != 0)
         {
@@ -63,6 +63,7 @@ public sealed class RepositoryOpenCoordinator
             _viewModel.ClearError();
             var previousRepository = _viewModel.RepositoryPath;
             await _viewModel.OpenRepositoryAsync(path, cancellationToken);
+            if (showDeploymentOverview && _viewModel.ErrorMessage is null) _viewModel.ShowDeploymentOverview();
 
             if (_deployment is not null &&
                 !string.IsNullOrWhiteSpace(_viewModel.RepositoryPath) &&

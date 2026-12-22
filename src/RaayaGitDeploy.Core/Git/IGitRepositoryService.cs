@@ -45,6 +45,13 @@ public interface IGitRepositoryService
         CancellationToken cancellationToken) =>
         Task.FromResult<IReadOnlyList<GitChange>>(Array.Empty<GitChange>());
 
+    Task<string> GetDiffBetweenAsync(string repositoryPath, string baseRef, string targetRef,
+        string path, CancellationToken cancellationToken) =>
+        throw new NotSupportedException("Exact commit-range diff is unavailable.");
+
+    Task<bool> IsAncestorAsync(string repositoryPath, string ancestor, string descendant, CancellationToken cancellationToken) =>
+        Task.FromResult(false);
+
     Task<string> GetCommitFileDiffAsync(
         string repositoryPath,
         string commitSha,

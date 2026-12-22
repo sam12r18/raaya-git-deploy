@@ -13,6 +13,13 @@ public partial class RepositoryWorkspaceViewModel : ObservableObject
 
     private readonly IGitRepositoryService _repositoryService;
     private ReviewSession? _reviewSession;
+    private string? _diffTarget;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(CanQueueReviewedChanges)), NotifyPropertyChangedFor(nameof(CanMutateLocalChanges))]
+    private GitReviewMode reviewMode = GitReviewMode.Local;
+    [ObservableProperty] private string reviewDetail = "Open a repository to begin.";
+    [ObservableProperty] private int localChangeCount;
+    public bool CanQueueReviewedChanges => !IsBusy && ReviewMode is GitReviewMode.Pulled or GitReviewMode.Deployed;
+    public bool CanMutateLocalChanges => !IsBusy && ReviewMode == GitReviewMode.Local;
 
     [ObservableProperty] private WorkspaceSection selectedSection = WorkspaceSection.Changes;
     [ObservableProperty] private string? repositoryPath;
@@ -50,7 +57,7 @@ public partial class RepositoryWorkspaceViewModel : ObservableObject
     public bool DryRunHasDestructiveOperations => DryRunDeleteCount > 0;
 
     partial void OnSelectedCommitChanged(GitCommitInfo? value) => OnPropertyChanged(nameof(CanCompareFromSelectedCommit));
-    partial void OnIsBusyChanged(bool value) => OnPropertyChanged(nameof(CanCompareFromSelectedCommit));
+    partial void OnIsBusyChanged(bool value) { OnPropertyChanged(nameof(CanCompareFromSelectedCommit)); OnPropertyChanged(nameof(CanQueueReviewedChanges)); OnPropertyChanged(nameof(CanMutateLocalChanges)); }
     partial void OnDryRunPlanChanged(DeploymentPlan? value) => NotifyDryRunChanged();
 
     public void ClearError() => ErrorMessage = null;
@@ -84,9 +91,92 @@ public partial class RepositoryWorkspaceViewModel : ObservableObject
             var refs = await _repositoryService.GetHistoryRefsAsync(context.RootPath, cancellationToken);
             ClearRepositoryState(); RepositoryPath = context.RootPath; BranchName = context.BranchName; HeadSha = context.HeadSha;
             SetWorkingTreeChanges(changes);
+            LocalChangeCount = changes.Count; ReviewMode = GitReviewMode.Local; ReviewDetail = $"Local working tree: {changes.Count} path(s). For committing only, not for deployment.";
             foreach (var reference in refs) HistoryRefs.Add(reference);
             foreach (var commit in commits) Commits.Add(commit);
         }, cancellationToken);
+    }
+
+    public void ShowDeploymentOverview()
+    {
+        if (IsBusy) return;
+        BeginReview(GitReviewMode.Overview, $"Ready to Fetch or Pull. {LocalChangeCount} local path(s) excluded from deployment review.");
+    }
+
+    private void BeginReview(GitReviewMode mode, string detail)
+    {
+        PendingRange = null; BaseRef = null; _diffTarget = null;
+        SelectedDiffText = null; ClearChanges(); ReviewMode = mode; ReviewDetail = detail;
+    }
+
+    public async Task FetchReviewAsync(IGitUpdateService updater, CancellationToken token = default)
+    {
+        var root = GetRequiredRepositoryPath();
+        await ExecuteAsync(async () =>
+        {
+            BeginReview(GitReviewMode.Overview, "Fetching upstream metadata...");
+            var fetched = await updater.FetchAsync(root, token);
+            var changes = await _repositoryService.GetChangesBetweenAsync(root, fetched.MergeBase, fetched.UpstreamHead, token);
+            var context = await _repositoryService.GetContextAsync(root, token);
+            if (context.HeadSha != fetched.Head || context.BranchName != fetched.Branch)
+                throw new InvalidOperationException("Repository changed during Fetch. Refresh and retry.");
+            BranchName = context.BranchName; HeadSha = context.HeadSha;
+            BaseRef = fetched.MergeBase; _diffTarget = fetched.UpstreamHead;
+            ReviewMode = GitReviewMode.Incoming;
+            ReviewDetail = $"Incoming from {fetched.UpstreamRef}: {fetched.Behind} commit(s) behind, {fetched.Ahead} ahead; {changes.Count} path(s). Preview only — Pull to receive files.";
+            SetChanges(changes);
+        }, token);
+    }
+
+    public async Task PullLatestAsync(IGitUpdateService updater, CancellationToken token = default)
+    {
+        var root = GetRequiredRepositoryPath();
+        await ExecuteAsync(async () =>
+        {
+            BeginReview(GitReviewMode.Overview, "Pulling fast-forward only...");
+            var result = await updater.PullInteractiveAsync(root, token);
+            var current = await _repositoryService.GetContextAsync(root, token);
+            HeadSha = current.HeadSha; BranchName = current.BranchName;
+            if (current.HeadSha != result.NewHead || current.BranchName != result.Branch)
+                throw new InvalidOperationException("Repository changed during Pull. Refresh and retry.");
+            var changes = await _repositoryService.GetChangesBetweenAsync(root, result.OldHead, result.NewHead, token);
+            var local = await _repositoryService.GetWorkingTreeChangesAsync(root, token);
+            var commits = await _repositoryService.GetRecentCommitsAsync(root, RecentCommitLimit, token);
+            var refs = await _repositoryService.GetHistoryRefsAsync(root, token);
+            if (current != await _repositoryService.GetContextAsync(root, token))
+                throw new InvalidOperationException("Repository changed during review. Refresh and retry.");
+            LocalChangeCount = local.Count; ClearCommitSelection(); Commits.Clear(); HistoryRefs.Clear(); HistoryRefs.Add("HEAD"); HistoryRef = "HEAD";
+            foreach (var reference in refs) HistoryRefs.Add(reference);
+            foreach (var commit in commits) Commits.Add(commit);
+            BaseRef = result.OldHead; _diffTarget = result.NewHead;
+            ReviewMode = GitReviewMode.Pulled;
+            ReviewDetail = $"Received {changes.Count} committed path(s); {LocalChangeCount} local path(s) excluded. For all undeployed changes, compare a registered deployed SHA.";
+            SetChanges(changes);
+            PendingRange = new PendingGitRange(root, result.Branch, result.OldHead, result.NewHead, changes.SelectMany(ToDeploymentQueueItems).ToArray(), false);
+        }, token);
+    }
+
+    public async Task ReviewDeployedAsync(string deployedSha, bool registered, CancellationToken token = default)
+    {
+        var root = GetRequiredRepositoryPath();
+        await ExecuteAsync(async () =>
+        {
+            BeginReview(GitReviewMode.Overview, "Comparing with deployed commit...");
+            var sha = deployedSha.Trim();
+            if (sha.Length is not (40 or 64) || !sha.All(Uri.IsHexDigit))
+                throw new InvalidOperationException("Enter the full SHA actually deployed on the selected target.");
+            var context = await _repositoryService.GetContextAsync(root, token);
+            if (!await _repositoryService.IsAncestorAsync(root, sha, context.HeadSha, token))
+                throw new InvalidOperationException("The deployed SHA is not an ancestor of the current HEAD.");
+            var changes = await _repositoryService.GetChangesBetweenAsync(root, sha, context.HeadSha, token);
+            if (context != await _repositoryService.GetContextAsync(root, token))
+                throw new InvalidOperationException("Repository changed during comparison. Refresh and retry.");
+            HeadSha = context.HeadSha; BranchName = context.BranchName;
+            BaseRef = sha; _diffTarget = context.HeadSha; ReviewMode = GitReviewMode.Deployed;
+            ReviewDetail = $"Deployment comparison: {changes.Count} committed path(s). " + (registered ? "Registered baseline; advances only after complete verified transfer." : "Unregistered baseline; will not advance automatically.");
+            SetChanges(changes);
+            PendingRange = new PendingGitRange(root, context.BranchName, sha, context.HeadSha, changes.SelectMany(ToDeploymentQueueItems).ToArray(), registered);
+        }, token);
     }
 
     /// <summary>Review a known deployed commit; never infer deployment from the previous pull.</summary>
@@ -130,6 +220,7 @@ public partial class RepositoryWorkspaceViewModel : ObservableObject
             BranchName = current.BranchName;
             HeadSha = current.HeadSha;
             BaseRef = fromHead;
+            ReviewMode = GitReviewMode.Deployed; ReviewDetail = "Committed changes since the deployed version."; _diffTarget = current.HeadSha;
             SetChanges(changes);
             PendingRange = new PendingGitRange(current.RootPath, current.BranchName, fromHead, current.HeadSha, changes.SelectMany(ToDeploymentQueueItems).ToArray());
             foreach (var reference in refs) HistoryRefs.Add(reference);
@@ -175,11 +266,11 @@ public partial class RepositoryWorkspaceViewModel : ObservableObject
     public async Task CompareSinceAsync(string baseRef, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(baseRef); var path = GetRequiredRepositoryPath(); var normalized = baseRef.Trim();
-        await ExecuteAsync(async () => { BaseRef = null; PendingRange = null; SelectedDiffText = null; ClearChanges(); var changes = await _repositoryService.GetChangesSinceAsync(path, new GitComparisonRequest(normalized), cancellationToken); BaseRef = normalized; SetChanges(changes); }, cancellationToken);
+        await ExecuteAsync(async () => { BaseRef = null; PendingRange = null; SelectedDiffText = null; ClearChanges(); var changes = await _repositoryService.GetChangesSinceAsync(path, new GitComparisonRequest(normalized), cancellationToken); BaseRef = normalized; _diffTarget = null; ReviewMode = GitReviewMode.CommitComparison; ReviewDetail = "Historical comparison only. Compare the deployed SHA to prepare a deployment."; SetChanges(changes); }, cancellationToken);
     }
 
     public async Task LoadDiffAsync(ChangeItemViewModel item, CancellationToken cancellationToken = default)
-    { ArgumentNullException.ThrowIfNull(item); var path = GetRequiredRepositoryPath(); await ExecuteAsync(async () => { SelectedDiffText = null; SelectedDiffText = await _repositoryService.GetDiffAsync(path, item.Path, BaseRef, MaxTextPreviewBytes, cancellationToken); }, cancellationToken); }
+    { ArgumentNullException.ThrowIfNull(item); var path = GetRequiredRepositoryPath(); await ExecuteAsync(async () => { SelectedDiffText = null; SelectedDiffText = _diffTarget is not null && BaseRef is not null ? await _repositoryService.GetDiffBetweenAsync(path, BaseRef, _diffTarget, item.Path, cancellationToken) : await _repositoryService.GetDiffAsync(path, item.Path, BaseRef, MaxTextPreviewBytes, cancellationToken); }, cancellationToken); }
 
     private async Task ExecuteAsync(Func<Task> operation, CancellationToken cancellationToken)
     {
@@ -187,7 +278,7 @@ public partial class RepositoryWorkspaceViewModel : ObservableObject
         try { await operation(); } catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; } catch (Exception exception) { ErrorMessage = exception.Message; } finally { IsBusy = false; }
     }
 
-    private void ClearRepositoryState() { PendingRange = null; RepositoryPath = null; BranchName = null; HeadSha = null; BaseRef = null; SelectedDiffText = null; DryRunPlan = null; ClearChanges(); Commits.Clear(); HistoryRefs.Clear(); HistoryRefs.Add("HEAD"); HistoryRef = "HEAD"; ClearCommitSelection(); }
+    private void ClearRepositoryState() { _diffTarget = null; PendingRange = null; RepositoryPath = null; BranchName = null; HeadSha = null; BaseRef = null; SelectedDiffText = null; DryRunPlan = null; ClearChanges(); Commits.Clear(); HistoryRefs.Clear(); HistoryRefs.Add("HEAD"); HistoryRef = "HEAD"; ClearCommitSelection(); }
     private void ClearCommitSelection() { SelectedCommit = null; CommitChanges.Clear(); SelectedCommitFile = null; SelectedCommitDiffText = null; }
     private void SetWorkingTreeChanges(IReadOnlyList<GitWorkingTreeChange> changes)
     { var domainChanges = changes.Select(static change => new GitChange(change.Path, change.Kind, change.OriginalPath)).ToArray(); var flagsByPath = changes.ToDictionary(static change => change.Path, static change => (change.IsStaged, change.IsUnstaged), StringComparer.Ordinal); SetChanges(domainChanges, item => flagsByPath.TryGetValue(item.Path, out var flags) ? flags : default); }
@@ -218,4 +309,4 @@ public partial class RepositoryWorkspaceViewModel : ObservableObject
     private string GetRequiredRepositoryPath() => !string.IsNullOrWhiteSpace(RepositoryPath) ? RepositoryPath : throw new InvalidOperationException("Open a Git repository before running this operation.");
 }
 
-public sealed record PendingGitRange(string RepositoryPath, string Branch, string FromHead, string ToHead, IReadOnlyList<DeploymentQueueItem> RequiredItems);
+public sealed record PendingGitRange(string RepositoryPath, string Branch, string FromHead, string ToHead, IReadOnlyList<DeploymentQueueItem> RequiredItems, bool CanAdvanceBaseline = true);

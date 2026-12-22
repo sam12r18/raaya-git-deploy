@@ -79,7 +79,7 @@ public sealed class DeploymentWorkspaceViewModel
         {
             var expected = _planner.Plan(repositoryRoot, profile, range.RequiredItems, dryRun: true);
             var selected = plan.Operations.ToHashSet();
-            coversAll = expected.Operations.Count > 0 && expected.Operations.All(selected.Contains);
+            coversAll = range.CanAdvanceBaseline && expected.Operations.Count > 0 && expected.Operations.All(selected.Contains);
         }
         catch (ArgumentException) { /* an excluded/unmapped pending path cannot establish full coverage */ }
         catch (InvalidOperationException) { /* an excluded/unmapped pending path cannot establish full coverage */ }

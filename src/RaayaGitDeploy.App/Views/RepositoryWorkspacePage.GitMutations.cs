@@ -20,6 +20,7 @@ public sealed partial class RepositoryWorkspacePage
 
     private async void StageSelected_Click(object sender, RoutedEventArgs e)
     {
+        if (!ViewModel.CanMutateLocalChanges) return;
         if (!TryBeginGitMutation("Staging selected paths...")) return;
         try
         {
@@ -42,6 +43,7 @@ public sealed partial class RepositoryWorkspacePage
 
     private async void UnstageSelected_Click(object sender, RoutedEventArgs e)
     {
+        if (!ViewModel.CanMutateLocalChanges) return;
         if (!TryBeginGitMutation("Unstaging selected paths...")) return;
         try
         {
@@ -64,6 +66,7 @@ public sealed partial class RepositoryWorkspacePage
 
     private async void CommitStaged_Click(object sender, RoutedEventArgs e)
     {
+        if (!ViewModel.CanMutateLocalChanges) return;
         if (!TryBeginGitMutation("Creating commit...")) return;
         try
         {
@@ -142,6 +145,60 @@ public sealed partial class RepositoryWorkspacePage
         }
         catch (Exception ex) { ShowError(ex.Message); }
         finally { EndGitMutation(); }
+    }
+
+    private void RequireEmptyReviewQueue()
+    {
+        if (_deployment.Queue.Items.Count != 0 || _deployment.CanDeploy)
+            throw new InvalidOperationException("Clear or finish the existing deployment queue before changing the Git review.");
+    }
+
+    private async void Fetch_Click(object sender, RoutedEventArgs e) =>
+        await ChangeGitReviewAsync("Fetching...", async () =>
+        {
+            await ViewModel.FetchReviewAsync(((App)Application.Current).Services.GetRequiredService<IGitUpdateService>());
+        });
+
+    private async void Pull_Click(object sender, RoutedEventArgs e) =>
+        await ChangeGitReviewAsync("Pulling fast-forward only...", async () =>
+        {
+            await ViewModel.PullLatestAsync(((App)Application.Current).Services.GetRequiredService<IGitUpdateService>());
+        });
+
+    private async void LocalChanges_Click(object sender, RoutedEventArgs e) =>
+        await ChangeGitReviewAsync("Loading local changes...", () => ViewModel.RefreshCurrentRepositoryAsync());
+
+    private async void Compare_Click(object sender, RoutedEventArgs e) =>
+        await ChangeGitReviewAsync("Comparing committed files...", async () =>
+        {
+            var root = RequiredRepository();
+            var profile = RequiredDeploymentTarget();
+            var stored = await ((App)Application.Current).Services.GetRequiredService<DeploymentBaselineService>().GetLastForTargetAsync(root, profile, CancellationToken.None);
+            var sha = string.IsNullOrWhiteSpace(BaseRefTextBox.Text) ? stored?.ToHead : BaseRefTextBox.Text.Trim();
+            if (string.IsNullOrWhiteSpace(sha)) throw new InvalidOperationException("Enter or register the known deployed commit.");
+            if (_deployment.Servers.SelectedProfile != profile || ViewModel.RepositoryPath != root) throw new InvalidOperationException("Repository or target changed.");
+            await ViewModel.ReviewDeployedAsync(sha, string.Equals(stored?.ToHead, sha, StringComparison.OrdinalIgnoreCase));
+            if (ViewModel.ErrorMessage is null && ViewModel.PendingRange is not null)
+            {
+                _pendingTargetFingerprint = ServerTargetIdentity.Fingerprint(profile);
+                BaseRefTextBox.Text = sha;
+            }
+        });
+
+    private async Task ChangeGitReviewAsync(string status, Func<Task> action)
+    {
+        if (!TryBeginGitMutation(status)) return;
+        try
+        {
+            RequireEmptyReviewQueue();
+            RequiredRepository();
+            _pendingTargetFingerprint = null;
+            ChangesList.SelectedItems.Clear();
+            await action();
+            RefreshGitMutationSurface(ViewModel.ErrorMessage ?? ViewModel.ReviewDetail);
+        }
+        catch (Exception ex) { ShowError(ex.Message); }
+        finally { EndGitMutation(); RefreshDeploymentSurface(); }
     }
 
     private async void PullAndReview_Click(object sender, RoutedEventArgs e)

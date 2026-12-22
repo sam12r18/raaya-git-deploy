@@ -124,6 +124,30 @@ public sealed class GitRepositoryService : IGitRepositoryService
         return GitNameStatusParser.Parse(result.StandardOutput);
     }
 
+    public async Task<string> GetDiffBetweenAsync(string repositoryPath, string baseRef, string targetRef, string path, CancellationToken cancellationToken)
+    {
+        var root = await RunRequiredAsync(repositoryPath, ["rev-parse", "--show-toplevel"], cancellationToken);
+        var from = await ResolveCommitAsync(root, baseRef, cancellationToken);
+        var to = await ResolveCommitAsync(root, targetRef, cancellationToken);
+        var gitPath = NormalizeGitPath(path);
+        ValidateRepositoryRelativePath(root, gitPath);
+        var arguments = new[] { "--literal-pathspecs", "diff", "--no-color", "-M", from, to, "--", gitPath };
+        var result = await _runner.RunAsync(root, arguments, cancellationToken);
+        if (result.ExitCode != 0) throw new InvalidOperationException(BuildGitFailureMessage(arguments, result));
+        return result.StandardOutput;
+    }
+
+    public async Task<bool> IsAncestorAsync(string repositoryPath, string ancestor, string descendant, CancellationToken cancellationToken)
+    {
+        var root=await RunRequiredAsync(repositoryPath, ["rev-parse", "--show-toplevel"], cancellationToken);
+        var from=await ResolveCommitAsync(root, ancestor, cancellationToken);
+        var to=await ResolveCommitAsync(root, descendant, cancellationToken);
+        var args=new[] {"merge-base", "--is-ancestor", from, to};
+        var result=await _runner.RunAsync(root,args,cancellationToken);
+        if(result.ExitCode>1)throw new InvalidOperationException(BuildGitFailureMessage(args,result));
+        return result.ExitCode==0;
+    }
+
     public async Task<string> GetCommitFileDiffAsync(string repositoryPath, string commitSha, string repositoryRelativePath, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(repositoryPath);

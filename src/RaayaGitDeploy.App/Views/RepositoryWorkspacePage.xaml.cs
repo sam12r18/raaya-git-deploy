@@ -51,9 +51,8 @@ public sealed partial class RepositoryWorkspacePage : Page
 
     public RepositoryWorkspaceViewModel ViewModel { get; }
 
-    private async void OpenRepository_Click(object sender, RoutedEventArgs e) { if (!_gitMutationInProgress && !ViewModel.IsBusy) await _openCoordinator.OpenRepositoryAsync(CancellationToken.None); }
-    private async void WorkingTree_Click(object sender, RoutedEventArgs e) { if (!_gitMutationInProgress && !ViewModel.IsBusy && !string.IsNullOrWhiteSpace(ViewModel.RepositoryPath)) await ViewModel.OpenRepositoryAsync(ViewModel.RepositoryPath, CancellationToken.None); }
-    private async void Compare_Click(object sender, RoutedEventArgs e) { if (!_gitMutationInProgress && !ViewModel.IsBusy && !string.IsNullOrWhiteSpace(BaseRefTextBox.Text)) await ViewModel.CompareSinceAsync(BaseRefTextBox.Text, CancellationToken.None); }
+    private async void OpenRepository_Click(object sender, RoutedEventArgs e) { if (!_gitMutationInProgress && !ViewModel.IsBusy) await _openCoordinator.OpenRepositoryAsync(CancellationToken.None, showDeploymentOverview: true); }
+    private async void WorkingTree_Click(object sender, RoutedEventArgs e) { if (!_gitMutationInProgress && !ViewModel.IsBusy && !_deployment.IsExecuting && _deployment.Queue.Items.Count == 0 && !string.IsNullOrWhiteSpace(ViewModel.RepositoryPath)) { var local = ViewModel.ReviewMode == GitReviewMode.Local; await ViewModel.OpenRepositoryAsync(ViewModel.RepositoryPath, CancellationToken.None); if (!local && ViewModel.ErrorMessage is null) ViewModel.ShowDeploymentOverview(); } }
 
     private async void WorkbenchNavigation_SelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
     {
@@ -116,6 +115,7 @@ public sealed partial class RepositoryWorkspacePage : Page
         {
             if (_deployment.IsExecuting || _serverFormBusy || ViewModel.IsBusy || _gitMutationInProgress) throw new InvalidOperationException("Wait for the current Git/deployment/server operation.");
             if (string.IsNullOrWhiteSpace(ViewModel.RepositoryPath)) throw new InvalidOperationException("Open a repository first.");
+            if (!ViewModel.CanQueueReviewedChanges) throw new InvalidOperationException("Pull or compare committed changes before queuing. Local and incoming previews cannot be queued.");
             var selected = ChangesList.SelectedItems.OfType<ChangeItemViewModel>().ToArray();
             if (selected.Length == 0) throw new InvalidOperationException("Select one or more changed files first.");
             _deployment.Queue.AddGitChanges(ViewModel.RepositoryPath, selected.Select(change => new GitChange(change.Path, change.Kind, change.OriginalPath)));
@@ -158,8 +158,9 @@ public sealed partial class RepositoryWorkspacePage : Page
             var root = ViewModel.RepositoryPath ?? throw new InvalidOperationException("Open a repository first.");
             if (ViewModel.PendingRange is { } range)
             {
+                if (_pendingTargetFingerprint is null && !range.CanAdvanceBaseline) _pendingTargetFingerprint = ServerTargetIdentity.Fingerprint(RequiredDeploymentTarget());
                 if (_pendingTargetFingerprint is null)
-                    throw new InvalidOperationException("The target changed. Run Pull & review for the selected destination first.");
+                    throw new InvalidOperationException("The target changed. Compare the deployed SHA for the selected destination first.");
                 await _deployment.RefreshPendingDryRunAsync(root, range, _pendingTargetFingerprint, CancellationToken.None);
             }
             else _deployment.RefreshDryRunPreview(root);

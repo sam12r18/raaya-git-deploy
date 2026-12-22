@@ -176,9 +176,55 @@ public sealed class RepositoryWorkspaceViewModelTests
         Assert.Null(service.ExactRange);
     }
 
+    [Fact]
+    public async Task FetchAndPullSeparateIncomingCommittedAndLocalPaths()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var service = CreateService();
+        var original = service.Context.HeadSha;
+        var remote = new string('b', 40);
+        service.WorkingTreeChanges = [new GitWorkingTreeChange(".idea/workspace.xml", GitChangeKind.Untracked, null, false, true)];
+        service.ComparedChanges = [new GitChange("app.txt", GitChangeKind.Modified)];
+        var vm = new RepositoryWorkspaceViewModel(service);
+        await vm.OpenRepositoryAsync(service.Context.RootPath, token);
+        Assert.True(vm.CanMutateLocalChanges);
+        Assert.False(vm.CanQueueReviewedChanges);
+        vm.ShowDeploymentOverview();
+        Assert.Empty(vm.Changes);
+        Assert.Equal(1, vm.LocalChangeCount);
+        var update = new StubUpdateService(service, remote);
+        await vm.FetchReviewAsync(update, token);
+        Assert.Equal(GitReviewMode.Incoming, vm.ReviewMode);
+        Assert.Equal(original, vm.HeadSha);
+        Assert.False(vm.CanQueueReviewedChanges);
+        Assert.Equal("app.txt", Assert.Single(vm.Changes).Path);
+        await vm.LoadDiffAsync(vm.Changes[0], token);
+        Assert.Equal((original, remote), service.ExactDiffRange);
+        await vm.PullLatestAsync(update, token);
+        Assert.Equal(GitReviewMode.Pulled, vm.ReviewMode);
+        Assert.True(vm.CanQueueReviewedChanges);
+        Assert.False(vm.CanMutateLocalChanges);
+        Assert.Equal("app.txt", Assert.Single(vm.Changes).Path);
+        Assert.Equal(1, vm.LocalChangeCount);
+        Assert.False(vm.PendingRange!.CanAdvanceBaseline);
+        await vm.ReviewDeployedAsync(original, true, token);
+        Assert.Equal(GitReviewMode.Deployed, vm.ReviewMode);
+        Assert.True(vm.PendingRange!.CanAdvanceBaseline);
+        await vm.ReviewDeployedAsync(original, false, token);
+        Assert.False(vm.PendingRange!.CanAdvanceBaseline);
+    }
+
     private sealed class StubUpdateService(StubGitRepositoryService service, string next) : IGitUpdateService
     {
         public int Calls { get; private set; }
+        public Task<GitFetchResult> FetchAsync(string repositoryPath, CancellationToken cancellationToken) =>
+            Task.FromResult(new GitFetchResult(repositoryPath, service.Context.BranchName, service.Context.HeadSha, "origin/main", next, service.Context.HeadSha, 0, 1));
+        public Task<GitUpdateResult> PullInteractiveAsync(string repositoryPath, CancellationToken cancellationToken)
+        {
+            var before = service.Context;
+            service.Context = before with { HeadSha = next };
+            return Task.FromResult(new GitUpdateResult(repositoryPath, before.BranchName, before.HeadSha, next, true));
+        }
         public Task<GitUpdateResult> UpdateFastForwardOnlyAsync(string repositoryPath, CancellationToken cancellationToken)
         {
             Calls++;
@@ -211,6 +257,10 @@ public sealed class RepositoryWorkspaceViewModelTests
         public required GitRepositoryContext Context { get; set; }
         public IReadOnlyList<GitCommitInfo> RecentCommits { get; set; } = [];
         public (string From, string To)? ExactRange { get; private set; }
+        public (string From, string To)? ExactDiffRange { get; private set; }
+        public Task<string> GetDiffBetweenAsync(string repositoryPath, string baseRef, string targetRef, string path, CancellationToken cancellationToken)
+        { ExactDiffRange = (baseRef, targetRef); return Task.FromResult("diff"); }
+        public Task<bool> IsAncestorAsync(string repositoryPath, string ancestor, string descendant, CancellationToken cancellationToken) => Task.FromResult(true);
         public Task<IReadOnlyList<GitCommitInfo>> GetRecentCommitsAsync(string repositoryPath, int limit, CancellationToken cancellationToken) => Task.FromResult(RecentCommits);
         public Task<IReadOnlyList<GitChange>> GetChangesBetweenAsync(string repositoryPath, string baseRef, string targetRef, CancellationToken cancellationToken) { ExactRange = (baseRef, targetRef); return Task.FromResult(ComparedChanges); }
         public IReadOnlyList<GitWorkingTreeChange> WorkingTreeChanges { get; set; } = [];
