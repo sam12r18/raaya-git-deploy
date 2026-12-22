@@ -6,6 +6,7 @@ public sealed class ServersViewModel
 {
     private readonly IServerProfileStore _store;
     private readonly IRemoteTransport _transport;
+    private bool _hasLoaded;
 
     public ServersViewModel(IServerProfileStore store, IRemoteTransport transport)
     {
@@ -18,14 +19,27 @@ public sealed class ServersViewModel
     public bool IsBusy { get; private set; }
     public string? StatusMessage { get; private set; }
     public bool HasError { get; private set; }
+    internal ServersViewModel ForReview(ServerProfile profile) => new(_store, _transport)
+    {
+        Profiles = Profiles,
+        SelectedProfile = profile
+    };
+
     public bool CanTestConnection => !IsBusy && SelectedProfile is not null;
 
     public Task LoadAsync(CancellationToken cancellationToken) =>
         RunAsync("Loading server profiles...", async () =>
         {
-            var selectedId = SelectedProfile?.Id;
-            Profiles = await _store.LoadAsync(cancellationToken);
-            SelectedProfile = Profiles.FirstOrDefault(profile => profile.Id == selectedId) ?? Profiles.FirstOrDefault();
+            var previous = SelectedProfile;
+            var loaded = await _store.LoadAsync(cancellationToken);
+            // Preserve object identity for unchanged reviewed profiles. A deleted target must
+            // never silently turn into the first (possibly unrelated) server.
+            Profiles = loaded.Select(profile => previous is not null && profile.Id == previous.Id &&
+                System.Text.Json.JsonSerializer.Serialize(profile) == System.Text.Json.JsonSerializer.Serialize(previous)
+                    ? previous : profile).ToArray();
+            SelectedProfile = previous is null ? (_hasLoaded ? null : Profiles.FirstOrDefault()) :
+                Profiles.FirstOrDefault(profile => profile.Id == previous.Id);
+            _hasLoaded = true;
             StatusMessage = Profiles.Count == 0
                 ? "No server profiles yet. Add a profile before creating a deployment queue."
                 : $"Loaded {Profiles.Count} server profile(s).";
@@ -65,6 +79,7 @@ public sealed class ServersViewModel
         return RunAsync("Saving server profile...", async () =>
         {
             await _store.UpsertAsync(profile, cancellationToken);
+            _hasLoaded = true;
             Profiles = await _store.LoadAsync(cancellationToken);
             SelectedProfile = Profiles.FirstOrDefault(item => item.Id == profile.Id);
             StatusMessage = $"Saved server profile '{profile.DisplayName}'.";
@@ -79,8 +94,9 @@ public sealed class ServersViewModel
         return RunAsync("Deleting server profile...", async () =>
         {
             await _store.DeleteAsync(selected.Id, cancellationToken);
+            _hasLoaded = true;
             Profiles = await _store.LoadAsync(cancellationToken);
-            SelectedProfile = Profiles.FirstOrDefault();
+            SelectedProfile = null;
             StatusMessage = Profiles.Count == 0
                 ? "No server profiles yet."
                 : $"Deleted '{selected.DisplayName}'.";

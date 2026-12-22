@@ -67,8 +67,7 @@ public sealed partial class RepositoryWorkspacePage
     private async void CommitFilesList_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (HistorySelectionBusy) return;
-        var file = e.AddedItems.OfType<GitChange>().LastOrDefault() ??
-            CommitFilesList.SelectedItems.OfType<GitChange>().LastOrDefault();
+        var file = e.AddedItems.OfType<ChangedPathRow>().Where(row => !row.IsFolder).SelectMany(row => row.Files).OfType<GitChange>().LastOrDefault();
         if (file is not null) await ViewModel.SelectCommitFileAsync(file, CancellationToken.None);
     }
 
@@ -93,8 +92,8 @@ public sealed partial class RepositoryWorkspacePage
         try
         {
             var commit = ViewModel.SelectedCommit;
-            var files = CommitFilesList.SelectedItems.OfType<GitChange>().ToArray();
-            if (commit is null || !CommitsList.SelectedItems.Contains(commit) || files.Length == 0)
+            var files = ChangedPathTree.SelectFiles<GitChange>(CommitFilesList.SelectedItems.OfType<ChangedPathRow>());
+            if (commit is null || !CommitsList.SelectedItems.Contains(commit) || files.Count == 0)
                 throw new InvalidOperationException("Select a commit and one or more of its changed files first.");
             var draft = CurrentHistoryDraft();
             draft.AddPaths(commit.Sha, files.Select(file => file.Path));

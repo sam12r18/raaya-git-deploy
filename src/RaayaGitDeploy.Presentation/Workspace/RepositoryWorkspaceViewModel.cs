@@ -243,6 +243,25 @@ public partial class RepositoryWorkspaceViewModel : ObservableObject
         return new HistoryDeploymentSelection(_repositoryService).ReviewAsync(expected, selections, token);
     }
 
+    public async Task<HistoryDeploymentPreview> ReviewCurrentUploadAsync(IReadOnlyList<ChangeItemViewModel> items, CancellationToken token)
+    {
+        if (!CanQueueReviewedChanges || PendingRange is not { } range || items.Count == 0 ||
+            items.Any(item => !Changes.Contains(item)))
+            throw new InvalidOperationException("Pull or compare committed changes and select files first.");
+        var context = GetHistoryContext();
+        if (range.ToHead != context.HeadSha || range.Branch != context.BranchName ||
+            await _repositoryService.GetContextAsync(context.RootPath, token) != context)
+            throw new InvalidOperationException("HEAD changed. Refresh the review.");
+        var tree = (await _repositoryService.GetTreeEntriesAsync(context.RootPath, context.HeadSha, token)).ToDictionary(entry => entry.Path, StringComparer.Ordinal);
+        var changes = items.SelectMany(item => item.Kind == GitChangeKind.Renamed && item.OriginalPath is not null
+            ? new[] { new GitChange(item.OriginalPath, GitChangeKind.Deleted), new GitChange(item.Path, GitChangeKind.Modified) }
+            : new[] { new GitChange(item.Path, item.Kind == GitChangeKind.Deleted ? GitChangeKind.Deleted : GitChangeKind.Modified) }).Distinct().ToArray();
+        foreach (var change in changes.Where(change => change.Kind != GitChangeKind.Deleted))
+            if (!tree.TryGetValue(change.Path, out var entry) || !entry.IsRegularFile)
+                throw new InvalidOperationException($"Only regular committed files can be uploaded: {change.Path}.");
+        return new HistoryDeploymentPreview(context, changes, 0);
+    }
+
     public void ClearCommitFocus() { if (!IsBusy) ClearCommitSelection(); }
 
     public async Task BrowseHistoryRefAsync(string reference, CancellationToken cancellationToken = default)

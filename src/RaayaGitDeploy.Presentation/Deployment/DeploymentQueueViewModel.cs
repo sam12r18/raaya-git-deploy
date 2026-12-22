@@ -28,6 +28,27 @@ public sealed class DeploymentQueueViewModel
             preview.Context.HeadSha, preview.Context.HeadSha, items, CanAdvanceBaseline: false), targetFingerprint);
     }
 
+    internal void AddSelectedUploadItems(GitRepositoryContext context, IReadOnlyList<DeploymentQueueItem> selected, string fingerprint)
+    {
+        if (_items.Count != 0 || selected.Count == 0 || selected.Any(item => item.Action != DeploymentQueueAction.Upload))
+            throw new InvalidOperationException("Select upload files from the queue.");
+        foreach (var item in selected)
+            _items.Add(item with { LocalPath = Path.GetFullPath(item.LocalPath, context.RootPath) });
+        HistoryContext = new HistoryQueueContext(new PendingGitRange(context.RootPath, context.BranchName,
+            context.HeadSha, context.HeadSha, _items.ToArray(), CanAdvanceBaseline: false), fingerprint);
+        Version++;
+    }
+
+    internal void AdoptReviewedUpload(DeploymentQueueViewModel reviewed)
+    {
+        if (reviewed.HistoryContext is null || reviewed.Items.Count == 0 || reviewed.Items.Any(item => item.Action != DeploymentQueueAction.Upload))
+            throw new InvalidOperationException("Invalid direct upload queue.");
+        Clear();
+        foreach (var item in reviewed.Items) _items.Add(item);
+        HistoryContext = reviewed.HistoryContext;
+        Version++;
+    }
+
     private void RequireNoHistorySelection()
     {
         if (HistoryContext is not null)

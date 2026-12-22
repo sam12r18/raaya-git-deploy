@@ -287,6 +287,151 @@ public sealed class DeploymentWorkspaceViewModelTests
     }
 
     [Fact]
+    public async Task DirectUploadReviewsExactTargetWithoutTouchingQueueAndNeverDeletesOrAdvances()
+    {
+        var root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var path = Path.Combine(root, "app.js");
+            File.WriteAllText(path, "current");
+            var target = new ServerProfile("target", "Target", "card.example.test", 22, "user", "/public_html", ServerAuthenticationMode.SshKey, "key:target");
+            var other = target with { Id = "other", Host = "other.example.test", RemoteRoot = "/wrong" };
+            var queue = new DeploymentQueueViewModel();
+            var planner = new DeploymentPlanner();
+            var transport = new FakeTransport();
+            var history = new FakeHistoryStore();
+            var git = new ReviewGitStub(new GitRepositoryContext(root, "main", "target"));
+            var servers = new ServersViewModel(new FakeStore(other, target), transport);
+            var sut = new DeploymentWorkspaceViewModel(queue, servers, new DeploymentDryRunViewModel(planner), planner, new DeploymentExecutor(transport), history, git);
+            await sut.LoadServersAsync(CancellationToken.None);
+            // An existing queue must remain untouched until the user expressly accepts replacement.
+            queue.AddGitChanges(root, [new("other.js", GitChangeKind.Modified)]);
+            var version = queue.Version;
+            var direct = await sut.PrepareDirectUploadAsync(new HistoryDeploymentPreview(git.Context, [new("app.js", GitChangeKind.Modified), new("obsolete.js", GitChangeKind.Deleted)], 2), target, CancellationToken.None);
+            Assert.Equal(version, queue.Version);
+            Assert.Equal(other, servers.SelectedProfile);
+            Assert.Empty(transport.Uploads);
+            Assert.Equal("/public_html/app.js", Assert.Single(direct.PreviewReview!.Operations).RemotePath);
+            Assert.Equal(0, direct.PreviewReview.DeleteCount);
+            Assert.Throws<InvalidOperationException>(() => sut.AdoptDirectUpload(direct, false));
+            sut.AdoptDirectUpload(direct, true);
+            Assert.Equal(target, servers.SelectedProfile);
+            Assert.True((await sut.ExecuteAsync(root, CancellationToken.None)).Succeeded);
+            Assert.Equal("/public_html/app.js", Assert.Single(transport.Uploads).RemotePath);
+            Assert.False(sut.LastBaselineAdvanced);
+            Assert.False(Assert.Single(await history.LoadAsync(CancellationToken.None)).BaselineAdvanced);
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public async Task DirectUploadRetainsOriginalFileSnapshotAndRejectsChangeAfterConfirmation()
+    {
+        var root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var path = Path.Combine(root, "app.js");
+            File.WriteAllText(path, "current");
+            var target = new ServerProfile("target", "Target", "card.example.test", 22, "user", "/public_html", ServerAuthenticationMode.SshKey, "key:target");
+            var queue = new DeploymentQueueViewModel();
+            var planner = new DeploymentPlanner();
+            var transport = new FakeTransport();
+            var git = new ReviewGitStub(new GitRepositoryContext(root, "main", "target"));
+            var servers = new ServersViewModel(new FakeStore(target), transport);
+            var sut = new DeploymentWorkspaceViewModel(queue, servers, new DeploymentDryRunViewModel(planner), planner, new DeploymentExecutor(transport), new FakeHistoryStore(), git);
+            await sut.LoadServersAsync(CancellationToken.None);
+            var direct = await sut.PrepareDirectUploadAsync(new HistoryDeploymentPreview(git.Context, [new("app.js", GitChangeKind.Modified)], 1), target, CancellationToken.None);
+            File.WriteAllText(path, "changed");
+            sut.AdoptDirectUpload(direct, false);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => sut.ExecuteAsync(root, CancellationToken.None));
+            Assert.Empty(transport.Uploads);
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public async Task DirectQueueSelectionIgnoresUnselectedUnmappedRowsPreservesSourceAndOnlyRemovesExplicitSuccesses()
+    {
+        var root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(Path.Combine(root, "docs"));
+        Directory.CreateDirectory(Path.Combine(root, "public"));
+        try
+        {
+            File.WriteAllText(Path.Combine(root, "public", "app.js"), "current");
+            File.WriteAllText(Path.Combine(root, "docs", "one.md"), "docs");
+            File.WriteAllText(Path.Combine(root, "docs", "two.md"), "docs");
+            var target = new ServerProfile("target", "Target", "damcheck.example.test", 22, "user", "/", ServerAuthenticationMode.SshKey, "key:target",
+                PathMappings: [new("public", "/public_html")]);
+            var other = target with { Id = "other", Host = "other.example.test" };
+            var queue = new DeploymentQueueViewModel();
+            var planner = new DeploymentPlanner();
+            var transport = new FakeTransport();
+            var git = new ReviewGitStub(new GitRepositoryContext(root, "main", "target"));
+            var servers = new ServersViewModel(new FakeStore(other, target), transport);
+            var sut = new DeploymentWorkspaceViewModel(queue, servers, new DeploymentDryRunViewModel(planner), planner, new DeploymentExecutor(transport), new FakeHistoryStore(), git);
+            await sut.LoadServersAsync(CancellationToken.None);
+            queue.AddRepositoryPath(root, "public/app.js", generated: true);
+            queue.AddGitChanges(root, [new("docs/one.md", GitChangeKind.Modified), new("docs/two.md", GitChangeKind.Modified)]);
+            var version = queue.Version;
+            var selected = new[] { queue.Items[0] };
+            var blocked = await Assert.ThrowsAsync<InvalidOperationException>(() => sut.PrepareSelectedQueueUploadAsync(git.Context, queue.Items.ToArray(), target, version, CancellationToken.None));
+            Assert.Contains("one.md", blocked.Message);
+            Assert.Contains("two.md", blocked.Message);
+            var reviewed = await sut.PrepareSelectedQueueUploadAsync(git.Context, selected, target, version, CancellationToken.None);
+            Assert.Equal(DeploymentQueueSource.GeneratedRule, Assert.Single(reviewed.Queue.Items).Source);
+            Assert.Equal("/public_html/app.js", Assert.Single(reviewed.PreviewReview!.Operations).RemotePath);
+            Assert.Equal(3, queue.Items.Count);
+            Assert.Empty(transport.Uploads);
+            Assert.True((await sut.ExecuteSelectedQueueUploadAsync(reviewed, root, version, selected, removeSuccessful: false, CancellationToken.None)).Succeeded);
+            Assert.Equal(3, queue.Items.Count);
+            Assert.Equal(other, servers.SelectedProfile);
+            Assert.False(sut.LastBaselineAdvanced);
+            var reviewedAgain = await sut.PrepareSelectedQueueUploadAsync(git.Context, selected, target, version, CancellationToken.None);
+            Assert.True((await sut.ExecuteSelectedQueueUploadAsync(reviewedAgain, root, version, selected, removeSuccessful: true, CancellationToken.None)).Succeeded);
+            Assert.Equal(2, queue.Items.Count);
+            Assert.All(queue.Items, item => Assert.Contains("docs", item.LocalPath));
+            Assert.Equal(other, servers.SelectedProfile);
+            Assert.False(sut.LastBaselineAdvanced);
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public async Task DirectQueueSelectionHonorsLongestRaayaCardMappingAndBlocksDestinationCollision()
+    {
+        var root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            foreach (var relative in new[] { "api/public/index.php", "api/app/Service.php", "web/dist/index.html", "api/public/app/index.html" })
+            {
+                var full = Path.Combine(root, relative);
+                Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+                File.WriteAllText(full, relative);
+            }
+            var target = new ServerProfile("target", "Target", "damcheck.example.test", 22, "user", "/", ServerAuthenticationMode.SshKey, "key:target",
+                PathMappings: [new("api/public", "/card.raayasun.ir"), new("web/dist", "/card.raayasun.ir/app"), new("api", "/card.raayasun.core")]);
+            var queue = new DeploymentQueueViewModel();
+            var planner = new DeploymentPlanner();
+            var transport = new FakeTransport();
+            var git = new ReviewGitStub(new GitRepositoryContext(root, "main", "target"));
+            var servers = new ServersViewModel(new FakeStore(target), transport);
+            var sut = new DeploymentWorkspaceViewModel(queue, servers, new DeploymentDryRunViewModel(planner), planner, new DeploymentExecutor(transport), new FakeHistoryStore(), git);
+            await sut.LoadServersAsync(CancellationToken.None);
+            queue.AddGitChanges(root, [new("api/public/index.php", GitChangeKind.Modified), new("api/app/Service.php", GitChangeKind.Modified), new("web/dist/index.html", GitChangeKind.Modified), new("api/public/app/index.html", GitChangeKind.Modified)]);
+            var version = queue.Version;
+            var reviewed = await sut.PrepareSelectedQueueUploadAsync(git.Context, queue.Items.Take(3).ToArray(), target, version, CancellationToken.None);
+            Assert.Equal(new[] { "/card.raayasun.ir/index.php", "/card.raayasun.core/app/Service.php", "/card.raayasun.ir/app/index.html" }, reviewed.PreviewReview!.Operations.Select(operation => operation.RemotePath));
+            var conflict = await Assert.ThrowsAsync<InvalidOperationException>(() => sut.PrepareSelectedQueueUploadAsync(git.Context, queue.Items.ToArray(), target, version, CancellationToken.None));
+            Assert.Contains("same remote file", conflict.Message);
+            Assert.Empty(transport.Uploads);
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [Fact]
     public async Task HistoryRetryPreservesTheOriginalHeadAndTargetPin()
     {
         var root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));

@@ -1,0 +1,208 @@
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+using RaayaGitDeploy.Core.Deployment;
+using RaayaGitDeploy.Core.Git;
+using RaayaGitDeploy.Presentation.Deployment;
+using RaayaGitDeploy.Presentation.Workspace;
+
+namespace RaayaGitDeploy.App.Views;
+
+public sealed partial class RepositoryWorkspacePage
+{
+    private readonly HashSet<string> _collapsedReviewPaths = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _collapsedHistoryPaths = new(StringComparer.Ordinal);
+
+    private bool _reviewTreeRefreshPending;
+    private bool _historyTreeRefreshPending;
+    private void ScheduleChangedPathTreeRefresh(bool history)
+    {
+        if (history ? _historyTreeRefreshPending : _reviewTreeRefreshPending) return;
+        if (history) _historyTreeRefreshPending = true; else _reviewTreeRefreshPending = true;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (history) _historyTreeRefreshPending = false; else _reviewTreeRefreshPending = false;
+            RefreshChangedPathTree(history ? CommitFilesList : ChangesList);
+        });
+    }
+
+    private void RefreshChangedPathTree(ListView list)
+    {
+        if (list is null) return;
+        var isHistory = ReferenceEquals(list, CommitFilesList);
+        var selected = list.SelectedItems.OfType<ChangedPathRow>().Select(row => (row.Path, row.IsFolder)).ToHashSet();
+        var rows = ChangedPathTree.Build(isHistory ? ViewModel.CommitChanges.Cast<object>() : ViewModel.Changes.Cast<object>(),
+            isHistory ? _collapsedHistoryPaths : _collapsedReviewPaths);
+        list.ItemsSource = rows;
+        foreach (var row in rows.Where(row => selected.Contains((row.Path, row.IsFolder))))
+            list.SelectedItems.Add(row);
+    }
+
+    private static ChangedPathRow? FindPathRow(object source)
+    {
+        for (var item = source as DependencyObject; item is not null; item = VisualTreeHelper.GetParent(item))
+            if (item is FrameworkElement { DataContext: ChangedPathRow row }) return row;
+        return null;
+    }
+
+    private void PathTree_DoubleTapped(object sender, DoubleTappedRoutedEventArgs args)
+    {
+        if (HistorySelectionBusy || sender is not ListView list || FindPathRow(args.OriginalSource) is not { IsFolder: true } row) return;
+        var collapsed = ReferenceEquals(list, CommitFilesList) ? _collapsedHistoryPaths : _collapsedReviewPaths;
+        if (!collapsed.Add(row.Path)) collapsed.Remove(row.Path);
+        RefreshChangedPathTree(list);
+        args.Handled = true;
+    }
+
+    private void PathTree_RightTapped(object sender, RightTappedRoutedEventArgs args)
+    {
+        if (HistorySelectionBusy || sender is not ListView list || FindPathRow(args.OriginalSource) is not { } row) return;
+        if (!list.SelectedItems.Contains(row)) { list.SelectedItems.Clear(); list.SelectedItems.Add(row); }
+        var upload = new MenuFlyoutItem { Text = "Upload selected…" };
+        var isHistory = ReferenceEquals(list, CommitFilesList);
+        upload.IsEnabled = isHistory || ViewModel.CanQueueReviewedChanges;
+        upload.Click += (s, e) => { if (isHistory) DirectCommitFilesUpload_Click(s, e); else DirectReviewUpload_Click(s, e); };
+        var flyout = new MenuFlyout();
+        flyout.Items.Add(upload);
+        flyout.ShowAt(list, new Microsoft.UI.Xaml.Controls.Primitives.FlyoutShowOptions { Position = args.GetPosition(list) });
+        args.Handled = true;
+    }
+
+    private async void DirectReviewUpload_Click(object sender, RoutedEventArgs args)
+    {
+        var items = SelectedChanges();
+        await DirectUploadAsync(() => ViewModel.ReviewCurrentUploadAsync(items, CancellationToken.None));
+    }
+
+    private async void DirectCommitsUpload_Click(object sender, RoutedEventArgs args)
+    {
+        var commits = CommitsList.SelectedItems.OfType<GitCommitInfo>().Select(commit => new HistoryCommitSelection(commit.Sha)).ToArray();
+        await DirectUploadAsync(() => ViewModel.ReviewHistoryDeploymentAsync(ViewModel.GetHistoryContext(), commits, CancellationToken.None));
+    }
+
+    private async void DirectCommitFilesUpload_Click(object sender, RoutedEventArgs args)
+    {
+        var paths = ChangedPathTree.SelectFiles<GitChange>(CommitFilesList.SelectedItems.OfType<ChangedPathRow>());
+        var commit = ViewModel.SelectedCommit;
+        if (commit is null || paths.Count == 0 || paths.Any(path => !ViewModel.CommitChanges.Contains(path))) { ShowError("Select changed files or folders from a commit."); return; }
+        await DirectUploadAsync(() => ViewModel.ReviewHistoryDeploymentAsync(ViewModel.GetHistoryContext(),
+            new[] { new HistoryCommitSelection(commit.Sha, paths.Select(path => path.Path).ToArray()) }, CancellationToken.None));
+    }
+
+    private async void DirectQueueUpload_Click(object sender, RoutedEventArgs args)
+    {
+        try
+        {
+            var selected = DeployQueueList.SelectedItems.OfType<DeploymentQueueItem>().ToArray();
+            if (selected.Length == 0) { ShowError("Select one or more queue rows first."); return; }
+            var context = ViewModel.GetHistoryContext();
+            var version = _deployment.Queue.Version;
+            var selection = new HistoryDeploymentPreview(context, selected.Select(item =>
+                new GitChange(System.IO.Path.GetRelativePath(context.RootPath, System.IO.Path.GetFullPath(item.LocalPath, context.RootPath)),
+                    item.Action == DeploymentQueueAction.Delete ? GitChangeKind.Deleted : GitChangeKind.Modified)).ToArray(), 0);
+            await DirectUploadAsync(() => Task.FromResult(selection), selected, version);
+        }
+        catch (Exception ex) { ShowError(ex.Message); }
+    }
+
+    private void DeployQueue_RightTapped(object sender, RightTappedRoutedEventArgs args)
+    {
+        if (HistorySelectionBusy) return;
+        DeploymentQueueItem? row = null;
+        for (var item = args.OriginalSource as DependencyObject; item is not null; item = VisualTreeHelper.GetParent(item))
+            if (item is FrameworkElement { DataContext: DeploymentQueueItem candidate }) { row = candidate; break; }
+        if (row is null) return;
+        if (!DeployQueueList.SelectedItems.Contains(row)) { DeployQueueList.SelectedItems.Clear(); DeployQueueList.SelectedItems.Add(row); }
+        var upload = new MenuFlyoutItem { Text = "Upload selected…" };
+        upload.Click += DirectQueueUpload_Click;
+        var flyout = new MenuFlyout();
+        flyout.Items.Add(upload);
+        flyout.ShowAt(DeployQueueList, new Microsoft.UI.Xaml.Controls.Primitives.FlyoutShowOptions { Position = args.GetPosition(DeployQueueList) });
+        args.Handled = true;
+    }
+
+    private sealed record UploadTargetOption(ServerProfile Profile)
+    {
+        public string Label => $"{Profile.DisplayName} • {Profile.Transport} • {Profile.Host}:{Profile.Port} • {Profile.RemoteRoot}";
+    }
+
+    private async Task DirectUploadAsync(Func<Task<HistoryDeploymentPreview>> readSelection, IReadOnlyList<DeploymentQueueItem>? queueSelection = null, long queueVersion = -1)
+    {
+        if (_deployClickInProgress || !TryBeginGitMutation("Preparing direct upload...")) return;
+        _deployClickInProgress = true;
+        try
+        {
+            var selection = await readSelection();
+            await _deployment.LoadServersAsync(CancellationToken.None);
+            if (_deployment.Servers.Profiles.Count == 0) throw new InvalidOperationException("Add a deployment target in Targets & mappings first.");
+            var skipped = selection.Changes.Count(change => change.Kind == GitChangeKind.Deleted);
+            var picker = new ComboBox
+            {
+                Header = "Select the exact deployment target", PlaceholderText = "Choose a server (required)",
+                ItemsSource = _deployment.Servers.Profiles.Select(profile => new UploadTargetOption(profile)).ToArray(),
+                DisplayMemberPath = nameof(UploadTargetOption.Label), HorizontalAlignment = HorizontalAlignment.Stretch
+            };
+            var replace = new CheckBox { Content = "Replace the existing advanced queue", Visibility = queueSelection is null && _deployment.Queue.Items.Count > 0 ? Visibility.Visible : Visibility.Collapsed };
+            var remove = new CheckBox { Content = "Remove successfully uploaded selected rows from the queue", IsChecked = false, Visibility = queueSelection is not null ? Visibility.Visible : Visibility.Collapsed };
+            var detail = new TextBlock { Text = "Choose a target to see the exact destination of every selected file.", TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true, FontFamily = new FontFamily("Consolas") };
+            var text = new TextBlock { Text = (queueSelection is null ? "" : "Only selected rows will be uploaded. Other queue files and their destination are unchanged.\n") + $"{selection.Context.BranchName} @ {selection.Context.HeadSha[..Math.Min(8, selection.Context.HeadSha.Length)]}\nUploads use the reviewed local files; remote deletion is never part of direct upload. {skipped} deletion(s) excluded. The deployed baseline will not advance.", TextWrapping = TextWrapping.Wrap };
+            var warning = new InfoBar { IsOpen = false, IsClosable = false, Severity = InfoBarSeverity.Warning, Title = "Unencrypted FTP", Message = "The selected server uses plain FTP, which does not encrypt credentials or files. Prefer FTPS." };
+            var content = new StackPanel { Spacing = 8 };
+            content.Children.Add(picker); content.Children.Add(text); content.Children.Add(replace); content.Children.Add(remove); content.Children.Add(warning);
+            content.Children.Add(new ScrollViewer { MaxHeight = 340, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = detail });
+            var dialog = new ContentDialog { XamlRoot = XamlRoot, Title = "Upload selected files", Content = content,
+                PrimaryButtonText = "Upload", CloseButtonText = "Cancel", DefaultButton = ContentDialogButton.Close, IsPrimaryButtonEnabled = false };
+            DeploymentWorkspaceViewModel? reviewed = null;
+            var generation = 0;
+            var closed = false;
+            void UpdateEnabled() => dialog.IsPrimaryButtonEnabled = !closed && reviewed?.CanDeploy == true && (replace.Visibility != Visibility.Visible || replace.IsChecked == true);
+            replace.Checked += (_, _) => UpdateEnabled(); replace.Unchecked += (_, _) => UpdateEnabled();
+            picker.SelectionChanged += async (_, _) =>
+            {
+                var current = ++generation;
+                reviewed = null; UpdateEnabled();
+                if (picker.SelectedItem is not UploadTargetOption option) return;
+                warning.IsOpen = option.Profile.Transport == ServerTransportKind.Ftp;
+                detail.Text = "Reviewing exact remote paths...";
+                try
+                {
+                    var prepared = queueSelection is null
+                        ? await _deployment.PrepareDirectUploadAsync(selection, option.Profile, CancellationToken.None)
+                        : await _deployment.PrepareSelectedQueueUploadAsync(selection.Context, queueSelection, option.Profile, queueVersion, CancellationToken.None);
+                    if (closed || current != generation) return;
+                    reviewed = prepared;
+                    var review = prepared.PreviewReview!;
+                    detail.Text = $"{option.Label}\n{review.UploadCount} upload(s)\n\n" + string.Join("\n", review.Operations.Select(operation => $"{System.IO.Path.GetRelativePath(selection.Context.RootPath, operation.LocalPath)}\n  → {operation.RemotePath}"));
+                    UpdateEnabled();
+                }
+                catch (Exception ex) { if (!closed && current == generation) detail.Text = ex.Message; }
+            };
+            var answer = await dialog.ShowAsync();
+            closed = true;
+            if (answer != ContentDialogResult.Primary || reviewed is null || picker.SelectedItem is not UploadTargetOption chosen) return;
+            if (ViewModel.GetHistoryContext() != selection.Context) throw new InvalidOperationException("Repository changed. Review again.");
+            if (!ReferenceEquals(reviewed.Servers.SelectedProfile, chosen.Profile)) throw new InvalidOperationException("Target changed. Review again.");
+            if (queueSelection is null)
+            {
+                _deployment.AdoptDirectUpload(reviewed, replace.IsChecked == true);
+                ClearBaselineInput();
+                RefreshDeploymentSurface();
+                NavigateToSection(WorkspaceSection.DeployQueue);
+                await ExecuteReviewedUploadAsync();
+                if (_deployment.LastResult?.Succeeded == true) _deployment.Queue.Clear();
+            }
+            else
+            {
+                await ExecuteReviewedUploadAsync((stop) => _deployment.ExecuteSelectedQueueUploadAsync(reviewed,
+                    selection.Context.RootPath, queueVersion, queueSelection, remove.IsChecked == true, CancellationToken.None, stop));
+            }
+        }
+        catch (Exception ex) { ShowError(ex.Message); }
+        finally
+        {
+            _stopDeployment = null; _deployClickInProgress = false; EndGitMutation();
+            StopDeploymentButton.IsEnabled = false; RefreshDeploymentSurface();
+        }
+    }
+}

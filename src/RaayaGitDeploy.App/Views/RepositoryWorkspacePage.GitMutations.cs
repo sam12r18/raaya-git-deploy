@@ -16,7 +16,7 @@ public sealed partial class RepositoryWorkspacePage
         ((App)Application.Current).Services.GetRequiredService<RepositoryCommitWorkflow>();
 
     private IReadOnlyList<ChangeItemViewModel> SelectedChanges() =>
-        ChangesList.SelectedItems.Cast<ChangeItemViewModel>().ToArray();
+        ChangedPathTree.SelectFiles<ChangeItemViewModel>(ChangesList.SelectedItems.OfType<ChangedPathRow>());
 
     private async void StageSelected_Click(object sender, RoutedEventArgs e)
     {
@@ -272,8 +272,7 @@ public sealed partial class RepositoryWorkspacePage
     private void RefreshGitMutationSurface(string status)
     {
         GitMutationStatus.Text = status;
-        ChangesList.ItemsSource = null;
-        ChangesList.ItemsSource = ViewModel.Changes;
+        RefreshChangedPathTree(ChangesList);
         CommitsList.ItemsSource = null;
         CommitsList.ItemsSource = ViewModel.Commits;
     }

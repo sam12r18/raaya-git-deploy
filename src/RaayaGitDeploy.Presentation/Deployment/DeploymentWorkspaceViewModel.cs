@@ -46,6 +46,109 @@ public sealed class DeploymentWorkspaceViewModel
             : "Deployment inputs changed after Dry Run. Run Dry Run again before deploying.";
 
     public Task LoadServersAsync(CancellationToken cancellationToken) => Servers.LoadAsync(cancellationToken);
+    /// <summary>Review an upload-only selection without altering an existing queue or active destination.</summary>
+    public async Task<DeploymentWorkspaceViewModel> PrepareDirectUploadAsync(HistoryDeploymentPreview selection, ServerProfile target, CancellationToken token)
+    {
+        if (IsExecuting) throw new InvalidOperationException("Wait for the active deployment.");
+        if (!Servers.Profiles.Contains(target)) throw new InvalidOperationException("Select an available target.");
+        var uploads = selection.Changes.Where(change => change.Kind != GitChangeKind.Deleted).ToArray();
+        if (uploads.Length == 0) throw new InvalidOperationException("No uploadable files selected. Remote deletion is available only in the advanced queue.");
+        var direct = new DeploymentWorkspaceViewModel(new DeploymentQueueViewModel(), Servers.ForReview(target),
+            _dryRun, _planner, _executor, _historyStore, _git);
+        direct.Queue.AddHistorySelection(selection with { Changes = uploads }, ServerTargetIdentity.Fingerprint(target));
+        var pin = direct.Queue.HistoryContext!;
+        await direct.RefreshPendingDryRunAsync(selection.Context.RootPath, pin.Range, pin.TargetFingerprint, token);
+        if (!direct.CanDeploy || direct.PreviewReview?.DeleteCount != 0)
+            throw new InvalidOperationException("This upload selection is incomplete or contains a deletion.");
+        return direct;
+    }
+
+    /// <summary>Review only selected queue rows, keeping original source, queue, and destination intact.</summary>
+    public async Task<DeploymentWorkspaceViewModel> PrepareSelectedQueueUploadAsync(GitRepositoryContext context,
+        IReadOnlyList<DeploymentQueueItem> selected, ServerProfile target, long expectedVersion, CancellationToken token)
+    {
+        if (IsExecuting || Queue.Version != expectedVersion || selected.Count == 0 || selected.Any(item => !Queue.Items.Contains(item)))
+            throw new InvalidOperationException("Queue selection changed. Select the intended files again.");
+        if (!Servers.Profiles.Contains(target))
+            throw new InvalidOperationException("Select an available target.");
+        if (Queue.HistoryContext is { } queued &&
+            (queued.Range.RepositoryPath != context.RootPath || queued.Range.Branch != context.BranchName || queued.Range.ToHead != context.HeadSha))
+            throw new InvalidOperationException("The selected queue belongs to another repository or HEAD. Recreate it before uploading.");
+        var uploads = selected.Where(item => item.Action == DeploymentQueueAction.Upload).Distinct().ToArray();
+        if (uploads.Length == 0) throw new InvalidOperationException("Choose at least one upload file. Direct upload does not delete remote files.");
+        // Report every individually blocked selected row. Never fall back to the root or silently omit it.
+        var errors = new List<string>();
+        foreach (var item in uploads)
+        {
+            try { _planner.Plan(context.RootPath, target, new[] { item }, dryRun: true); }
+            catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
+            { errors.Add($"{Path.GetRelativePath(context.RootPath, Path.GetFullPath(item.LocalPath, context.RootPath))}: {ex.Message}"); }
+        }
+        if (errors.Count != 0)
+            throw new InvalidOperationException("Selected paths cannot be mapped. Cancel and deselect these rows or update Targets & mappings, then try again.\n" + string.Join("\n", errors));
+        var direct = new DeploymentWorkspaceViewModel(new DeploymentQueueViewModel(), Servers.ForReview(target),
+            _dryRun, _planner, _executor, _historyStore, _git);
+        direct.Queue.AddSelectedUploadItems(context, uploads, ServerTargetIdentity.Fingerprint(target));
+        var pin = direct.Queue.HistoryContext!;
+        await direct.RefreshPendingDryRunAsync(context.RootPath, pin.Range, pin.TargetFingerprint, token);
+        if (!direct.CanDeploy || direct.PreviewReview?.DeleteCount != 0 || Queue.Version != expectedVersion)
+            throw new InvalidOperationException("This selected queue upload is incomplete or stale.");
+        return direct;
+    }
+
+    /// <summary>Execute precisely the reviewed subset without replacing the advanced queue or its target.</summary>
+    public async Task<DeploymentResult> ExecuteSelectedQueueUploadAsync(DeploymentWorkspaceViewModel direct,
+        string repositoryRoot, long expectedVersion, IReadOnlyList<DeploymentQueueItem> selected, bool removeSuccessful,
+        CancellationToken token, CancellationToken stopAfterCurrent = default)
+    {
+        if (Interlocked.CompareExchange(ref _executionInProgress, 1, 0) != 0)
+            throw new InvalidOperationException("A deployment is already in progress.");
+        try
+        {
+            var uploads = selected.Where(item => item.Action == DeploymentQueueAction.Upload).Distinct().ToArray();
+            if (Queue.Version != expectedVersion || selected.Any(item => !Queue.Items.Contains(item)) ||
+                !direct.CanDeploy || direct.PreviewReview?.DeleteCount != 0 ||
+                direct.Servers.SelectedProfile is not { } target || !Servers.Profiles.Contains(target))
+                throw new InvalidOperationException("Queue or target changed after review. Review again.");
+            var normalized = uploads.Select(item => item with { LocalPath = Path.GetFullPath(item.LocalPath, repositoryRoot) });
+            if (!normalized.SequenceEqual(direct.Queue.Items))
+                throw new InvalidOperationException("The reviewed subset is not the selected queue.");
+            var result = await direct.ExecuteAsync(repositoryRoot, token, stopAfterCurrent);
+            LastResult = result;
+            LastBaselineAdvanced = false;
+            History = direct.History;
+            if (removeSuccessful)
+            {
+                var succeeded = result.Items.Where(item => item.Status == DeploymentItemStatus.Succeeded)
+                    .Select(item => item.Operation.LocalPath).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                foreach (var item in uploads.Where(item => succeeded.Contains(Path.GetFullPath(item.LocalPath, repositoryRoot))))
+                    Queue.Remove(item);
+            }
+            // The original advanced queue may have a different target and remains independent.
+            InvalidateReview();
+            return result;
+        }
+        finally { Interlocked.Exchange(ref _executionInProgress, 0); }
+    }
+
+    /// <summary>Adopt exactly the reviewed file snapshot; do not capture changed files after user confirmation.</summary>
+    public void AdoptDirectUpload(DeploymentWorkspaceViewModel direct, bool replaceQueue)
+    {
+        if (IsExecuting || direct.IsExecuting || !direct.CanDeploy || direct.Queue.HistoryContext is not { } pin ||
+            direct.PreviewReview?.DeleteCount != 0 || direct.PreviewPlan is null ||
+            direct.Servers.SelectedProfile is not { } target || !Servers.Profiles.Contains(target))
+            throw new InvalidOperationException("Direct upload review is stale. Review again.");
+        if (Queue.Items.Count > 0 && !replaceQueue)
+            throw new InvalidOperationException("Explicitly replace the existing queue before direct upload.");
+        Queue.AdoptReviewedUpload(direct.Queue);
+        Servers.SelectedProfile = target;
+        PreviewPlan = direct.PreviewPlan;
+        _previewFiles = direct._previewFiles;
+        _previewProfile = target;
+        _previewQueueVersion = Queue.Version;
+        _previewReview = direct._previewReview;
+    }
+
     public async Task LoadHistoryAsync(CancellationToken cancellationToken) => History = await _historyStore.LoadAsync(cancellationToken);
     public DeploymentPlan CreateDryRunPreview(string repositoryRoot) => _dryRun.Preview(repositoryRoot, Servers.SelectedProfile, Queue.Items);
 

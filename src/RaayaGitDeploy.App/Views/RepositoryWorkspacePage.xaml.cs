@@ -41,6 +41,10 @@ public sealed partial class RepositoryWorkspacePage : Page
         _ftpCredentials = ftpCredentials ?? throw new ArgumentNullException(nameof(ftpCredentials));
         InitializeComponent();
         InitializeResponsiveLayout();
+        ViewModel.Changes.CollectionChanged += (_, _) => ScheduleChangedPathTreeRefresh(false);
+        ViewModel.CommitChanges.CollectionChanged += (_, _) => ScheduleChangedPathTreeRefresh(true);
+        RefreshChangedPathTree(ChangesList);
+        RefreshChangedPathTree(CommitFilesList);
         ViewModel.PropertyChanged += ViewModel_PropertyChanged;
         _terminalRefreshTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
         _terminalRefreshTimer.Tick += (_, _) => RefreshTerminalSurface();
@@ -91,7 +95,7 @@ public sealed partial class RepositoryWorkspacePage : Page
         }
     }
 
-    private async Task LoadDeploymentAsync() { try { if (_serverFormBusy || _deployment.IsExecuting) return; await _deployment.LoadServersAsync(CancellationToken.None); RefreshDeploymentSurface(); PopulateServerEditor(_deployment.Servers.SelectedProfile); } catch (Exception ex) { ShowError(ex.Message); } }
+    private async Task LoadDeploymentAsync() { try { if (_serverFormBusy || _deployment.IsExecuting || _gitMutationInProgress) return; await _deployment.LoadServersAsync(CancellationToken.None); RefreshDeploymentSurface(); PopulateServerEditor(_deployment.Servers.SelectedProfile); } catch (Exception ex) { ShowError(ex.Message); } }
     private async Task LoadHistoryAsync() { try { await _deployment.LoadHistoryAsync(CancellationToken.None); RefreshHistorySurface(); } catch (Exception ex) { ShowError(ex.Message); } }
     private void RefreshDeploymentSurface()
     {
@@ -133,8 +137,8 @@ public sealed partial class RepositoryWorkspacePage : Page
             if (_deployment.IsExecuting || _serverFormBusy || ViewModel.IsBusy || _gitMutationInProgress) throw new InvalidOperationException("Wait for the current Git/deployment/server operation.");
             if (string.IsNullOrWhiteSpace(ViewModel.RepositoryPath)) throw new InvalidOperationException("Open a repository first.");
             if (!ViewModel.CanQueueReviewedChanges) throw new InvalidOperationException("Pull or compare committed changes before queuing. Local and incoming previews cannot be queued.");
-            var selected = ChangesList.SelectedItems.OfType<ChangeItemViewModel>().ToArray();
-            if (selected.Length == 0) throw new InvalidOperationException("Select one or more changed files first.");
+            var selected = SelectedChanges();
+            if (selected.Count == 0) throw new InvalidOperationException("Select one or more changed files first.");
             _deployment.Queue.AddGitChanges(ViewModel.RepositoryPath, selected.Select(change => new GitChange(change.Path, change.Kind, change.OriginalPath)));
             GitMutationStatus.Text = $"Deployment queue contains {_deployment.Queue.Items.Count} operation(s).";
             RefreshDeploymentSurface();
@@ -159,14 +163,11 @@ public sealed partial class RepositoryWorkspacePage : Page
     private void DeployRemoveSelected_Click(object sender, RoutedEventArgs e)
     {
         if (_deployment.IsExecuting || _serverFormBusy || _gitMutationInProgress || ViewModel.IsBusy) return;
-        if (DeployQueueList.SelectedItem is DeploymentQueueItem item)
-        {
-            _deployment.Queue.Remove(item);
-            RefreshDeploymentSurface();
-        }
+        foreach (var item in DeployQueueList.SelectedItems.OfType<DeploymentQueueItem>().ToArray()) _deployment.Queue.Remove(item);
+        RefreshDeploymentSurface();
     }
 
-    private void DeployClear_Click(object sender, RoutedEventArgs e) { if (_deployment.IsExecuting || _serverFormBusy) return; _deployment.Queue.Clear(); RefreshDeploymentSurface(); }
+    private void DeployClear_Click(object sender, RoutedEventArgs e) { if (_deployment.IsExecuting || _serverFormBusy || _gitMutationInProgress) return; _deployment.Queue.Clear(); RefreshDeploymentSurface(); }
     private async void DryRun_Click(object sender, RoutedEventArgs e)
     {
         if (!TryBeginGitMutation("Reviewing deployment plan...")) return;
@@ -204,19 +205,23 @@ public sealed partial class RepositoryWorkspacePage : Page
             var review = _deployment.PreviewReview ?? throw new InvalidOperationException("Dry Run review is missing or stale. Run Dry Run again before deployment.");
             var dialog = DeploymentConfirmationDialogFactory.Create(XamlRoot, review, _deployment.Servers.SelectedProfile?.Transport == ServerTransportKind.Ftp);
             if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+            await ExecuteReviewedUploadAsync();
+        }
+        catch (Exception ex) { DeployResultText.Text = "Deployment failed before completion. Correct the error and run Dry Run again before retrying."; ShowError(ex.Message); }
+        finally { _stopDeployment = null; _deployClickInProgress = false; StopDeploymentButton.IsEnabled = false; RefreshDeploymentSurface(); }
+    }
+    private async Task ExecuteReviewedUploadAsync(Func<CancellationToken, Task<DeploymentResult>>? execute = null)
+    {
             using var stop = new CancellationTokenSource();
             _stopDeployment = stop;
             DeployButton.IsEnabled = false;
             StopDeploymentButton.IsEnabled = true;
             DeployResultText.Text = "Deployment in progress...";
-            var result = await _deployment.ExecuteAsync(ViewModel.RepositoryPath, CancellationToken.None, stop.Token);
+            var result = execute is null ? await _deployment.ExecuteAsync(ViewModel.RepositoryPath, CancellationToken.None, stop.Token) : await execute(stop.Token);
             var failed = result.Items.Count(item => item.Status == DeploymentItemStatus.Failed);
             var blocked = result.Items.Count(item => item.Status == DeploymentItemStatus.Blocked);
             DeployResultText.Text = result.Succeeded ? $"Deployment succeeded ({result.Items.Count} operation(s)). " + (_deployment.LastBaselineAdvanced ? "All pending Git paths were transferred; deployed SHA recorded." : "The deployed baseline was not changed.") : $"{(result.Stopped ? "Deployment stopped" : "Deployment completed")} with {failed} failed and {blocked} blocked operation(s). Open History for details and recovery guidance.";
             await LoadHistoryAsync();
-        }
-        catch (Exception ex) { DeployResultText.Text = "Deployment failed before completion. Correct the error and run Dry Run again before retrying."; ShowError(ex.Message); }
-        finally { _stopDeployment = null; _deployClickInProgress = false; StopDeploymentButton.IsEnabled = false; RefreshDeploymentSurface(); }
     }
     private void StopDeployment_Click(object sender, RoutedEventArgs e)
     {
@@ -617,7 +622,7 @@ public sealed partial class RepositoryWorkspacePage : Page
     private async void CommandDelete_Click(object sender,RoutedEventArgs e){try{await _commands.DeleteSelectedAsync(CancellationToken.None);CommandNew_Click(sender,e);RefreshCommandsSurface();}catch(Exception ex){ShowError(ex.Message);}}
     private async void CommandRun_Click(object sender,RoutedEventArgs e){try{await _commands.RunSelectedAsync(CancellationToken.None);}catch(Exception ex){ShowError(ex.Message);}}
 
-    private void ChangesList_SelectionChanged(object sender,SelectionChangedEventArgs e){if(!ViewModel.IsBusy&&ChangesList.SelectedItem is ChangeItemViewModel item)_=ViewModel.LoadDiffAsync(item,CancellationToken.None);}
+    private void ChangesList_SelectionChanged(object sender,SelectionChangedEventArgs e){if(!ViewModel.IsBusy&&ChangesList.SelectedItem is ChangedPathRow { IsFolder: false } row && row.Files.FirstOrDefault() is ChangeItemViewModel item)_=ViewModel.LoadDiffAsync(item,CancellationToken.None);}
     private void ReviewStateComboBox_Loaded(object sender,RoutedEventArgs e){if(sender is ComboBox comboBox&&comboBox.DataContext is ChangeItemViewModel item)comboBox.SelectedIndex=(int)item.ReviewState;}
     private void ReviewStateComboBox_SelectionChanged(object sender,SelectionChangedEventArgs e){if(sender is ComboBox comboBox&&comboBox.DataContext is ChangeItemViewModel item&&comboBox.SelectedIndex>=0)item.ReviewState=(ReviewState)comboBox.SelectedIndex;}
     private void ViewModel_PropertyChanged(object? sender,PropertyChangedEventArgs e){if(e.PropertyName==nameof(RepositoryWorkspaceViewModel.SelectedSection)){UpdateSectionSurface();return;}if(e.PropertyName is nameof(RepositoryWorkspaceViewModel.RepositoryPath) or nameof(RepositoryWorkspaceViewModel.HeadSha) or nameof(RepositoryWorkspaceViewModel.BranchName) or nameof(RepositoryWorkspaceViewModel.HistoryRef)) ResetHistorySelection();if(e.PropertyName==nameof(RepositoryWorkspaceViewModel.RepositoryPath)){_commands.SetRepository(ViewModel.RepositoryPath);ClearBaselineInput();}if(e.PropertyName==nameof(RepositoryWorkspaceViewModel.ErrorMessage))ShowError(ViewModel.ErrorMessage??string.Empty);}

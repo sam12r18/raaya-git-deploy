@@ -33,6 +33,25 @@ public sealed class ServersViewModelTests
     }
 
     [Fact]
+    public async Task Reload_keeps_identical_profile_instance_and_never_switches_a_deleted_selection()
+    {
+        var first = Profile("first", "First");
+        var second = Profile("second", "Second");
+        var store = new FakeStore(first, second);
+        var sut = new ServersViewModel(store, new FakeTransport());
+        await sut.LoadAsync(CancellationToken.None);
+        sut.SelectedProfile = second;
+        await store.UpsertAsync(second with { }, CancellationToken.None);
+        await sut.LoadAsync(CancellationToken.None);
+        Assert.Same(second, sut.SelectedProfile);
+        await store.DeleteAsync(second.Id, CancellationToken.None);
+        await sut.LoadAsync(CancellationToken.None);
+        Assert.Null(sut.SelectedProfile);
+        await sut.LoadAsync(CancellationToken.None);
+        Assert.Null(sut.SelectedProfile);
+    }
+
+    [Fact]
     public async Task Save_upserts_profile_and_refreshes_selection()
     {
         var store = new FakeStore();
