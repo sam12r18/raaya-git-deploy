@@ -17,12 +17,18 @@ public sealed partial class RepositoryWorkspacePage
         CommitsWorkspace.SizeChanged += (_, e) => ApplyCommitBrowserResponsiveLayout(e.NewSize.Width);
         ServersWorkspace.SizeChanged += (_, e) => ApplyServersResponsiveLayout(e.NewSize.Width);
         DeploymentReviewPanes.SizeChanged += (_, e) => ApplyDeploymentResponsiveLayout(e.NewSize.Width);
+        ChangesReviewPanes.SizeChanged += (_, e) => ApplyTwoPaneLayout(ChangesReviewPanes, ChangesDetailPane, e.NewSize.Width, 700);
+        CommandsWorkspace.SizeChanged += (_, e) => ApplyTwoPaneLayout(CommandsWorkspace, CommandsDetailPane, e.NewSize.Width, 650);
+        HistoryWorkspace.SizeChanged += (_, e) => ApplyTwoPaneLayout(HistoryWorkspace, HistoryDetailPane, e.NewSize.Width, 650);
         Loaded += (_, _) =>
         {
             ApplyNavigationLayout(WorkbenchLayout.ActualWidth);
             ApplyCommitBrowserResponsiveLayout(CommitsWorkspace.ActualWidth);
             ApplyServersResponsiveLayout(ServersWorkspace.ActualWidth);
             ApplyDeploymentResponsiveLayout(DeploymentReviewPanes.ActualWidth);
+            ApplyTwoPaneLayout(ChangesReviewPanes, ChangesDetailPane, ChangesReviewPanes.ActualWidth, 700);
+            ApplyTwoPaneLayout(CommandsWorkspace, CommandsDetailPane, CommandsWorkspace.ActualWidth, 650);
+            ApplyTwoPaneLayout(HistoryWorkspace, HistoryDetailPane, HistoryWorkspace.ActualWidth, 650);
         };
     }
 
@@ -71,6 +77,19 @@ public sealed partial class RepositoryWorkspacePage
         DeploymentReviewPanes.ColumnDefinitions[1].Width = narrow ? new GridLength(0) : new GridLength(6, GridUnitType.Star);
         DeploymentReviewPanes.RowDefinitions[0].Height = new GridLength(1, GridUnitType.Star);
         DeploymentReviewPanes.RowDefinitions[1].Height = narrow ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+    }
+
+
+    private static void ApplyTwoPaneLayout(Grid grid, FrameworkElement detail, double width, double threshold)
+    {
+        if (width <= 0) return;
+        var narrow = width < threshold;
+        Grid.SetColumn(detail, narrow ? 0 : 1);
+        Grid.SetRow(detail, narrow ? 1 : 0);
+        grid.ColumnDefinitions[0].Width = new GridLength(narrow ? 1 : 4, GridUnitType.Star);
+        grid.ColumnDefinitions[1].Width = narrow ? new GridLength(0) : new GridLength(6, GridUnitType.Star);
+        grid.RowDefinitions[0].Height = new GridLength(narrow ? 3 : 1, GridUnitType.Star);
+        grid.RowDefinitions[1].Height = narrow ? new GridLength(2, GridUnitType.Star) : new GridLength(0);
     }
 
 }
