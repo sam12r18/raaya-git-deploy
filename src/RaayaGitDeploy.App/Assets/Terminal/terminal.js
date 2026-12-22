@@ -3,7 +3,18 @@
   const bridge = window.chrome && window.chrome.webview;
   if (!bridge) return;
   const host = document.getElementById('terminal');
-  const term = new Terminal({
+  const sessions = new Map();
+  let active = null;
+  let nextFrame = 0;
+  const post = (type, generation, fields = {}) => bridge.postMessage({type, generation, ...fields});
+
+  function create(generation) {
+    const pane = document.createElement('div');
+    pane.className = 'terminal-pane';
+    pane.dataset.tab = String(generation);
+    pane.hidden = true;
+    host.appendChild(pane);
+    const term = new Terminal({
     fontFamily: '"Cascadia Mono", Consolas, monospace',
     fontSize: 14,
     lineHeight: 1.15,
@@ -23,73 +34,97 @@
     },
     linkHandler: { activate: () => {} }
   });
-  const fit = new FitAddon.FitAddon();
-  term.loadAddon(fit);
-  term.open(host);
-  // A shell's OSC 52 must never read or write the Windows clipboard.
-  term.parser.registerOscHandler(52, () => true);
-  let generation = 0;
-  let running = false;
-  const post = (type, fields = {}) => bridge.postMessage({type, generation, ...fields});
-  term.onData(data => { if (running) post('input', {data}); });
-  term.onResize(({cols, rows}) => post('resize', {cols, rows}));
+    const fit = new FitAddon.FitAddon();
+    term.loadAddon(fit);
+    term.open(pane);
+    term.parser.registerOscHandler(52, () => true);
+    const session = {pane, term, fit, running: false, generation};
+    sessions.set(generation, session);
+    term.onData(data => {
+      // Hidden shells keep rendering; device-status responses must reach their own process too.
+      if (session.running) post('input', generation, {data});
+    });
+    term.onResize(({cols, rows}) => {
+      if (active === session) post('resize', generation, {cols, rows});
+    });
+    term.attachCustomKeyEventHandler(event => {
+      if (active !== session) return false;
+      if (event.type !== 'keydown' || !event.ctrlKey || event.altKey) return true;
+      const key = event.key.toLowerCase();
+      if (key === 'c' && (event.shiftKey || term.hasSelection())) {
+        const data = term.getSelection();
+        if (data) post('copy', generation, {data});
+        event.preventDefault();
+        return false;
+      }
+      if (key === 'v') {
+        if (session.running) post('paste', generation);
+        event.preventDefault();
+        return false;
+      }
+      return true;
+    });
+    return session;
+  }
 
-  term.attachCustomKeyEventHandler(event => {
-    if (event.type !== 'keydown' || !event.ctrlKey || event.altKey) return true;
-    const key = event.key.toLowerCase();
-    if (key === 'c' && (event.shiftKey || term.hasSelection())) {
-      const data = term.getSelection();
-      if (data) post('copy', {data});
-      event.preventDefault();
-      return false;
-    }
-    if (key === 'v') {
-      if (running) post('paste');
-      event.preventDefault();
-      return false;
-    }
-    return true; // Ctrl+C without selection is SIGINT; normal shell shortcuts remain raw.
-  });
-
-  let nextFrame = 0;
   function fitToPane() {
     cancelAnimationFrame(nextFrame);
     nextFrame = requestAnimationFrame(() => {
-      if (host.clientWidth < 40 || host.clientHeight < 40) return;
-      fit.fit();
-      post('resize', {cols: term.cols, rows: term.rows});
+      if (!active || host.clientWidth < 40 || host.clientHeight < 40) return;
+      active.fit.fit();
+      post('resize', active.generation, {cols: active.term.cols, rows: active.term.rows});
     });
   }
+
+  function select(session) {
+    if (active && active !== session) {
+      active.term.blur();
+      active.pane.hidden = true;
+    }
+    active = session;
+    active.pane.hidden = false;
+    fitToPane();
+    active.term.focus();
+  }
+
   new ResizeObserver(fitToPane).observe(host);
 
   bridge.addEventListener('message', ({data: message}) => {
-    if (!message || typeof message !== 'object') return;
+    if (!message || typeof message !== 'object' ||
+        !Number.isSafeInteger(message.generation) || message.generation < 1) return;
+    const id = message.generation;
+    let session = sessions.get(id);
     if (message.type === 'session') {
-      if (message.generation < generation) return;
-      generation = message.generation;
-      if (message.reset) term.reset();
-      running = message.running === true;
-      term.options.disableStdin = !running;
-      if (running && message.focus === true) term.focus();
-      fitToPane();
+      session = session || create(id);
+      if (message.reset) session.term.reset();
+      session.running = message.running === true;
+      session.term.options.disableStdin = !session.running;
+      if (message.focus === true) select(session);
+      else if (active === session) fitToPane();
       return;
     }
-    if (message.generation !== generation) return;
-    if (message.type === 'output' && typeof message.data === 'string') {
+    if (!session) return;
+    const {term} = session;
+    if (message.type === 'select') {
+      select(session);
+    } else if (message.type === 'close') {
+      if (active === session) active = null;
+      term.dispose();
+      session.pane.remove();
+      sessions.delete(id);
+    } else if (message.type === 'output' && typeof message.data === 'string') {
       if (message.reset) term.reset();
       term.write(message.data);
-    } else if (message.type === 'clear') {
-      // Clear scrollback but preserve the currently running application's viewport.
+    } else if (message.type === 'clear' && active === session) {
       term.clear();
-    } else if (message.type === 'copy') {
+    } else if (message.type === 'copy' && active === session) {
       const data = term.getSelection();
-      if (data) post('copy', {data});
-    } else if (message.type === 'paste' && running && typeof message.data === 'string') {
-      term.paste(message.data); // xterm preserves bracketed-paste mode.
-    } else if (message.type === 'focus') {
+      if (data) post('copy', id, {data});
+    } else if (message.type === 'paste' && active === session && session.running && typeof message.data === 'string') {
+      term.paste(message.data);
+    } else if (message.type === 'focus' && active === session) {
       term.focus();
     }
   });
-  fitToPane();
-  post('ready');
+  post('ready', 0);
 })();

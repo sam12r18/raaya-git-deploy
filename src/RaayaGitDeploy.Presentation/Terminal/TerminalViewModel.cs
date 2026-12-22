@@ -22,6 +22,8 @@ public sealed class TerminalViewModel : IAsyncDisposable
         _sessionFactory = sessionFactory ?? throw new ArgumentNullException(nameof(sessionFactory));
     }
 
+    public TerminalViewModel CreateSibling() => new(_sessionFactory);
+
     public string Output { get; private set; } = string.Empty;
     public bool IsRunning => _session?.State == TerminalSessionState.Running;
     public int? ExitCode { get; private set; }
@@ -172,10 +174,16 @@ public sealed class TerminalViewModel : IAsyncDisposable
     {
         var session = _session;
         if (session is null) return;
-        if (stopRunning && session.State == TerminalSessionState.Running)
-            await session.StopAsync(cancellationToken).ConfigureAwait(false);
-        Detach(session);
-        _session = null;
-        await session.DisposeAsync().ConfigureAwait(false);
+        try
+        {
+            if (stopRunning && session.State == TerminalSessionState.Running)
+                await session.StopAsync(cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            Detach(session);
+            _session = null;
+            await session.DisposeAsync().ConfigureAwait(false);
+        }
     }
 }

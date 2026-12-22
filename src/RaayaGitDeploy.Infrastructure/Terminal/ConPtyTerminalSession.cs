@@ -54,15 +54,19 @@ public sealed class ConPtyTerminalSession : ITerminalSession
     public async ValueTask DisposeAsync()
     {
         if (_disposed) return;
-        if (State == TerminalSessionState.Running)
-        {
-            try { await _adapter.StopAsync(CancellationToken.None).ConfigureAwait(false); }
-            finally { State = TerminalSessionState.Exited; }
-        }
-        _adapter.OutputReceived -= OnOutputReceived;
-        _adapter.Exited -= OnExited;
-        await _adapter.DisposeAsync().ConfigureAwait(false);
         _disposed = true;
+        try
+        {
+            if (State == TerminalSessionState.Running)
+                await _adapter.StopAsync(CancellationToken.None).ConfigureAwait(false);
+        }
+        finally
+        {
+            State = TerminalSessionState.Exited;
+            _adapter.OutputReceived -= OnOutputReceived;
+            _adapter.Exited -= OnExited;
+            await _adapter.DisposeAsync().ConfigureAwait(false);
+        }
     }
 
     private void EnsureRunning()

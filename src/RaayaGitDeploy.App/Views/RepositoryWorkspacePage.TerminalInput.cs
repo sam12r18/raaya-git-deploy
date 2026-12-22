@@ -1,7 +1,10 @@
 using System.Text.Json;
 using System.Diagnostics;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.Web.WebView2.Core;
+using RaayaGitDeploy.Presentation.Terminal;
 using Windows.ApplicationModel.DataTransfer;
 
 namespace RaayaGitDeploy.App.Views;
@@ -16,11 +19,14 @@ public sealed partial class RepositoryWorkspacePage
     private bool _terminalRendererConfigured;
     private bool _terminalOperationBusy;
     private bool _terminalRendererIsReady;
-    private bool _terminalLastRunning;
+    private bool _terminalClosing;
     private string? _terminalFailure;
-    private int _terminalGeneration;
-    private (int Columns, int Rows)? _lastTerminalSize;
-    private (int Columns, int Rows)? _requestedTerminalSize;
+    private Task? _terminalDisposal;
+    private TerminalTabWorkspace? _terminalTabs;
+    private TerminalTabWorkspace TerminalTabs => _terminalTabs ??= new(_terminal.CreateSibling);
+    private readonly Dictionary<int, bool> _terminalLastRunning = [];
+    private readonly Dictionary<int, string> _terminalErrors = [];
+    private readonly Dictionary<int, (int Columns, int Rows)> _terminalSizes = [];
 
     private async Task EnsureTerminalRendererAsync()
     {
@@ -79,44 +85,29 @@ public sealed partial class RepositoryWorkspacePage
     private async Task OpenTerminalSectionAsync()
     {
         RefreshTerminalSurface();
-        if (string.IsNullOrWhiteSpace(ViewModel.RepositoryPath)) return;
-        if (_terminal.IsRunning && string.Equals(_terminalRepository, ViewModel.RepositoryPath, StringComparison.OrdinalIgnoreCase))
+        if (TerminalTabs.Selected is not null)
         {
-            PostTerminal(new { type = "focus", generation = _terminalGeneration });
+            SelectTerminalTab(TerminalTabs.Selected.Id);
             return;
         }
-        // Opening the terminal is an explicit user action, just like IDE terminal navigation.
-        await StartTerminalAsync();
+        if (!string.IsNullOrWhiteSpace(ViewModel.RepositoryPath)) await StartTerminalAsync();
     }
 
-    private async void TerminalStart_Click(object sender, RoutedEventArgs e)
-    {
-        if (_terminal.IsRunning && !_terminalOperationBusy)
-        {
-            var confirm = new Microsoft.UI.Xaml.Controls.ContentDialog
-            {
-                XamlRoot = XamlRoot,
-                Title = "Restart PowerShell?",
-                Content = "The running shell and its commands will stop.",
-                PrimaryButtonText = "Restart",
-                CloseButtonText = "Cancel",
-                DefaultButton = Microsoft.UI.Xaml.Controls.ContentDialogButton.Close
-            };
-            if (await confirm.ShowAsync() != Microsoft.UI.Xaml.Controls.ContentDialogResult.Primary) return;
-        }
-        await StartTerminalAsync();
-    }
+    private async void TerminalStart_Click(object sender, RoutedEventArgs e) => await StartTerminalAsync();
 
     private async Task StartTerminalAsync()
     {
-        if (_terminalOperationBusy) return;
+        if (_terminalOperationBusy || _terminalClosing) return;
         _terminalOperationBusy = true;
+        await _terminalInputGate.WaitAsync();
+        TerminalTab? tab = null;
         try
         {
             var repository = ViewModel.RepositoryPath;
             if (string.IsNullOrWhiteSpace(repository))
                 throw new InvalidOperationException("Open a repository before starting the terminal.");
             _terminalFailure = null;
+            var rendererWasReady = _terminalRendererIsReady;
             try { await EnsureTerminalRendererAsync(); }
             catch (Exception ex)
             {
@@ -124,40 +115,99 @@ public sealed partial class RepositoryWorkspacePage
                 ShowError(_terminalFailure);
                 return;
             }
-            if (!string.Equals(repository, ViewModel.RepositoryPath, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException("The selected repository changed. Open the terminal again.");
 
-            _terminalGeneration++;
-            PostTerminal(new { type = "session", generation = _terminalGeneration, running = false, reset = true });
-            await _terminalInputGate.WaitAsync();
-            try
-            {
-                if (!string.Equals(_terminalRepository, repository, StringComparison.OrdinalIgnoreCase))
-                {
-                    await _terminal.SwitchRepositoryAsync(repository, CancellationToken.None);
-                    _terminalRepository = repository;
-                }
-                else if (_terminal.IsRunning)
-                    await _terminal.StopAsync(CancellationToken.None);
+            // Recreate renderer panes only if the WebView itself had to be recreated; normal tab
+            // selection never destroys an xterm or its scrollback.
+            if (!rendererWasReady)
+                foreach (var existing in TerminalTabs.Tabs)
+                    PostTerminal(new { type = "session", generation = existing.Id, running = existing.Terminal.IsRunning, reset = false });
 
-                _terminal.ClearOutput();
-                _lastTerminalSize = null;
-                await _terminal.StartAsync(CancellationToken.None);
-            }
-            finally { _terminalInputGate.Release(); }
-
-            _terminalLastRunning = _terminal.IsRunning;
-            PostTerminal(new { type = "session", generation = _terminalGeneration, running = _terminal.IsRunning, reset = false, focus = true });
-            if (_requestedTerminalSize is { } size)
-                await ResizeTerminalAsync(size.Columns, size.Rows);
-            TerminalWebView.Focus(FocusState.Programmatic);
+            if (_terminalClosing || !string.Equals(repository, ViewModel.RepositoryPath, StringComparison.OrdinalIgnoreCase)) return;
+            tab = TerminalTabs.Add(repository);
+            PostTerminal(new { type = "session", generation = tab.Id, running = false, reset = false });
+            SelectTerminalTab(tab.Id);
+            await tab.Terminal.StartAsync(CancellationToken.None);
+            _terminalLastRunning[tab.Id] = tab.Terminal.IsRunning;
+            PostTerminal(new { type = "session", generation = tab.Id, running = tab.Terminal.IsRunning, reset = false, focus = true });
         }
         catch (Exception ex)
         {
-            _terminalFailure = $"PowerShell/ConPTY could not start (0x{ex.HResult:X8}): {ex.Message}";
-            ShowError(_terminalFailure);
+            var error = $"PowerShell/ConPTY could not start (0x{ex.HResult:X8}): {ex.Message}";
+            if (tab is not null) _terminalErrors[tab.Id] = error;
+            else _terminalFailure = error;
+            ShowError(error);
         }
-        finally { _terminalOperationBusy = false; RefreshTerminalSurface(); }
+        finally
+        {
+            _terminalOperationBusy = false;
+            _terminalInputGate.Release();
+            RefreshTerminalTabStrip();
+            RefreshTerminalSurface();
+        }
+    }
+
+    private void SelectTerminalTab(int id)
+    {
+        if (!TerminalTabs.Select(id)) return;
+        PostTerminal(new { type = "select", generation = id });
+        RefreshTerminalTabStrip();
+        RefreshTerminalSurface();
+        TerminalWebView.Focus(FocusState.Programmatic);
+    }
+
+    private void RefreshTerminalTabStrip()
+    {
+        TerminalTabStrip.Children.Clear();
+        foreach (var tab in TerminalTabs.Tabs)
+        {
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
+            var select = new ToggleButton { Content = tab.Label, IsChecked = TerminalTabs.Selected == tab, MinHeight = 32 };
+            ToolTipService.SetToolTip(select, tab.RepositoryPath);
+            select.Click += (_, _) => { if (!_terminalOperationBusy) SelectTerminalTab(tab.Id); };
+            var close = new Button { Content = new SymbolIcon(Symbol.Cancel), MinWidth = 28, MinHeight = 32, Padding = new Thickness(4) };
+            ToolTipService.SetToolTip(close, $"Close {tab.Label}");
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(close, $"Close {tab.Label}");
+            close.Click += async (_, _) => await CloseTerminalTabAsync(tab.Id);
+            row.Children.Add(select);
+            row.Children.Add(close);
+            TerminalTabStrip.Children.Add(row);
+        }
+    }
+
+    private async Task CloseTerminalTabAsync(int id)
+    {
+        if (_terminalOperationBusy || _terminalClosing || TerminalTabs.Find(id) is not { } tab) return;
+        _terminalOperationBusy = true;
+        try
+        {
+            if (tab.Terminal.IsRunning)
+            {
+                var confirm = new ContentDialog
+                {
+                    XamlRoot = XamlRoot, Title = "Close running terminal?",
+                    Content = $"This stops only {tab.Label}; other terminals keep running.",
+                    PrimaryButtonText = "Close terminal", CloseButtonText = "Cancel",
+                    DefaultButton = ContentDialogButton.Close
+                };
+                if (await confirm.ShowAsync() != ContentDialogResult.Primary) return;
+            }
+            if (_terminalClosing) return;
+            await _terminalInputGate.WaitAsync();
+            try { await TerminalTabs.CloseAsync(id); }
+            finally { _terminalInputGate.Release(); }
+            PostTerminal(new { type = "close", generation = id });
+            _terminalSizes.Remove(id);
+            _terminalErrors.Remove(id);
+            _terminalLastRunning.Remove(id);
+            if (TerminalTabs.Selected is { } current) SelectTerminalTab(current.Id);
+        }
+        catch (Exception ex) { ShowError(ex.Message); }
+        finally
+        {
+            _terminalOperationBusy = false;
+            RefreshTerminalTabStrip();
+            RefreshTerminalSurface();
+        }
     }
 
     private static string ExplainTerminalRendererFailure(Exception error)
@@ -173,7 +223,7 @@ public sealed partial class RepositoryWorkspacePage
     {
         try
         {
-            var repository = ViewModel.RepositoryPath;
+            var repository = TerminalTabs.Selected?.RepositoryPath ?? ViewModel.RepositoryPath;
             if (string.IsNullOrWhiteSpace(repository) || !Directory.Exists(repository))
                 throw new InvalidOperationException("Open a valid repository before opening PowerShell.");
             var powershell = Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe");
@@ -189,22 +239,50 @@ public sealed partial class RepositoryWorkspacePage
         catch (Exception ex) { ShowError($"External PowerShell could not open: {ex.Message}"); }
     }
 
-    private async void TerminalStop_Click(object sender, RoutedEventArgs e) => await StopTerminalAsync();
-
-    private async Task StopTerminalAsync()
+    private async void TerminalStop_Click(object sender, RoutedEventArgs e)
     {
-        if (_terminalOperationBusy) return;
+        if (_terminalOperationBusy || _terminalClosing || TerminalTabs.Selected is not { } tab) return;
         _terminalOperationBusy = true;
+        await _terminalInputGate.WaitAsync();
+        try { await tab.Terminal.StopAsync(CancellationToken.None); }
+        catch (Exception ex) { ShowError(ex.Message); }
+        finally
+        {
+            _terminalInputGate.Release();
+            _terminalOperationBusy = false;
+            RefreshTerminalSurface();
+        }
+    }
+
+    public Task DisposeTerminalWorkspaceAsync() => _terminalDisposal ??= DisposeTerminalWorkspaceCoreAsync();
+
+    private async Task DisposeTerminalWorkspaceCoreAsync()
+    {
+        _terminalClosing = true;
+        _terminalRefreshTimer.Stop();
+        // Request termination before waiting for a potentially blocked shell input write.
+        // Killing the child tree closes its stdin pipe and lets pending writes finish.
+        if (_terminalTabs is not null)
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            try
+            {
+                var stopping = _terminalTabs.Tabs.Select(tab => tab.Terminal.StopAsync(timeout.Token)).ToArray();
+                await Task.WhenAll(stopping).WaitAsync(timeout.Token);
+            }
+            catch (Exception ex) { Debug.WriteLine(ex); }
+        }
+        await _terminalInputGate.WaitAsync();
         try
         {
-            _terminalGeneration++;
-            PostTerminal(new { type = "session", generation = _terminalGeneration, running = false, reset = false });
-            await _terminalInputGate.WaitAsync();
-            try { await _terminal.StopAsync(CancellationToken.None); }
+            if (_terminalTabs is not null) await _terminalTabs.DisposeAsync();
+        }
+        catch (Exception ex) { Debug.WriteLine(ex); }
+        finally
+        {
+            try { await _terminal.DisposeAsync(); }
             finally { _terminalInputGate.Release(); }
         }
-        catch (Exception ex) { ShowError(ex.Message); }
-        finally { _terminalOperationBusy = false; RefreshTerminalSurface(); }
     }
 
     private async void TerminalWebMessageReceived(object? sender, CoreWebView2WebMessageReceivedEventArgs args)
@@ -215,9 +293,7 @@ public sealed partial class RepositoryWorkspacePage
             using var document = JsonDocument.Parse(args.WebMessageAsJson);
             var message = document.RootElement;
             if (message.ValueKind != JsonValueKind.Object ||
-                !message.TryGetProperty("type", out var typeValue) ||
-                typeValue.ValueKind != JsonValueKind.String) return;
-
+                !message.TryGetProperty("type", out var typeValue) || typeValue.ValueKind != JsonValueKind.String) return;
             var type = typeValue.GetString();
             if (type == "ready")
             {
@@ -225,28 +301,25 @@ public sealed partial class RepositoryWorkspacePage
                 _terminalRendererReady?.TrySetResult(true);
                 return;
             }
-
+            if (_terminalClosing) return;
             if (!message.TryGetProperty("generation", out var generationValue) ||
-                !generationValue.TryGetInt32(out var generation) ||
-                generation != _terminalGeneration) return;
+                !generationValue.TryGetInt32(out var id) || TerminalTabs.Find(id) is not { } tab) return;
 
             switch (type)
             {
                 case "resize":
-                    if (message.TryGetProperty("cols", out var cols) && cols.TryGetInt32(out var columns) &&
+                    if (TerminalTabs.Selected == tab &&
+                        message.TryGetProperty("cols", out var cols) && cols.TryGetInt32(out var columns) &&
                         message.TryGetProperty("rows", out var rows) && rows.TryGetInt32(out var lines) &&
                         columns is >= 2 and <= 1000 && lines is >= 2 and <= 500)
-                    {
-                        _requestedTerminalSize = (columns, lines);
-                        await ResizeTerminalAsync(columns, lines);
-                    }
+                        await ResizeTerminalAsync(tab, columns, lines);
                     break;
                 case "input":
                     if (TryReadInputString(message, out var input))
-                        await SendTerminalInputAsync(input, generation);
+                        await SendTerminalInputAsync(tab, input);
                     break;
                 case "copy":
-                    if (TryReadInputString(message, out var selection) && selection.Length > 0)
+                    if (TerminalTabs.Selected == tab && TryReadInputString(message, out var selection) && selection.Length > 0)
                     {
                         var clipboard = new DataPackage();
                         clipboard.SetText(selection);
@@ -254,14 +327,11 @@ public sealed partial class RepositoryWorkspacePage
                     }
                     break;
                 case "paste":
-                    await PasteTerminalAsync(generation);
+                    if (TerminalTabs.Selected == tab) await PasteTerminalAsync(tab);
                     break;
             }
         }
-        catch (Exception ex) when (ex is JsonException or InvalidOperationException or FormatException)
-        {
-            // Invalid or stale renderer messages must never reach the shell.
-        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException or FormatException) { }
         catch (Exception ex) { ShowError(ex.Message); }
     }
 
@@ -273,64 +343,66 @@ public sealed partial class RepositoryWorkspacePage
         return text.Length <= MaxTerminalInputCharacters;
     }
 
-    private bool CanSendTerminalInput(int generation) =>
-        generation == _terminalGeneration && !_terminalOperationBusy && _terminal.IsRunning &&
-        string.Equals(_terminalRepository, ViewModel.RepositoryPath, StringComparison.OrdinalIgnoreCase);
+    private bool CanSendTerminalInput(TerminalTab tab) =>
+        !_terminalClosing && TerminalTabs.Find(tab.Id) == tab && tab.Terminal.IsRunning;
 
-    private async Task SendTerminalInputAsync(string input, int generation)
+    private async Task SendTerminalInputAsync(TerminalTab tab, string input)
     {
-        if (!CanSendTerminalInput(generation) || input.Length == 0) return;
+        if (!CanSendTerminalInput(tab) || input.Length == 0) return;
         await _terminalInputGate.WaitAsync();
         try
         {
-            if (CanSendTerminalInput(generation))
-                await _terminal.SendAsync(input, CancellationToken.None);
+            if (CanSendTerminalInput(tab)) await tab.Terminal.SendAsync(input, CancellationToken.None);
         }
         finally { _terminalInputGate.Release(); }
     }
 
-    private async Task ResizeTerminalAsync(int columns, int rows)
+    private async Task ResizeTerminalAsync(TerminalTab tab, int columns, int rows)
     {
-        var generation = _terminalGeneration;
-        if (!_terminal.IsRunning || _lastTerminalSize == (columns, rows)) return;
+        if (!CanSendTerminalInput(tab)) return;
         await _terminalInputGate.WaitAsync();
         try
         {
-            if (_terminalGeneration != generation || !_terminal.IsRunning || _lastTerminalSize == (columns, rows)) return;
-            await _terminal.ResizeAsync(columns, rows, CancellationToken.None);
-            _lastTerminalSize = (columns, rows);
+            if (!CanSendTerminalInput(tab) || TerminalTabs.Selected != tab ||
+                (_terminalSizes.TryGetValue(tab.Id, out var size) && size == (columns, rows))) return;
+            await tab.Terminal.ResizeAsync(columns, rows, CancellationToken.None);
+            _terminalSizes[tab.Id] = (columns, rows);
         }
-        catch (InvalidOperationException) when (!_terminal.IsRunning) { }
+        catch (InvalidOperationException) when (!tab.Terminal.IsRunning) { }
         finally { _terminalInputGate.Release(); }
     }
 
-    private void TerminalCopy_Click(object sender, RoutedEventArgs e) =>
-        PostTerminal(new { type = "copy", generation = _terminalGeneration });
+    private void TerminalCopy_Click(object sender, RoutedEventArgs e)
+    {
+        if (TerminalTabs.Selected is { } tab) PostTerminal(new { type = "copy", generation = tab.Id });
+    }
 
     private async void TerminalPaste_Click(object sender, RoutedEventArgs e)
     {
-        try { await PasteTerminalAsync(_terminalGeneration); }
+        try { if (TerminalTabs.Selected is { } tab) await PasteTerminalAsync(tab); }
         catch (Exception ex) { ShowError(ex.Message); }
     }
 
-    private async Task PasteTerminalAsync(int generation)
+    private async Task PasteTerminalAsync(TerminalTab tab)
     {
-        if (!CanSendTerminalInput(generation)) return;
+        if (!CanSendTerminalInput(tab) || TerminalTabs.Selected != tab) return;
         var clipboard = Clipboard.GetContent();
         if (!clipboard.Contains(StandardDataFormats.Text)) return;
         var data = await clipboard.GetTextAsync();
-        if (!CanSendTerminalInput(generation)) return;
+        if (!CanSendTerminalInput(tab) || TerminalTabs.Selected != tab) return;
         if (data.Length > MaxTerminalInputCharacters)
         {
             ShowError("Clipboard text is too large to paste safely into the terminal.");
             return;
         }
-        PostTerminal(new { type = "paste", generation, data });
-        PostTerminal(new { type = "focus", generation });
+        PostTerminal(new { type = "paste", generation = tab.Id, data });
+        PostTerminal(new { type = "focus", generation = tab.Id });
     }
 
-    private void TerminalClear_Click(object sender, RoutedEventArgs e) =>
-        PostTerminal(new { type = "clear", generation = _terminalGeneration });
+    private void TerminalClear_Click(object sender, RoutedEventArgs e)
+    {
+        if (TerminalTabs.Selected is { } tab) PostTerminal(new { type = "clear", generation = tab.Id });
+    }
 
     private void PostTerminal<T>(T message)
     {
@@ -339,37 +411,37 @@ public sealed partial class RepositoryWorkspacePage
         catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException)
         {
             _terminalRendererIsReady = false;
-            ShowError("The terminal renderer stopped responding. Open a new session to recover.");
+            _terminalFailure = "The terminal renderer stopped responding. Open a new session to recover.";
+            ShowError(_terminalFailure);
         }
     }
 
     private void RefreshTerminalSurface()
     {
-        if (TerminalState is null) return;
+        if (TerminalState is null || _terminalClosing) return;
         var current = ViewModel.RepositoryPath;
-        // Never allow keystrokes or clipboard input to continue in a previously selected repository.
-        if (_terminal.IsRunning && !_terminalOperationBusy && !string.Equals(_terminalRepository, current, StringComparison.OrdinalIgnoreCase))
-        {
-            _ = StopTerminalAsync();
-            return;
-        }
-        TerminalDirectory.Text = current ?? "Open a repository to start PowerShell";
-        TerminalStartButton.IsEnabled = !string.IsNullOrWhiteSpace(current) && !_terminalOperationBusy;
-        TerminalStopButton.IsEnabled = _terminal.IsRunning && !_terminalOperationBusy;
-        TerminalExternalButton.IsEnabled = !string.IsNullOrWhiteSpace(current);
+        var selected = TerminalTabs.Selected;
+        TerminalDirectory.Text = selected?.RepositoryPath ?? current ?? "Open a repository to start PowerShell";
+        TerminalStartButton.IsEnabled = !string.IsNullOrWhiteSpace(current) && !_terminalOperationBusy && TerminalTabs.Tabs.Count < TerminalTabWorkspace.MaximumTabs;
+        TerminalStopButton.IsEnabled = selected?.Terminal.IsRunning == true && !_terminalOperationBusy;
+        TerminalExternalButton.IsEnabled = !string.IsNullOrWhiteSpace(selected?.RepositoryPath ?? current);
+        var selectedError = selected is not null && _terminalErrors.TryGetValue(selected.Id, out var error) ? error : null;
         TerminalState.Text = _terminalOperationBusy ? "Starting / stopping…" :
-            _terminalFailure is not null ? _terminalFailure : _terminal.IsRunning ? "Running · PowerShell" : _terminal.ExitCode is int code ? $"Exited ({code})" : "Stopped";
+            _terminalFailure ?? selectedError ?? (selected?.Terminal.IsRunning == true ? "Running · PowerShell" : selected?.Terminal.ExitCode is int code ? $"Exited ({code})" : "Stopped");
 
-        if (!_terminalRendererIsReady || _terminalOperationBusy) return;
-        if (_terminal.TryTakeRendererOutput(out var output, out var reset))
+        if (!_terminalRendererIsReady) return;
+        foreach (var tab in TerminalTabs.Tabs)
         {
-            if (reset) output = "[Terminal output backlog exceeded the limit; start a new session if necessary.]\r\n" + output;
-            PostTerminal(new { type = "output", generation = _terminalGeneration, data = output, reset });
-        }
-        if (_terminalLastRunning != _terminal.IsRunning)
-        {
-            _terminalLastRunning = _terminal.IsRunning;
-            PostTerminal(new { type = "session", generation = _terminalGeneration, running = _terminal.IsRunning, reset = false });
+            if (tab.Terminal.TryTakeRendererOutput(out var output, out var reset))
+            {
+                if (reset) output = "[Terminal output backlog exceeded the limit.]\r\n" + output;
+                PostTerminal(new { type = "output", generation = tab.Id, data = output, reset });
+            }
+            if (!_terminalLastRunning.TryGetValue(tab.Id, out var wasRunning) || wasRunning != tab.Terminal.IsRunning)
+            {
+                _terminalLastRunning[tab.Id] = tab.Terminal.IsRunning;
+                PostTerminal(new { type = "session", generation = tab.Id, running = tab.Terminal.IsRunning, reset = false });
+            }
         }
     }
 }

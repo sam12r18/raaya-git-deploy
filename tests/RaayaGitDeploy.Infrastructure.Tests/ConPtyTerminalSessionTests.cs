@@ -64,12 +64,27 @@ public sealed class ConPtyTerminalSessionTests
         Assert.Equal(TerminalSessionState.Exited, session.State);
     }
 
+    [Fact]
+    public async Task Dispose_attempts_adapter_cleanup_even_when_stop_fails()
+    {
+        var adapter = new FakeTerminalProcessAdapter { ThrowOnStop = true };
+        var session = new ConPtyTerminalSession(adapter);
+        await session.StartAsync(@"C:\repo", CancellationToken.None);
+        await Assert.ThrowsAsync<InvalidOperationException>(async () => await session.DisposeAsync());
+        Assert.Equal(1, adapter.DisposeCount);
+        Assert.Equal(TerminalSessionState.Exited, session.State);
+        await session.DisposeAsync();
+        Assert.Equal(1, adapter.DisposeCount);
+    }
+
     private sealed class FakeTerminalProcessAdapter : ITerminalProcessAdapter
     {
         public string? StartedWorkingDirectory { get; private set; }
         public string? LastInput { get; private set; }
         public (int Columns, int Rows)? LastSize { get; private set; }
         public int StopCount { get; private set; }
+        public bool ThrowOnStop { get; init; }
+        public int DisposeCount { get; private set; }
         public event EventHandler<string>? OutputReceived;
         public event EventHandler<int>? Exited;
 
@@ -94,6 +109,7 @@ public sealed class ConPtyTerminalSessionTests
         public Task StopAsync(CancellationToken cancellationToken)
         {
             StopCount++;
+            if (ThrowOnStop) throw new InvalidOperationException("stop failed");
             EmitExit(0);
             return Task.CompletedTask;
         }
@@ -101,6 +117,6 @@ public sealed class ConPtyTerminalSessionTests
         public void EmitOutput(string output) => OutputReceived?.Invoke(this, output);
         public void EmitExit(int exitCode) => Exited?.Invoke(this, exitCode);
 
-        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        public ValueTask DisposeAsync() { DisposeCount++; return ValueTask.CompletedTask; }
     }
 }

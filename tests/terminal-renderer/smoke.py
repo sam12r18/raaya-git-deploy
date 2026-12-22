@@ -52,11 +52,25 @@ with sync_playwright() as p:
     size=page.evaluate('testMessages.filter(m=>m.type==="resize").at(-1)')
     page.set_viewport_size({'width':650,'height':350})
     wait(f'testMessages.some(m=>m.type==="resize"&&m.cols<{size["cols"]}&&m.rows<{size["rows"]})')
+    # New tab must not reset the first screen or mix its output/input.
+    page.evaluate('hostSend({type:"session",generation:2,running:true,reset:false,focus:true})')
+    page.evaluate('hostSend({type:"output",generation:2,data:"SECOND SESSION"})')
+    page.evaluate('hostSend({type:"output",generation:1,data:"\\r\\nBACKGROUND FIRST"})')
+    wait('document.querySelector("[data-tab=\\"2\\"] .xterm-rows").textContent.includes("SECOND SESSION")')
+    wait('document.querySelector("[data-tab=\\"1\\"] .xterm-rows").textContent.includes("BACKGROUND FIRST")')
+    page.keyboard.type('second')
+    page.keyboard.press('Enter')
+    assert page.evaluate('testMessages.filter(m=>m.type==="input"&&m.generation===2).map(m=>m.data).join("")') == 'second\r'
+    page.evaluate('hostSend({type:"select",generation:1})')
+    wait('!document.querySelector("[data-tab=\\"1\\"]").hidden && document.querySelector("[data-tab=\\"2\\"]").hidden')
+    assert 'COLOR' in page.locator('[data-tab="1"] .xterm-rows').inner_text()
+    page.evaluate('hostSend({type:"close",generation:2})')
+    wait('!document.querySelector("[data-tab=\\"2\\"]")')
     count=page.evaluate('testMessages.filter(m=>m.type==="input").length')
-    page.evaluate('hostSend({type:"session",generation:2,running:false,reset:true})')
+    page.evaluate('hostSend({type:"session",generation:1,running:false,reset:false})')
     page.keyboard.type('blocked')
     page.wait_for_timeout(300)
     assert page.evaluate('testMessages.filter(m=>m.type==="input").length')==count
     assert errors==[], errors
-    print('PASS: direct key input, Enter, shell history, interrupt, clipboard paste, ANSI color, alternate screen restore, measured resize, stopped input, no JS errors.')
+    print('PASS: direct input, ANSI, alternate screen, resize, independent tabs and background output, selection retains screen, close isolation, stopped input.')
     browser.close()

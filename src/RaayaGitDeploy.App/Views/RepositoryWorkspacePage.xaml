@@ -194,6 +194,7 @@
 <Grid x:Name="TerminalWorkspace" Visibility="Collapsed" RowSpacing="6">
     <Grid.RowDefinitions>
         <RowDefinition Height="Auto"/>
+        <RowDefinition Height="Auto"/>
         <RowDefinition Height="*"/>
         <RowDefinition Height="Auto"/>
     </Grid.RowDefinitions>
@@ -207,8 +208,8 @@
             <TextBlock x:Name="TerminalDirectory" Text="Open a repository to start PowerShell" FontFamily="Consolas" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
         </StackPanel>
         <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-            <Button x:Name="TerminalStartButton" Click="TerminalStart_Click" ToolTipService.ToolTip="Start a new PowerShell session" AutomationProperties.Name="New PowerShell session">
-                <StackPanel Orientation="Horizontal" Spacing="5"><SymbolIcon Symbol="Add"/><TextBlock Text="New session"/></StackPanel>
+            <Button x:Name="TerminalStartButton" Click="TerminalStart_Click" ToolTipService.ToolTip="Open another PowerShell tab without stopping existing sessions" AutomationProperties.Name="New PowerShell session">
+                <StackPanel Orientation="Horizontal" Spacing="5"><SymbolIcon Symbol="Add"/><TextBlock Text="New terminal"/></StackPanel>
             </Button>
             <Button x:Name="TerminalExternalButton" Click="TerminalExternal_Click" Content="External PowerShell" ToolTipService.ToolTip="Open a separate PowerShell window in this repository"/>
             <Button Click="TerminalCopy_Click" ToolTipService.ToolTip="Copy selection" AutomationProperties.Name="Copy terminal selection"><SymbolIcon Symbol="Copy"/></Button>
@@ -217,10 +218,13 @@
             <Button x:Name="TerminalStopButton" Click="TerminalStop_Click" ToolTipService.ToolTip="Stop the shell" AutomationProperties.Name="Stop shell"><SymbolIcon Symbol="Stop"/></Button>
         </StackPanel>
     </Grid>
-    <Border Grid.Row="1" BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" CornerRadius="10" Background="#101318">
+    <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Auto" HorizontalScrollMode="Enabled" VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled">
+      <StackPanel x:Name="TerminalTabStrip" Orientation="Horizontal" Spacing="6"/>
+    </ScrollViewer>
+    <Border Grid.Row="2" BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" CornerRadius="10" Background="#101318">
         <WebView2 x:Name="TerminalWebView"/>
     </Border>
-    <Grid Grid.Row="2" ColumnSpacing="12">
+    <Grid Grid.Row="3" ColumnSpacing="12">
         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
         <TextBlock x:Name="TerminalState" Text="Stopped" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
         <TextBlock Grid.Column="1" Text="PowerShell · Ctrl+C interrupt · Ctrl+V paste" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="11"/>

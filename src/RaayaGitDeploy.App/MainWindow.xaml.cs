@@ -20,6 +20,29 @@ public sealed partial class MainWindow : Window
         // clear queue/dry-run state after a successful repository change, even though the coordinator
         // correctly enforces both invariants in isolation.
         var openCoordinator = new RepositoryOpenCoordinator(folderPicker, viewModel, deploymentViewModel, lastRepositoryStore);
-        RootHost.Children.Add(new RepositoryWorkspacePage(viewModel, terminalViewModel, commandsViewModel, deploymentViewModel, openCoordinator, credentialStore));
+        var page = new RepositoryWorkspacePage(viewModel, terminalViewModel, commandsViewModel, deploymentViewModel, openCoordinator, credentialStore);
+        RootHost.Children.Add(page);
+        var closing = false;
+        var terminalDisposalCompleted = false;
+        AppWindow.Closing += async (_, args) =>
+        {
+            if (terminalDisposalCompleted) return;
+            if (closing) { args.Cancel = true; return; }
+            args.Cancel = true;
+            closing = true;
+            try { await page.DisposeTerminalWorkspaceAsync().WaitAsync(TimeSpan.FromSeconds(15)); }
+            catch (TimeoutException)
+            {
+                // All session stops were already requested. Do not trap the entire application
+                // behind a hung child or driver; the window can close after bounded cleanup.
+                System.Diagnostics.Debug.WriteLine("Terminal workspace cleanup exceeded 15 seconds.");
+            }
+            finally
+            {
+                await Task.Yield();
+                terminalDisposalCompleted = true;
+                Close();
+            }
+        };
     }
 }

@@ -126,6 +126,84 @@ public sealed class TerminalViewModelTests
         Assert.False(sut.TryTakeRendererOutput(out _, out _));
     }
 
+    [Fact]
+    public async Task Workspace_keeps_two_processes_and_streams_independent_and_closes_only_requested_tab()
+    {
+        var first = new FakeTerminalSession();
+        var second = new FakeTerminalSession();
+        var prototype = new TerminalViewModel(new QueueTerminalSessionFactory(first, second));
+        await using var workspace = new TerminalTabWorkspace(prototype.CreateSibling);
+        var a = workspace.Add(@"C:\repo-a");
+        await a.Terminal.StartAsync(CancellationToken.None);
+        first.EmitOutput("first");
+        var b = workspace.Add(@"C:\repo-b");
+        await b.Terminal.StartAsync(CancellationToken.None);
+        second.EmitOutput("second");
+        Assert.Same(b, workspace.Selected);
+        Assert.True(a.Terminal.IsRunning);
+        Assert.True(workspace.Select(a.Id));
+        Assert.Same(a, workspace.Selected);
+        await a.Terminal.SendAsync("git status", CancellationToken.None);
+        Assert.Equal("git status", first.LastInput);
+        Assert.Null(second.LastInput);
+        Assert.Equal("first", a.Terminal.Output);
+        Assert.Equal("second", b.Terminal.Output);
+        Assert.Equal(@"C:\repo-a", first.StartedWorkingDirectory);
+        Assert.Equal(@"C:\repo-b", second.StartedWorkingDirectory);
+        await workspace.CloseAsync(a.Id);
+        Assert.Equal(1, first.StopCount);
+        Assert.Equal(0, second.StopCount);
+        Assert.Same(b, workspace.Selected);
+        Assert.True(b.Terminal.IsRunning);
+        Assert.False(workspace.Select(a.Id));
+        await workspace.DisposeAsync();
+        Assert.Equal(1, second.StopCount);
+        Assert.Empty(workspace.Tabs);
+    }
+
+    [Fact]
+    public async Task Workspace_dispose_closes_all_tabs_and_selection_does_not_restart_shells()
+    {
+        var a = new FakeTerminalSession();
+        var b = new FakeTerminalSession();
+        var prototype = new TerminalViewModel(new QueueTerminalSessionFactory(a, b));
+        var workspace = new TerminalTabWorkspace(prototype.CreateSibling);
+        var one = workspace.Add(@"C:\repo");
+        await one.Terminal.StartAsync(CancellationToken.None);
+        var two = workspace.Add(@"C:\repo");
+        await two.Terminal.StartAsync(CancellationToken.None);
+        workspace.Select(one.Id);
+        workspace.Select(two.Id);
+        Assert.Equal(0, a.StopCount);
+        Assert.Equal(0, b.StopCount);
+        await workspace.DisposeAsync();
+        Assert.Equal(1, a.StopCount);
+        Assert.Equal(1, b.StopCount);
+        Assert.Null(workspace.Selected);
+    }
+
+    [Fact]
+    public async Task Workspace_failed_new_session_does_not_stop_or_reset_existing_terminal()
+    {
+        var running = new FakeTerminalSession();
+        var failed = new FakeTerminalSession { StartException = new InvalidOperationException("startup failed") };
+        var prototype = new TerminalViewModel(new QueueTerminalSessionFactory(running, failed));
+        await using var workspace = new TerminalTabWorkspace(prototype.CreateSibling);
+        var first = workspace.Add(@"C:\repo");
+        await first.Terminal.StartAsync(CancellationToken.None);
+        running.EmitOutput("kept");
+        var second = workspace.Add(@"C:\repo");
+        await Assert.ThrowsAsync<InvalidOperationException>(() => second.Terminal.StartAsync(CancellationToken.None));
+        Assert.False(second.Terminal.IsRunning);
+        Assert.True(first.Terminal.IsRunning);
+        Assert.Equal("kept", first.Terminal.Output);
+        Assert.Equal(0, running.StopCount);
+        Assert.Equal(1, failed.DisposeCount);
+        await workspace.CloseAsync(second.Id);
+        Assert.Same(first, workspace.Selected);
+        Assert.True(first.Terminal.IsRunning);
+    }
+
     private sealed class FakeTerminalSessionFactory(ITerminalSession session) : ITerminalSessionFactory
     {
         public ITerminalSession Create() => session;
@@ -144,11 +222,14 @@ public sealed class TerminalViewModelTests
         public string? LastInput { get; private set; }
         public (int Columns, int Rows)? LastSize { get; private set; }
         public int StopCount { get; private set; }
+        public int DisposeCount { get; private set; }
+        public Exception? StartException { get; init; }
         public event EventHandler<string>? OutputReceived;
         public event EventHandler<int>? Exited;
 
         public Task StartAsync(string workingDirectory, CancellationToken cancellationToken)
         {
+            if (StartException is not null) throw StartException;
             StartedWorkingDirectory = workingDirectory;
             State = TerminalSessionState.Running;
             return Task.CompletedTask;
@@ -181,6 +262,6 @@ public sealed class TerminalViewModelTests
             Exited?.Invoke(this, code);
         }
 
-        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        public ValueTask DisposeAsync() { DisposeCount++; return ValueTask.CompletedTask; }
     }
 }

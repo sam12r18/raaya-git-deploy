@@ -21,7 +21,6 @@ public sealed partial class RepositoryWorkspacePage : Page
     private readonly CommandsViewModel _commands;
     private readonly DeploymentWorkspaceViewModel _deployment;
     private readonly DispatcherTimer _terminalRefreshTimer;
-    private string? _terminalRepository;
     private readonly DesktopFtpCredentialStore _ftpCredentials;
     private bool _refreshingServerList;
     private bool _serverFormBusy;
@@ -49,7 +48,7 @@ public sealed partial class RepositoryWorkspacePage : Page
         _terminalRefreshTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
         _terminalRefreshTimer.Tick += (_, _) => RefreshTerminalSurface();
         _terminalRefreshTimer.Start();
-        Unloaded += async (_, _) => { _terminalRefreshTimer.Stop(); await _terminal.DisposeAsync(); };
+        Unloaded += async (_, _) => { await DisposeTerminalWorkspaceAsync(); };
         Loaded += Workspace_Loaded;
         UpdateSectionSurface();
     }
