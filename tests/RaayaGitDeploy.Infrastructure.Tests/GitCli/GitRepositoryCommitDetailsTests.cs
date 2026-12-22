@@ -37,6 +37,16 @@ public sealed class GitRepositoryCommitDetailsTests : IDisposable
         Assert.Contains(changes, change => change.Kind == GitChangeKind.Modified && change.Path == "modified.txt");
         Assert.Contains(changes, change => change.Kind == GitChangeKind.Deleted && change.Path == "deleted.txt");
         Assert.Contains(changes, change => change.Kind == GitChangeKind.Renamed && change.Path == "new-name.txt" && change.OriginalPath == "old-name.txt");
+        var renamed = Assert.Single(changes, change => change.Kind == GitChangeKind.Renamed);
+        var renamedDiff = await service.GetCommitChangeDiffAsync(_repositoryPath, commitSha, renamed, CancellationToken.None);
+        Assert.Contains("rename from old-name.txt", renamedDiff);
+        Assert.Contains("rename to new-name.txt", renamedDiff);
+        Assert.DoesNotContain("deleted.txt", renamedDiff);
+        var deleted = Assert.Single(changes, change => change.Kind == GitChangeKind.Deleted);
+        var deletedDiff = await service.GetCommitChangeDiffAsync(_repositoryPath, commitSha, deleted, CancellationToken.None);
+        Assert.Contains("deleted file mode", deletedDiff);
+        Assert.Contains("-delete me", deletedDiff);
+
     }
 
     [Fact]

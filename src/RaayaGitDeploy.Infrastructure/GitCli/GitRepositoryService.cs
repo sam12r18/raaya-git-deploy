@@ -169,15 +169,25 @@ public sealed class GitRepositoryService : IGitRepositoryService
         return result.ExitCode==0;
     }
 
-    public async Task<string> GetCommitFileDiffAsync(string repositoryPath, string commitSha, string repositoryRelativePath, CancellationToken cancellationToken)
+    public Task<string> GetCommitFileDiffAsync(string repositoryPath, string commitSha, string repositoryRelativePath, CancellationToken cancellationToken) =>
+        GetCommitChangeDiffAsync(repositoryPath, commitSha, new GitChange(repositoryRelativePath, GitChangeKind.Modified), cancellationToken);
+
+    public async Task<string> GetCommitChangeDiffAsync(string repositoryPath, string commitSha, GitChange change, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(repositoryPath);
-        ArgumentException.ThrowIfNullOrWhiteSpace(repositoryRelativePath);
+        ArgumentNullException.ThrowIfNull(change);
         var root = await RunRequiredAsync(repositoryPath, ["rev-parse", "--show-toplevel"], cancellationToken);
-        var gitPath = NormalizeGitPath(repositoryRelativePath);
+        var gitPath = NormalizeGitPath(change.Path);
         ValidateRepositoryRelativePath(root, gitPath);
         var commit = await ResolveCommitAsync(root, commitSha, cancellationToken);
-        var arguments = new[] { "--literal-pathspecs", "show", "--diff-merges=first-parent", "--format=", "--no-color", commit, "--", gitPath };
+        var arguments = new List<string> { "--literal-pathspecs", "show", "--diff-merges=first-parent", "--find-renames", "--format=", "--no-color", commit, "--" };
+        if (change.Kind == GitChangeKind.Renamed && !string.IsNullOrWhiteSpace(change.OriginalPath))
+        {
+            var original = NormalizeGitPath(change.OriginalPath);
+            ValidateRepositoryRelativePath(root, original);
+            arguments.Add(original);
+        }
+        arguments.Add(gitPath);
         var result = await _runner.RunAsync(root, arguments, cancellationToken);
         if (result.ExitCode != 0) throw new InvalidOperationException(BuildGitFailureMessage(arguments, result));
         return result.StandardOutput;

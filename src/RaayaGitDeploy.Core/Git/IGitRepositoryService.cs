@@ -63,6 +63,10 @@ public interface IGitRepositoryService
         CancellationToken cancellationToken) =>
         Task.FromResult(string.Empty);
 
+    Task<string> GetCommitChangeDiffAsync(string repositoryPath, string commitSha, GitChange change,
+        CancellationToken cancellationToken) =>
+        GetCommitFileDiffAsync(repositoryPath, commitSha, change.Path, cancellationToken);
+
     Task<IReadOnlyList<GitChange>> GetChangesSinceAsync(
         string repositoryPath,
         GitComparisonRequest request,

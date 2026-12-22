@@ -6,6 +6,7 @@ namespace RaayaGitDeploy.Presentation.Workspace;
 public sealed record ChangedPathRow(string Path, string Name, int Depth, bool IsFolder, string Kind,
     IReadOnlyList<object> Files, bool IsExpanded)
 {
+    public string IconGlyph => IsFolder ? "\uE8B7" : "\uE8A5";
     public string Label => new string(' ', Depth * 3) + (IsFolder ? (IsExpanded ? "▾  " : "▸  ") : "    ") + Name;
 }
 

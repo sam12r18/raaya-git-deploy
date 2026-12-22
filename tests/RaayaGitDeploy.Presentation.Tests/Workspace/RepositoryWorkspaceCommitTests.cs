@@ -46,6 +46,24 @@ public sealed class RepositoryWorkspaceCommitTests
         Assert.Equal("commit files failed", viewModel.ErrorMessage);
     }
 
+    [Fact]
+    public async Task DiffRejectsAPathOutsideTheSelectedCommitAndClearsPreviousDiff()
+    {
+        var service = new CommitGitService();
+        var viewModel = new RepositoryWorkspaceViewModel(service);
+        await viewModel.OpenRepositoryAsync(@"I:\Projects\sample", TestContext.Current.CancellationToken);
+        var commit = Assert.Single(viewModel.Commits);
+        await viewModel.SelectCommitAsync(commit, TestContext.Current.CancellationToken);
+        await viewModel.SelectCommitFileAsync(Assert.Single(viewModel.CommitChanges), TestContext.Current.CancellationToken);
+        Assert.Equal("commit diff", viewModel.SelectedCommitDiffText);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => viewModel.SelectCommitFileAsync(
+            new GitChange("unrelated.txt", GitChangeKind.Modified), TestContext.Current.CancellationToken));
+        Assert.Null(viewModel.SelectedCommitDiffText);
+        Assert.Null(viewModel.SelectedCommitFile);
+        Assert.Equal("2026-09-17 12:00", commit.AuthorDateDisplay);
+        Assert.Equal("2026-09-17 12:00:00 +00:00", commit.AuthorDateTooltip);
+    }
+
     private sealed class CommitGitService : IGitRepositoryService
     {
         private readonly GitCommitInfo _commit = new(

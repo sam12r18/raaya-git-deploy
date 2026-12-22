@@ -65,3 +65,13 @@ terminal = workspace.split('x:Name="TerminalWorkspace"', 1)[1].split('x:Name="Co
 assert 'Background="#101318"' in terminal and 'x:Name="TerminalWebView"' in terminal
 assert all(f'x:Name="{name}"' in workspace for name in ("ChangesWorkspace", "CommitsWorkspace", "TerminalWorkspace", "CommandsWorkspace", "DeployQueueWorkspace", "HistoryWorkspace", "ServersWorkspace"))
 print("Theme palette, contrast, all XAML definitions and terminal exception verified.")
+
+# Compact history must allocate the full remaining space to log and file panes.
+commit_history = workspace.split('<Grid x:Name="CommitsWorkspace"', 1)[1].split('<Grid x:Name="TerminalWorkspace"', 1)[0]
+assert 'SelectedCommitDiffText' not in commit_history, "Diff belongs in a dedicated modal, not an inline pane"
+assert 'x:Name="HistoryQueueFlyout"' in commit_history and '<Expander' not in commit_history
+assert 'x:Name="HistoryRefPicker"' in commit_history and 'Width="200"' in commit_history
+assert 'Click="HistoryViewDiff_Click"' in commit_history
+assert 'SelectionMode="Extended"' in commit_history
+assert commit_history.count('MinHeight" Value="30"') >= 2
+assert 'x:Name="HistoryFileCount"' in commit_history and 'x:Name="HistoryCommitCount"' in commit_history

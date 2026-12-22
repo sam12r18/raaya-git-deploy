@@ -133,61 +133,91 @@
 </Grid>
 <Grid x:Name="CommitsWorkspace" Visibility="Collapsed" RowSpacing="8">
   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-  <StackPanel Spacing="6">
-    <TextBlock Text="Commit history" Style="{ThemeResource TitleTextBlockStyle}"/>
-    <TextBlock Text="{x:Bind ViewModel.RepositoryPath, Mode=OneWay}" TextWrapping="Wrap" Opacity="0.8"/>
-    <Grid ColumnSpacing="8">
-      <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-      <ComboBox x:Name="HistoryRefPicker" Header="Repository branch / ref (read-only)" ItemsSource="{x:Bind ViewModel.HistoryRefs}" HorizontalAlignment="Stretch" SelectedIndex="0"/>
-      <Button Grid.Column="1" Content="Browse" VerticalAlignment="Bottom" Click="BrowseCommitRef_Click"/>
-    </Grid>
-    <Grid ColumnSpacing="8"><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-      <TextBlock Text="History:" FontWeight="SemiBold"/><TextBlock Grid.Column="1" Text="{x:Bind ViewModel.HistoryRef, Mode=OneWay}" TextWrapping="Wrap"/>
-    </Grid>
-    <TextBlock Text="Select commits or changed files, then Upload. Double-click folders to expand or collapse; Ctrl/Shift selects multiple items. Upload uses current HEAD." TextWrapping="Wrap" FontSize="12"/>
-    <Expander Header="Advanced queue options" HorizontalAlignment="Stretch"><StackPanel Spacing="6">
-      <TextBlock x:Name="HistorySelectionStatus" Text="No commits or files collected." TextWrapping="Wrap" FontWeight="SemiBold"/>
-      <StackPanel Orientation="Horizontal" Spacing="8">
-        <Button Content="Queue collected paths" Click="HistoryReviewQueue_Click"/>
-        <Button Content="Clear collection" Click="HistoryClearSelection_Click"/>
-      </StackPanel>
-      <Button Content="Collect selected commits" Click="HistoryCollectCommits_Click"/>
-      <Button Content="Collect selected files" Click="HistoryCollectFiles_Click"/>
-    </StackPanel></Expander>
-  </StackPanel>
-  <Grid x:Name="CommitBrowserPanes" Grid.Row="1" ColumnSpacing="12" RowSpacing="8">
-    <Grid.ColumnDefinitions><ColumnDefinition Width="5*"/><ColumnDefinition Width="7*"/></Grid.ColumnDefinitions>
+  <Grid RowSpacing="4" ColumnSpacing="10">
+    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+      <TextBlock Text="Commit history" Style="{ThemeResource TitleTextBlockStyle}"/>
+      <Border Background="{ThemeResource WorkbenchSoftFillBrush}" CornerRadius="5" Padding="8,4" VerticalAlignment="Center">
+        <TextBlock Text="{x:Bind ViewModel.HistoryRef, Mode=OneWay}" FontSize="12" TextTrimming="CharacterEllipsis" MaxWidth="190"/>
+      </Border>
+    </StackPanel>
+    <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="6">
+      <TextBlock Text="Browse ref" VerticalAlignment="Center" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+      <ComboBox x:Name="HistoryRefPicker" ItemsSource="{x:Bind ViewModel.HistoryRefs}" Width="200" SelectedIndex="0" AutomationProperties.Name="Repository branch or ref" ToolTipService.ToolTip="Browse history read-only; does not switch branch"/>
+      <Button Content="Browse" Click="BrowseCommitRef_Click" ToolTipService.ToolTip="Browse selected ref without checkout"/>
+    </StackPanel>
+    <Button Grid.Column="1" Grid.RowSpan="2" Content="Queue options" VerticalAlignment="Center" ToolTipService.ToolTip="Collect paths across commits for the advanced deployment queue">
+      <Button.Flyout><Flyout x:Name="HistoryQueueFlyout" Placement="BottomEdgeAlignedRight">
+        <StackPanel Spacing="6" MinWidth="240">
+          <TextBlock Text="Advanced queue" FontWeight="SemiBold"/>
+          <TextBlock x:Name="HistorySelectionStatus" Text="No commits or files collected." TextWrapping="Wrap" FontSize="12"/>
+          <Button Content="Collect selected commits" Click="HistoryCollectCommits_Click" HorizontalAlignment="Stretch"/>
+          <Button Content="Collect selected files" Click="HistoryCollectFiles_Click" HorizontalAlignment="Stretch"/>
+          <Button Content="Queue collected paths" Click="HistoryReviewQueue_Click" HorizontalAlignment="Stretch" Style="{StaticResource AccentButtonStyle}"/>
+          <Button Content="Clear collection" Click="HistoryClearSelection_Click" HorizontalAlignment="Stretch"/>
+        </StackPanel>
+      </Flyout></Button.Flyout>
+    </Button>
+  </Grid>
+  <Grid x:Name="CommitBrowserPanes" Grid.Row="1" ColumnSpacing="8" RowSpacing="8">
+    <Grid.ColumnDefinitions><ColumnDefinition Width="7*"/><ColumnDefinition Width="5*"/></Grid.ColumnDefinitions>
     <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="0"/></Grid.RowDefinitions>
-    <Grid x:Name="CommitMasterPane" RowSpacing="8" Style="{StaticResource WorkbenchCardGridStyle}">
-      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-      <StackPanel Spacing="6">
-        <TextBlock Text="Commits • subject / author / date / SHA" FontWeight="SemiBold" TextWrapping="Wrap"/>
-        <Button Content="Upload commits…" Click="DirectCommitsUpload_Click" Style="{StaticResource AccentButtonStyle}" ToolTipService.ToolTip="Select several commits with Ctrl or Shift"/>
-      </StackPanel>
-      <ListView Grid.Row="1" x:Name="CommitsList" ItemsSource="{x:Bind ViewModel.Commits}" SelectionMode="Extended" SelectionChanged="CommitsList_SelectionChanged">
-        <ListView.ItemContainerStyle><Style TargetType="ListViewItem"><Setter Property="HorizontalContentAlignment" Value="Stretch"/></Style></ListView.ItemContainerStyle>
-        <ListView.ItemTemplate><DataTemplate><Grid Padding="6,5" RowSpacing="3">
-          <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-          <TextBlock Text="{Binding Subject}" FontWeight="SemiBold" TextWrapping="Wrap" ToolTipService.ToolTip="{Binding Subject}"/>
-          <Grid Grid.Row="1" ColumnSpacing="8"><Grid.ColumnDefinitions><ColumnDefinition Width="2*"/><ColumnDefinition Width="2*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-            <TextBlock Text="{Binding AuthorName}" TextWrapping="Wrap" ToolTipService.ToolTip="{Binding AuthorName}" FontSize="12"/>
-            <TextBlock Grid.Column="1" Text="{Binding AuthorDate}" TextWrapping="Wrap" FontSize="12" Opacity="0.8"/>
-            <TextBlock Grid.Column="2" Text="{Binding ShortSha}" FontFamily="Consolas" FontSize="12" ToolTipService.ToolTip="{Binding Sha}"/>
+    <Grid x:Name="CommitMasterPane" RowSpacing="5" Padding="8" Style="{StaticResource WorkbenchCardGridStyle}">
+      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+      <Grid ColumnSpacing="8">
+        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+        <StackPanel Spacing="2" VerticalAlignment="Center">
+          <TextBlock Text="Commits" FontWeight="SemiBold" FontSize="16"/>
+          <TextBlock x:Name="HistoryCommitCount" Text="Select commits with Ctrl or Shift" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+        </StackPanel>
+        <Button Grid.Column="1" Content="Upload commits…" Click="DirectCommitsUpload_Click" Style="{StaticResource AccentButtonStyle}" ToolTipService.ToolTip="Upload selected commits from the current checked-out HEAD; review destination first"/>
+      </Grid>
+      <Border Grid.Row="1" Background="{ThemeResource WorkbenchSoftFillBrush}" CornerRadius="4" Padding="6,5">
+        <Grid ColumnSpacing="8">
+          <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="100"/><ColumnDefinition Width="112"/><ColumnDefinition Width="70"/></Grid.ColumnDefinitions>
+          <TextBlock Text="Subject" FontSize="12" FontWeight="SemiBold"/>
+          <TextBlock Grid.Column="1" Text="Author" FontSize="12" FontWeight="SemiBold"/>
+          <TextBlock Grid.Column="2" Text="Date" FontSize="12" FontWeight="SemiBold"/>
+          <TextBlock Grid.Column="3" Text="SHA" FontSize="12" FontWeight="SemiBold"/>
+        </Grid>
+      </Border>
+      <ListView Grid.Row="2" x:Name="CommitsList" ItemsSource="{x:Bind ViewModel.Commits}" SelectionMode="Extended" SelectionChanged="CommitsList_SelectionChanged">
+        <ListView.ItemContainerStyle><Style TargetType="ListViewItem"><Setter Property="HorizontalContentAlignment" Value="Stretch"/><Setter Property="MinHeight" Value="30"/><Setter Property="Padding" Value="0"/></Style></ListView.ItemContainerStyle>
+        <ListView.ItemTemplate><DataTemplate>
+          <Grid Padding="6,3" ColumnSpacing="8">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="100"/><ColumnDefinition Width="112"/><ColumnDefinition Width="70"/></Grid.ColumnDefinitions>
+            <TextBlock Text="{Binding Subject}" FontSize="13" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding Subject}" VerticalAlignment="Center"/>
+            <TextBlock Grid.Column="1" Text="{Binding AuthorName}" FontSize="12" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding AuthorName}" VerticalAlignment="Center"/>
+            <TextBlock Grid.Column="2" Text="{Binding AuthorDateDisplay}" FontSize="12" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding AuthorDateTooltip}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center"/>
+            <TextBlock Grid.Column="3" Text="{Binding ShortSha}" FontFamily="Consolas" FontSize="12" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding Sha}" VerticalAlignment="Center"/>
           </Grid>
-        </Grid></DataTemplate></ListView.ItemTemplate>
+        </DataTemplate></ListView.ItemTemplate>
       </ListView>
     </Grid>
-    <Grid x:Name="CommitDetailPane" Grid.Column="1" RowSpacing="8" Style="{StaticResource WorkbenchCardGridStyle}">
-      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="2*"/><RowDefinition Height="Auto"/><RowDefinition Height="5*"/></Grid.RowDefinitions>
-      <StackPanel Spacing="6">
-        <TextBlock x:Name="HistoryCommitPathsTitle" Text="Changed paths • select a commit" FontWeight="SemiBold" TextWrapping="Wrap"/>
-        <Button Content="Upload files…" Click="DirectCommitFilesUpload_Click" Style="{StaticResource AccentButtonStyle}" ToolTipService.ToolTip="Select several files with Ctrl or Shift"/>
+    <Grid x:Name="CommitDetailPane" Grid.Column="1" RowSpacing="5" Padding="8" Style="{StaticResource WorkbenchCardGridStyle}">
+      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+      <StackPanel Spacing="2">
+        <TextBlock Text="Changed paths" FontWeight="SemiBold" FontSize="16"/>
+        <TextBlock x:Name="HistoryCommitPathsTitle" Text="Select a commit" FontSize="12" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
       </StackPanel>
-      <ListView Grid.Row="1" x:Name="CommitFilesList" SelectionMode="Extended" SelectionChanged="CommitFilesList_SelectionChanged" DoubleTapped="PathTree_DoubleTapped" RightTapped="PathTree_RightTapped">
-<ListView.ItemContainerStyle><Style TargetType="ListViewItem"><Setter Property="HorizontalContentAlignment" Value="Stretch"/></Style></ListView.ItemContainerStyle>
-<ListView.ItemTemplate><DataTemplate><Grid Padding="4,2" ColumnSpacing="8"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><TextBlock Text="{Binding Label}" FontFamily="Consolas" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding Path}"/><TextBlock Grid.Column="1" Text="{Binding Kind}" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/></Grid></DataTemplate></ListView.ItemTemplate></ListView>
-      <TextBlock Grid.Row="2" Text="Diff — select a changed path" FontWeight="SemiBold" TextWrapping="Wrap"/>
-      <Border Grid.Row="3" Style="{StaticResource WorkbenchCodePanelStyle}"><ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"><TextBlock Text="{x:Bind ViewModel.SelectedCommitDiffText, Mode=OneWay}" FontFamily="Consolas" Foreground="{ThemeResource WorkbenchCodeTextBrush}" TextWrapping="NoWrap" IsTextSelectionEnabled="True"/></ScrollViewer></Border>
+      <Grid Grid.Row="1" ColumnSpacing="6">
+        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+        <Button Content="Upload files…" Click="DirectCommitFilesUpload_Click" Style="{StaticResource AccentButtonStyle}" ToolTipService.ToolTip="Upload selected files from current HEAD"/>
+        <Button Grid.Column="1" Content="View diff" Click="HistoryViewDiff_Click" ToolTipService.ToolTip="Open read-only commit diff for one file"/>
+        <TextBlock Grid.Column="2" x:Name="HistoryFileCount" Text="0 selected" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" HorizontalAlignment="Right" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+      </Grid>
+      <ListView Grid.Row="2" x:Name="CommitFilesList" SelectionMode="Extended" SelectionChanged="CommitFilesList_SelectionChanged" DoubleTapped="PathTree_DoubleTapped" RightTapped="PathTree_RightTapped">
+        <ListView.ItemContainerStyle><Style TargetType="ListViewItem"><Setter Property="HorizontalContentAlignment" Value="Stretch"/><Setter Property="MinHeight" Value="30"/><Setter Property="Padding" Value="0"/></Style></ListView.ItemContainerStyle>
+        <ListView.ItemTemplate><DataTemplate>
+          <Grid Padding="6,3" ColumnSpacing="6">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <FontIcon Glyph="{Binding IconGlyph}" FontSize="14" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+            <TextBlock Grid.Column="1" Text="{Binding Label}" FontFamily="Consolas" FontSize="12" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding Path}" VerticalAlignment="Center"/>
+            <TextBlock Grid.Column="2" Text="{Binding Kind}" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center"/>
+          </Grid>
+        </DataTemplate></ListView.ItemTemplate>
+      </ListView>
     </Grid>
   </Grid>
 </Grid>

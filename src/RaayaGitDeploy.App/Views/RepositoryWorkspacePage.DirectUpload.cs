@@ -46,9 +46,14 @@ public sealed partial class RepositoryWorkspacePage
         return null;
     }
 
-    private void PathTree_DoubleTapped(object sender, DoubleTappedRoutedEventArgs args)
+    private async void PathTree_DoubleTapped(object sender, DoubleTappedRoutedEventArgs args)
     {
-        if (HistorySelectionBusy || sender is not ListView list || FindPathRow(args.OriginalSource) is not { IsFolder: true } row) return;
+        if (HistorySelectionBusy || sender is not ListView list || FindPathRow(args.OriginalSource) is not { } row) return;
+        if (!row.IsFolder)
+        {
+            if (ReferenceEquals(list, CommitFilesList)) { args.Handled = true; await OpenHistoryDiffAsync(row); }
+            return;
+        }
         var collapsed = ReferenceEquals(list, CommitFilesList) ? _collapsedHistoryPaths : _collapsedReviewPaths;
         if (!collapsed.Add(row.Path)) collapsed.Remove(row.Path);
         RefreshChangedPathTree(list);
@@ -65,6 +70,12 @@ public sealed partial class RepositoryWorkspacePage
         upload.Click += (s, e) => { if (isHistory) DirectCommitFilesUpload_Click(s, e); else DirectReviewUpload_Click(s, e); };
         var flyout = new MenuFlyout();
         flyout.Items.Add(upload);
+        if (isHistory && !row.IsFolder)
+        {
+            var diff = new MenuFlyoutItem { Text = "View diff" };
+            diff.Click += async (_, _) => await OpenHistoryDiffAsync(row);
+            flyout.Items.Add(diff);
+        }
         flyout.ShowAt(list, new Microsoft.UI.Xaml.Controls.Primitives.FlyoutShowOptions { Position = args.GetPosition(list) });
         args.Handled = true;
     }

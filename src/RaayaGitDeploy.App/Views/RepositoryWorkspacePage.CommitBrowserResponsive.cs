@@ -62,10 +62,10 @@ public sealed partial class RepositoryWorkspacePage
         var narrow = width < 760;
         Grid.SetRow(CommitDetailPane, narrow ? 1 : 0);
         Grid.SetColumn(CommitDetailPane, narrow ? 0 : 1);
-        CommitBrowserPanes.ColumnDefinitions[0].Width = new GridLength(narrow ? 1 : 5, GridUnitType.Star);
-        CommitBrowserPanes.ColumnDefinitions[1].Width = narrow ? new GridLength(0) : new GridLength(7, GridUnitType.Star);
-        CommitBrowserPanes.RowDefinitions[0].Height = new GridLength(narrow ? 2 : 1, GridUnitType.Star);
-        CommitBrowserPanes.RowDefinitions[1].Height = narrow ? new GridLength(3, GridUnitType.Star) : new GridLength(0);
+        CommitBrowserPanes.ColumnDefinitions[0].Width = new GridLength(narrow ? 1 : 7, GridUnitType.Star);
+        CommitBrowserPanes.ColumnDefinitions[1].Width = narrow ? new GridLength(0) : new GridLength(5, GridUnitType.Star);
+        CommitBrowserPanes.RowDefinitions[0].Height = new GridLength(narrow ? 3 : 1, GridUnitType.Star);
+        CommitBrowserPanes.RowDefinitions[1].Height = narrow ? new GridLength(2, GridUnitType.Star) : new GridLength(0);
     }
 
     private void ApplyServersResponsiveLayout(double width)

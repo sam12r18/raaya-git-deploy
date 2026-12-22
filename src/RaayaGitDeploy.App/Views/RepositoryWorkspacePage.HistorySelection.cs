@@ -1,5 +1,6 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
 using RaayaGitDeploy.Core.Deployment;
 using RaayaGitDeploy.Core.Git;
 using RaayaGitDeploy.Presentation.Workspace;
@@ -9,6 +10,7 @@ namespace RaayaGitDeploy.App.Views;
 public sealed partial class RepositoryWorkspacePage
 {
     private HistorySelectionDraft? _historyDraft;
+    private bool _historyDiffOpen;
 
     private void ResetHistorySelection()
     {
@@ -37,9 +39,20 @@ public sealed partial class RepositoryWorkspacePage
         {
             ResetHistorySelection();
             await ViewModel.BrowseHistoryRefAsync(reference, CancellationToken.None);
-            if (HistoryCommitPathsTitle is not null) HistoryCommitPathsTitle.Text = "Changed paths • select a commit";
+            UpdateHistoryCounts();
         }
         catch (Exception ex) { ShowError(ex.Message); }
+    }
+
+    private void UpdateHistoryCounts()
+    {
+        if (HistoryCommitCount is null || HistoryCommitPathsTitle is null || HistoryFileCount is null || CommitsList is null || CommitFilesList is null) return;
+        var commit = ViewModel.SelectedCommit;
+        HistoryCommitCount.Text = $"{CommitsList.SelectedItems.Count} selected / {ViewModel.Commits.Count} commits";
+        HistoryCommitPathsTitle.Text = commit is null ? "Select a commit" : $"{commit.ShortSha} • {ViewModel.CommitChanges.Count} changed paths";
+        ToolTipService.SetToolTip(HistoryCommitPathsTitle, commit is null ? "" : $"{commit.Subject}\n{commit.Sha}");
+        var count = ChangedPathTree.SelectFiles<GitChange>(CommitFilesList.SelectedItems.OfType<ChangedPathRow>()).Count;
+        HistoryFileCount.Text = $"{count} selected";
     }
 
     private async void CommitsList_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -50,25 +63,75 @@ public sealed partial class RepositoryWorkspacePage
         if (commit is null)
         {
             ViewModel.ClearCommitFocus();
-            HistoryCommitPathsTitle.Text = "Changed paths • select a commit";
+            UpdateHistoryCounts();
             return;
         }
+        if (ViewModel.SelectedCommit == commit) { UpdateHistoryCounts(); return; }
         CommitFilesList.SelectedItems.Clear();
+        CommitsList.IsEnabled = false;
+        CommitFilesList.IsEnabled = false;
+        _collapsedHistoryPaths.Clear();
+        try { await ViewModel.SelectCommitAsync(commit, CancellationToken.None); }
+        catch (Exception ex) { ShowError(ex.Message); }
+        finally { CommitsList.IsEnabled = true; CommitFilesList.IsEnabled = true; UpdateHistoryCounts(); }
+    }
+
+    private void CommitFilesList_SelectionChanged(object sender, SelectionChangedEventArgs e) => UpdateHistoryCounts();
+
+    private async void HistoryViewDiff_Click(object sender, RoutedEventArgs e)
+    {
+        var selected = CommitFilesList.SelectedItems.OfType<ChangedPathRow>().Where(row => !row.IsFolder).ToArray();
+        if (selected.Length != 1 || CommitFilesList.SelectedItems.Count != 1) { ShowError("Select exactly one changed file to view its diff."); return; }
+        await OpenHistoryDiffAsync(selected[0]);
+    }
+
+    private async Task OpenHistoryDiffAsync(ChangedPathRow row)
+    {
+        if (_historyDiffOpen || HistorySelectionBusy || row.IsFolder ||
+            row.Files.OfType<GitChange>().SingleOrDefault() is not { } file ||
+            ViewModel.SelectedCommit is not { } commit) return;
+        if (!ViewModel.CommitChanges.Contains(file) || !CommitsList.SelectedItems.Contains(commit))
+        { ShowError("Select a file from the currently displayed commit."); return; }
+        _historyDiffOpen = true;
         CommitsList.IsEnabled = false;
         CommitFilesList.IsEnabled = false;
         try
         {
-            await ViewModel.SelectCommitAsync(commit, CancellationToken.None);
-            HistoryCommitPathsTitle.Text = $"Changed paths • {commit.ShortSha}";
+            await ViewModel.SelectCommitFileAsync(file, CancellationToken.None);
+            if (ViewModel.SelectedSection != WorkspaceSection.Commits || ViewModel.SelectedCommit != commit || ViewModel.SelectedCommitFile != file || ViewModel.SelectedCommitDiffText is not { } diff)
+                return;
+            var scroll = new ScrollViewer
+            {
+                MaxHeight = Math.Max(180, Math.Min(520, ActualHeight - 230)),
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                IsTabStop = true,
+                Content = new TextBlock { Text = string.IsNullOrEmpty(diff) ? "No textual diff for this commit and file." : diff,
+                    FontFamily = new FontFamily("Consolas"), TextWrapping = TextWrapping.NoWrap, IsTextSelectionEnabled = true }
+            };
+            var content = new StackPanel { Width = Math.Max(260, Math.Min(840, ActualWidth - 120)), Spacing = 8 };
+            content.Children.Add(new TextBlock { Text = $"{commit.Sha}\n{file.Kind} • {file.Path}" +
+                (file.OriginalPath is null ? "" : $"\nPrevious path: {file.OriginalPath}"), TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true });
+            content.Children.Add(scroll);
+            var dialog = new ContentDialog { XamlRoot = XamlRoot, Title = $"Commit diff • {commit.ShortSha}", Content = content,
+                CloseButtonText = "Close", DefaultButton = ContentDialogButton.Close, MaxWidth = 920 };
+            dialog.Opened += (_, _) => scroll.Focus(FocusState.Programmatic);
+            dialog.KeyDown += (_, args) =>
+            {
+                if (args.Key != Windows.System.VirtualKey.Escape) return;
+                args.Handled = true;
+                dialog.Hide();
+            };
+            await dialog.ShowAsync();
         }
-        finally { CommitsList.IsEnabled = true; CommitFilesList.IsEnabled = true; }
-    }
-
-    private async void CommitFilesList_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (HistorySelectionBusy) return;
-        var file = e.AddedItems.OfType<ChangedPathRow>().Where(row => !row.IsFolder).SelectMany(row => row.Files).OfType<GitChange>().LastOrDefault();
-        if (file is not null) await ViewModel.SelectCommitFileAsync(file, CancellationToken.None);
+        catch (Exception ex) { ShowError(ex.Message); }
+        finally
+        {
+            _historyDiffOpen = false;
+            CommitsList.IsEnabled = true;
+            CommitFilesList.IsEnabled = true;
+            CommitFilesList.Focus(FocusState.Programmatic);
+        }
     }
 
     private void HistoryCollectCommits_Click(object sender, RoutedEventArgs e)
@@ -110,6 +173,7 @@ public sealed partial class RepositoryWorkspacePage
 
     private async void HistoryReviewQueue_Click(object sender, RoutedEventArgs e)
     {
+        HistoryQueueFlyout?.Hide();
         if (!TryBeginGitMutation("Reviewing history selection...")) return;
         try
         {

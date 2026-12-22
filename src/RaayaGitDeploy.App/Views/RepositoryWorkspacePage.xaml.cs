@@ -41,7 +41,8 @@ public sealed partial class RepositoryWorkspacePage : Page
         InitializeComponent();
         InitializeResponsiveLayout();
         ViewModel.Changes.CollectionChanged += (_, _) => ScheduleChangedPathTreeRefresh(false);
-        ViewModel.CommitChanges.CollectionChanged += (_, _) => ScheduleChangedPathTreeRefresh(true);
+        ViewModel.CommitChanges.CollectionChanged += (_, _) => { ScheduleChangedPathTreeRefresh(true); UpdateHistoryCounts(); };
+        ViewModel.Commits.CollectionChanged += (_, _) => UpdateHistoryCounts();
         RefreshChangedPathTree(ChangesList);
         RefreshChangedPathTree(CommitFilesList);
         ViewModel.PropertyChanged += ViewModel_PropertyChanged;

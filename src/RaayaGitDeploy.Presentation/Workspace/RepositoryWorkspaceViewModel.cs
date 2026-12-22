@@ -294,7 +294,17 @@ public partial class RepositoryWorkspaceViewModel : ObservableObject
     {
         ArgumentNullException.ThrowIfNull(file); var path = GetRequiredRepositoryPath(); var commit = SelectedCommit ?? throw new InvalidOperationException("Select a commit before loading its diff.");
         SelectedCommitFile = null; SelectedCommitDiffText = null;
-        await ExecuteAsync(async () => { SelectedCommitDiffText = await _repositoryService.GetCommitFileDiffAsync(path, commit.Sha, file.Path, cancellationToken); SelectedCommitFile = file; }, cancellationToken);
+        if (!CommitChanges.Contains(file) || !Commits.Contains(commit))
+            throw new InvalidOperationException("Select a changed file of the currently displayed commit.");
+        var reference = HistoryRef;
+        await ExecuteAsync(async () =>
+        {
+            var diff = await _repositoryService.GetCommitChangeDiffAsync(path, commit.Sha, file, cancellationToken);
+            if (RepositoryPath != path || SelectedCommit != commit || HistoryRef != reference || !CommitChanges.Contains(file))
+                throw new InvalidOperationException("The selected commit or file changed while loading the diff.");
+            SelectedCommitDiffText = diff;
+            SelectedCommitFile = file;
+        }, cancellationToken);
     }
 
     public async Task CompareSinceAsync(string baseRef, CancellationToken cancellationToken = default)
