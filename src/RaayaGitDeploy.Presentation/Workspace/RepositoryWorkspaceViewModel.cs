@@ -22,7 +22,7 @@ public partial class RepositoryWorkspaceViewModel : ObservableObject
     public bool CanMutateLocalChanges => !IsBusy && ReviewMode == GitReviewMode.Local;
 
     [ObservableProperty] private WorkspaceSection selectedSection = WorkspaceSection.Changes;
-    [ObservableProperty] private string? repositoryPath;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(RepositoryDisplayPath))] private string? repositoryPath;
     [ObservableProperty] private string? branchName;
     [ObservableProperty, NotifyPropertyChangedFor(nameof(AbbreviatedHeadSha))] private string? headSha;
     [ObservableProperty] private string? baseRef;
@@ -44,6 +44,7 @@ public partial class RepositoryWorkspaceViewModel : ObservableObject
     public ObservableCollection<string> HistoryRefs { get; } = new() { "HEAD" };
     public ObservableCollection<GitChange> CommitChanges { get; } = new();
 
+    public string RepositoryDisplayPath => string.IsNullOrWhiteSpace(RepositoryPath) ? "No repository selected" : RepositoryPath;
     public string? AbbreviatedHeadSha => string.IsNullOrEmpty(HeadSha) ? null : HeadSha[..Math.Min(8, HeadSha.Length)];
     public bool CanCompareFromSelectedCommit => SelectedCommit is not null && !IsBusy;
     public IReadOnlyList<GitChange> DeploymentQueueChanges => Changes.Where(static item => item.IsSelectedForDeployment).Select(static item => new GitChange(item.Path, item.Kind, item.OriginalPath)).ToArray();

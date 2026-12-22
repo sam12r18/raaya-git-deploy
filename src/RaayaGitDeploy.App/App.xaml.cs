@@ -2,6 +2,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml;
 using RaayaGitDeploy.App.Bootstrap;
 using RaayaGitDeploy.App.Services;
+using RaayaGitDeploy.Core.Git;
 using RaayaGitDeploy.Presentation.Commands;
 using RaayaGitDeploy.Presentation.Deployment;
 using RaayaGitDeploy.Presentation.Terminal;
@@ -27,7 +28,7 @@ public partial class App : Application
         var terminalViewModel = Services.GetRequiredService<TerminalViewModel>();
         var commandsViewModel = Services.GetRequiredService<CommandsViewModel>();
         var deploymentViewModel = Services.GetRequiredService<DeploymentWorkspaceViewModel>();
-        _window = new MainWindow(viewModel, terminalViewModel, commandsViewModel, deploymentViewModel, Services.GetRequiredService<DesktopFtpCredentialStore>());
+        _window = new MainWindow(viewModel, terminalViewModel, commandsViewModel, deploymentViewModel, Services.GetRequiredService<DesktopFtpCredentialStore>(), Services.GetRequiredService<ILastRepositoryStore>());
         _window.Activate();
     }
 }

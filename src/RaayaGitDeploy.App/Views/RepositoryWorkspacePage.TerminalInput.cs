@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Diagnostics;
 using Microsoft.UI.Xaml;
 using Microsoft.Web.WebView2.Core;
 using Windows.ApplicationModel.DataTransfer;
@@ -16,6 +17,7 @@ public sealed partial class RepositoryWorkspacePage
     private bool _terminalOperationBusy;
     private bool _terminalRendererIsReady;
     private bool _terminalLastRunning;
+    private string? _terminalFailure;
     private int _terminalGeneration;
     private (int Columns, int Rows)? _lastTerminalSize;
     private (int Columns, int Rows)? _requestedTerminalSize;
@@ -114,7 +116,14 @@ public sealed partial class RepositoryWorkspacePage
             var repository = ViewModel.RepositoryPath;
             if (string.IsNullOrWhiteSpace(repository))
                 throw new InvalidOperationException("Open a repository before starting the terminal.");
-            await EnsureTerminalRendererAsync();
+            _terminalFailure = null;
+            try { await EnsureTerminalRendererAsync(); }
+            catch (Exception ex)
+            {
+                _terminalFailure = ExplainTerminalRendererFailure(ex);
+                ShowError(_terminalFailure);
+                return;
+            }
             if (!string.Equals(repository, ViewModel.RepositoryPath, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("The selected repository changed. Open the terminal again.");
 
@@ -143,8 +152,41 @@ public sealed partial class RepositoryWorkspacePage
                 await ResizeTerminalAsync(size.Columns, size.Rows);
             TerminalWebView.Focus(FocusState.Programmatic);
         }
-        catch (Exception ex) { ShowError(ex.Message); }
+        catch (Exception ex)
+        {
+            _terminalFailure = $"PowerShell/ConPTY could not start (0x{ex.HResult:X8}): {ex.Message}";
+            ShowError(_terminalFailure);
+        }
         finally { _terminalOperationBusy = false; RefreshTerminalSurface(); }
+    }
+
+    private static string ExplainTerminalRendererFailure(Exception error)
+    {
+        if (error.HResult == unchecked((int)0x8007007E) || error is DllNotFoundException)
+            return "Embedded terminal: a WebView2 native dependency is missing (0x8007007E). Rebuild and run the complete x64 output folder, and install or repair Microsoft Edge WebView2 Runtime. External PowerShell is available.";
+        if (error.HResult == unchecked((int)0x80070002) || error is FileNotFoundException)
+            return $"Embedded terminal: WebView2 Runtime or renderer files were not found (0x{error.HResult:X8}). Install the Evergreen WebView2 Runtime or rebuild the complete x64 output folder. External PowerShell is available.";
+        return $"Embedded terminal initialization failed (0x{error.HResult:X8}): {error.Message}. External PowerShell is available.";
+    }
+
+    private void TerminalExternal_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var repository = ViewModel.RepositoryPath;
+            if (string.IsNullOrWhiteSpace(repository) || !Directory.Exists(repository))
+                throw new InvalidOperationException("Open a valid repository before opening PowerShell.");
+            var powershell = Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe");
+            using var process = Process.Start(new ProcessStartInfo
+            {
+                FileName = powershell,
+                Arguments = "-NoLogo",
+                WorkingDirectory = repository,
+                UseShellExecute = true
+            });
+            if (process is null) throw new InvalidOperationException("Windows could not open PowerShell.");
+        }
+        catch (Exception ex) { ShowError($"External PowerShell could not open: {ex.Message}"); }
     }
 
     private async void TerminalStop_Click(object sender, RoutedEventArgs e) => await StopTerminalAsync();
@@ -314,8 +356,9 @@ public sealed partial class RepositoryWorkspacePage
         TerminalDirectory.Text = current ?? "Open a repository to start PowerShell";
         TerminalStartButton.IsEnabled = !string.IsNullOrWhiteSpace(current) && !_terminalOperationBusy;
         TerminalStopButton.IsEnabled = _terminal.IsRunning && !_terminalOperationBusy;
+        TerminalExternalButton.IsEnabled = !string.IsNullOrWhiteSpace(current);
         TerminalState.Text = _terminalOperationBusy ? "Starting / stopping…" :
-            _terminal.IsRunning ? "Running · PowerShell" : _terminal.ExitCode is int code ? $"Exited ({code})" : "Stopped";
+            _terminalFailure is not null ? _terminalFailure : _terminal.IsRunning ? "Running · PowerShell" : _terminal.ExitCode is int code ? $"Exited ({code})" : "Stopped";
 
         if (!_terminalRendererIsReady || _terminalOperationBusy) return;
         if (_terminal.TryTakeRendererOutput(out var output, out var reset))

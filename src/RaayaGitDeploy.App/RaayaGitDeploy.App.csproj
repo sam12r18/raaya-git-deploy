@@ -10,12 +10,15 @@
     <WindowsPackageType>None</WindowsPackageType>
     <Platforms>x64</Platforms>
     <RuntimeIdentifiers>win-x64</RuntimeIdentifiers>
+    <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">win-x64</RuntimeIdentifier>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
 
   <ItemGroup>
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.0" />
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.4.0" />
+    <!-- Exact minimum from WindowsAppSDK.WinUI 2.3.6; native x64 loader must be present in unpackaged output. -->
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.3719.77" GeneratePathProperty="true" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="10.0.12" />
   </ItemGroup>
 
@@ -28,4 +31,19 @@
     <ProjectReference Include="..\RaayaGitDeploy.Infrastructure\RaayaGitDeploy.Infrastructure.csproj" />
     <ProjectReference Include="..\RaayaGitDeploy.Presentation\RaayaGitDeploy.Presentation.csproj" />
   </ItemGroup>
+  <Target Name="LocateTerminalWebView2Loader">
+    <PropertyGroup>
+      <TerminalWebView2Loader Condition="Exists('$(PkgMicrosoft_Web_WebView2)\runtimes\win-x64\native\WebView2Loader.dll')">$(PkgMicrosoft_Web_WebView2)\runtimes\win-x64\native\WebView2Loader.dll</TerminalWebView2Loader>
+      <TerminalWebView2Loader Condition="'$(TerminalWebView2Loader)' == '' And Exists('$(PkgMicrosoft_Web_WebView2)\build\native\x64\WebView2Loader.dll')">$(PkgMicrosoft_Web_WebView2)\build\native\x64\WebView2Loader.dll</TerminalWebView2Loader>
+    </PropertyGroup>
+    <Error Condition="'$(TerminalWebView2Loader)' == ''" Text="The WebView2 x64 loader is missing from the restored SDK package." />
+  </Target>
+
+  <Target Name="CopyTerminalWebView2LoaderToOutput" AfterTargets="Build" DependsOnTargets="LocateTerminalWebView2Loader" Condition="'$(RuntimeIdentifier)' == 'win-x64'">
+    <Copy SourceFiles="$(TerminalWebView2Loader)" DestinationFolder="$(TargetDir)" SkipUnchangedFiles="true" />
+  </Target>
+
+  <Target Name="CopyTerminalWebView2LoaderToPublish" AfterTargets="Publish" DependsOnTargets="LocateTerminalWebView2Loader" Condition="'$(RuntimeIdentifier)' == 'win-x64'">
+    <Copy SourceFiles="$(TerminalWebView2Loader)" DestinationFolder="$(PublishDir)" SkipUnchangedFiles="true" />
+  </Target>
 </Project>

@@ -147,9 +147,7 @@ public sealed partial class RepositoryWorkspacePage
             ResetHistorySelection();
             DeployResultText.Text = $"Queued {checkedPreview.Changes.Count} history operation(s). Run Dry Run, then confirm deployment.";
             RefreshDeploymentSurface();
-            ViewModel.SelectedSection = WorkspaceSection.DeployQueue;
-            WorkbenchNavigation.SelectedItem = WorkbenchNavigation.MenuItems.OfType<NavigationViewItem>()
-                .First(item => string.Equals(item.Tag as string, nameof(WorkspaceSection.DeployQueue), StringComparison.Ordinal));
+            NavigateToSection(WorkspaceSection.DeployQueue);
         }
         catch (Exception ex) { ShowError(ex.Message); }
         finally { EndGitMutation(); RefreshDeploymentSurface(); }

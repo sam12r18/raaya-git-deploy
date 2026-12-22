@@ -29,6 +29,7 @@ public sealed partial class RepositoryWorkspacePage : Page
     private ServerProfile? _automaticallyVerifiedFtpsDraft;
     private CancellationTokenSource? _stopDeployment;
     private bool _deployClickInProgress;
+    private bool _startupInitialized;
 
     public RepositoryWorkspacePage(RepositoryWorkspaceViewModel viewModel, TerminalViewModel terminalViewModel, CommandsViewModel commandsViewModel, DeploymentWorkspaceViewModel deploymentViewModel, RepositoryOpenCoordinator openCoordinator, DesktopFtpCredentialStore ftpCredentials)
     {
@@ -41,12 +42,21 @@ public sealed partial class RepositoryWorkspacePage : Page
         InitializeComponent();
         InitializeResponsiveLayout();
         ViewModel.PropertyChanged += ViewModel_PropertyChanged;
-        WorkbenchNavigation.SelectedItem = WorkbenchNavigation.MenuItems[0];
         _terminalRefreshTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
         _terminalRefreshTimer.Tick += (_, _) => RefreshTerminalSurface();
         _terminalRefreshTimer.Start();
         Unloaded += async (_, _) => { _terminalRefreshTimer.Stop(); await _terminal.DisposeAsync(); };
+        Loaded += Workspace_Loaded;
         UpdateSectionSurface();
+    }
+
+    private async void Workspace_Loaded(object sender, RoutedEventArgs args)
+    {
+        if (_startupInitialized) return;
+        _startupInitialized = true;
+        NavigateToSection(ViewModel.SelectedSection);
+        try { await _openCoordinator.RestoreLastRepositoryAsync(CancellationToken.None); }
+        catch (Exception exception) { ShowError(exception.Message); }
     }
 
     public RepositoryWorkspaceViewModel ViewModel { get; }
@@ -54,9 +64,10 @@ public sealed partial class RepositoryWorkspacePage : Page
     private async void OpenRepository_Click(object sender, RoutedEventArgs e) { if (!_gitMutationInProgress && !ViewModel.IsBusy) await _openCoordinator.OpenRepositoryAsync(CancellationToken.None, showDeploymentOverview: true); }
     private async void WorkingTree_Click(object sender, RoutedEventArgs e) { if (!_gitMutationInProgress && !ViewModel.IsBusy && !_deployment.IsExecuting && _deployment.Queue.Items.Count == 0 && !string.IsNullOrWhiteSpace(ViewModel.RepositoryPath)) { var local = ViewModel.ReviewMode == GitReviewMode.Local; await ViewModel.OpenRepositoryAsync(ViewModel.RepositoryPath, CancellationToken.None); if (!local && ViewModel.ErrorMessage is null) ViewModel.ShowDeploymentOverview(); } }
 
-    private async void WorkbenchNavigation_SelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
+    private async void WorkbenchNavigation_SelectionChanged(object sender, SelectionChangedEventArgs args)
     {
-        if (args.SelectedItemContainer?.Tag is not string tag || !Enum.TryParse<WorkspaceSection>(tag, out var section)) return;
+        if (!_startupInitialized || WorkbenchNavigation.SelectedItem is not ListViewItem item ||
+            item.Tag is not string tag || !Enum.TryParse<WorkspaceSection>(tag, out var section)) return;
         ViewModel.SelectedSection = section; UpdateSectionSurface();
         if (section == WorkspaceSection.Terminal) await OpenTerminalSectionAsync();
         if (section == WorkspaceSection.Commands) await LoadCommandsAsync();

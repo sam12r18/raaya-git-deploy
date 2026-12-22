@@ -48,8 +48,8 @@ public sealed partial class RepositoryWorkspacePage
     private void NavigateToSection(WorkspaceSection section)
     {
         var tag = section.ToString();
-        var item = WorkbenchNavigation.MenuItems
-            .OfType<NavigationViewItem>()
+        var item = WorkbenchNavigation.Items
+            .OfType<ListViewItem>()
             .FirstOrDefault(candidate => string.Equals(candidate.Tag?.ToString(), tag, StringComparison.Ordinal));
 
         if (item is null)

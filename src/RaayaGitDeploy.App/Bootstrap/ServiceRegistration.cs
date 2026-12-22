@@ -32,6 +32,7 @@ public static class ServiceRegistration
         services.AddTransient<CommandsViewModel>();
 
         var appData = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RaayaGitDeploy");
+        services.AddSingleton<ILastRepositoryStore>(_ => new JsonLastRepositoryStore(Path.Combine(appData, "workspace.json")));
         services.AddSingleton<IServerProfileStore>(_ => new JsonServerProfileStore(Path.Combine(appData, "servers.json")));
         services.AddSingleton<IDeploymentHistoryStore>(_ => new JsonDeploymentHistoryStore(Path.Combine(appData, "deployment-history.json")));
         services.AddTransient<DeploymentBaselineService>();

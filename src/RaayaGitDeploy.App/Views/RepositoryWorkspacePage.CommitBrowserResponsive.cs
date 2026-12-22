@@ -1,19 +1,18 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using RaayaGitDeploy.Presentation.Workspace;
 
 namespace RaayaGitDeploy.App.Views;
 
 public sealed partial class RepositoryWorkspacePage
 {
-    private bool? _compactNavigation;
+    private readonly WorkbenchNavigationLayout _navigationLayout = new();
 
     // The page is hosted directly inside MainWindow, not navigated through a Frame.
     // Use real size-change events rather than OnNavigatedTo/From, which never run in that host.
     private void InitializeResponsiveLayout()
     {
         WorkbenchLayout.SizeChanged += (_, e) => ApplyNavigationLayout(e.NewSize.Width);
-        WorkbenchNavigation.PaneOpened += (_, _) => UpdateNavigationWidth();
-        WorkbenchNavigation.PaneClosed += (_, _) => UpdateNavigationWidth();
         CommitsWorkspace.SizeChanged += (_, e) => ApplyCommitBrowserResponsiveLayout(e.NewSize.Width);
         ServersWorkspace.SizeChanged += (_, e) => ApplyServersResponsiveLayout(e.NewSize.Width);
         DeploymentReviewPanes.SizeChanged += (_, e) => ApplyDeploymentResponsiveLayout(e.NewSize.Width);
@@ -34,18 +33,28 @@ public sealed partial class RepositoryWorkspacePage
 
     private void ApplyNavigationLayout(double width)
     {
-        if (width <= 0) return;
-        var compact = width < 1000;
-        if (_compactNavigation != compact)
-        {
-            _compactNavigation = compact;
-            WorkbenchNavigation.IsPaneOpen = !compact;
-        }
+        _navigationLayout.UpdateViewport(width);
         UpdateNavigationWidth();
     }
 
-    private void UpdateNavigationWidth() =>
-        WorkbenchNavigation.Width = WorkbenchNavigation.IsPaneOpen ? 220 : 48;
+    private void WorkbenchNavigationToggle_Click(object sender, RoutedEventArgs e)
+    {
+        _navigationLayout.Toggle();
+        UpdateNavigationWidth();
+    }
+
+    private void UpdateNavigationWidth()
+    {
+        var expanded = _navigationLayout.IsExpanded;
+        WorkbenchNavigationShell.Width = expanded ? 220 : 54;
+        var visibility = expanded ? Visibility.Visible : Visibility.Collapsed;
+        NavHeaderLabel.Visibility = NavChangesLabel.Visibility = NavServersLabel.Visibility =
+            NavDeployQueueLabel.Visibility = NavHistoryLabel.Visibility = NavCommitsLabel.Visibility =
+            NavTerminalLabel.Visibility = NavCommandsLabel.Visibility = visibility;
+        var action = expanded ? "Collapse navigation" : "Expand navigation";
+        ToolTipService.SetToolTip(WorkbenchNavigationToggle, action);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(WorkbenchNavigationToggle, action);
+    }
 
     private void ApplyCommitBrowserResponsiveLayout(double width)
     {

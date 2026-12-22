@@ -10,3 +10,25 @@ Verification:
 - .NET TerminalViewModel tests check raw VT delivery, bounding, session switch and existing lifecycle.
 - Browser renderer smoke: `python -m pip install playwright`, install a local Chromium or `python -m playwright install chromium`, then `python tests/terminal-renderer/smoke.py`. Optionally set `CHROMIUM_PATH` to an installed executable. This runs the actual bundled renderer in Chromium with a mocked host bridge, tests direct typing, Enter, arrows, interrupt, clipboard paste, ANSI colors, alternate screen restore, measured resize, and disabled input after stop.
 - Windows acceptance: build WinUI, open a real local project, open Terminal, run `Get-Location` and `git status`, test history, Tab, Ctrl+C on an interruptible command, paste, resize, stop/restart, and switch project. No deployment/server connection is needed.
+
+
+## If the embedded terminal fails to open
+
+Error `0x8007007E` can indicate a missing WebView2 loader or native dependency, not a bad Git configuration. An embedded renderer initialization error differs from a PowerShell/ConPTY start error. Rebuild and publish the complete x64 application (do not copy only its EXE):
+
+```powershell
+dotnet publish src/RaayaGitDeploy.App/RaayaGitDeploy.App.csproj -c Release -r win-x64 -o .\publish-win-x64
+Test-Path .\publish-win-x64\WebView2Loader.dll
+Test-Path .\publish-win-x64\Assets\Terminal\index.html
+& .\publish-win-x64\RaayaGitDeploy.App.exe
+```
+
+Check whether the Evergreen WebView2 Runtime is registered using Microsoft's documented EdgeUpdate client registry ID:
+
+```powershell
+$wv2 = '{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+Get-ItemProperty "HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\$wv2" -Name pv -ErrorAction SilentlyContinue
+Get-ItemProperty "HKCU:\SOFTWARE\Microsoft\EdgeUpdate\Clients\$wv2" -Name pv -ErrorAction SilentlyContinue
+```
+
+If no version (or 0.0.0.0) is registered, install the Evergreen Runtime from Microsoft's official distribution page: https://developer.microsoft.com/microsoft-edge/webview2/. The external PowerShell button opens a separate shell in the selected repo; it is not an embedded session and doesn't indicate the integrated renderer is working.
