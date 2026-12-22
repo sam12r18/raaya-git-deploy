@@ -46,7 +46,7 @@ public sealed class GitInteractiveSyncTests
             Assert.Equal(1, fetched.Behind);
             Assert.Equal(0, fetched.Ahead);
             Assert.Equal(before, await git.GetContextAsync(reader, token));
-            Assert.Equal("before\n", await File.ReadAllTextAsync(Path.Combine(reader, "app.txt"), token));
+            Assert.Equal("before\n", (await File.ReadAllTextAsync(Path.Combine(reader, "app.txt"), token)).Replace("\r\n", "\n"));
             Assert.Equal("app.txt", Assert.Single(await git.GetChangesBetweenAsync(reader, fetched.MergeBase, fetched.UpstreamHead, token)).Path);
             Assert.Contains("+after", await git.GetDiffBetweenAsync(reader, fetched.MergeBase, fetched.UpstreamHead, "app.txt", token));
 
