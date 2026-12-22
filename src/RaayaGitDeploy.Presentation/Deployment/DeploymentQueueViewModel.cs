@@ -71,6 +71,39 @@ public sealed class DeploymentQueueViewModel
         if (additions.Count > 0) Version++;
     }
 
+    public int AddRepositoryPath(string repositoryRoot, string relativePath, bool generated)
+    {
+        var paths = DeploymentOutputPaths.Expand(repositoryRoot, relativePath);
+        var root = Path.GetFullPath(repositoryRoot);
+        var input = Path.Combine(root, relativePath.Trim().Replace('\\', Path.DirectorySeparatorChar));
+        var source = generated ? DeploymentQueueSource.GeneratedRule :
+            Directory.Exists(input) ? DeploymentQueueSource.ManualFolder : DeploymentQueueSource.ManualFile;
+        var comparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+        var planned = new Dictionary<string, DeploymentQueueAction>(comparer);
+        foreach (var item in _items)
+        {
+            var existing = Path.GetFullPath(item.LocalPath, root);
+            if (planned.TryGetValue(existing, out var prior) && prior != item.Action)
+                throw new InvalidOperationException("The existing queue contains conflicting actions.");
+            planned[existing] = item.Action;
+        }
+        var additions = new List<DeploymentQueueItem>();
+        foreach (var path in paths)
+        {
+            if (planned.TryGetValue(path, out var action))
+            {
+                if (action != DeploymentQueueAction.Upload)
+                    throw new InvalidOperationException("A selected output path is already queued for deletion. Review the queue first.");
+                continue;
+            }
+            planned.Add(path, DeploymentQueueAction.Upload);
+            additions.Add(new DeploymentQueueItem(path, source));
+        }
+        foreach (var item in additions) _items.Add(item);
+        if (additions.Count > 0) Version++;
+        return additions.Count;
+    }
+
     public void AddFile(string localPath) => Add(localPath, DeploymentQueueSource.ManualFile);
 
     public void AddFolder(string localPath) => Add(localPath, DeploymentQueueSource.ManualFolder);

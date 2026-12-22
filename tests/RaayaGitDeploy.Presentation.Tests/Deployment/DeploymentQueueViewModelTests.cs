@@ -78,4 +78,44 @@ public sealed class DeploymentQueueViewModelTests
 
         Assert.Null(Assert.Single(viewModel.Items).RemotePath);
     }
+    [Fact]
+    public void Generated_output_expands_files_and_deduplicates_without_losing_hidden_web_config()
+    {
+        var root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(Path.Combine(root, "public", "build"));
+        try
+        {
+            File.WriteAllText(Path.Combine(root,"public","build","app.js"), "bundle");
+            File.WriteAllText(Path.Combine(root,"public","build",".htaccess"), "config");
+            var queue = new DeploymentQueueViewModel();
+            Assert.Equal(2,queue.AddRepositoryPath(root,"public/build",true));
+            Assert.All(queue.Items, x=>Assert.Equal(DeploymentQueueSource.GeneratedRule,x.Source));
+            var version=queue.Version;
+            Assert.Equal(0,queue.AddRepositoryPath(root,"public/build/app.js",false));
+            Assert.Equal(version,queue.Version);
+            var plan=new DeploymentPlanner().Plan(root,"/public_html",queue.Items,true);
+            Assert.Contains(plan.Operations,x=>x.RemotePath=="/public_html/public/build/.htaccess");
+        }
+        finally { Directory.Delete(root,true); }
+    }
+
+    [Fact]
+    public void Private_or_traversing_path_and_conflicting_delete_never_partially_mutate_queue()
+    {
+        var root=Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(Path.Combine(root,"dist"));
+        try
+        {
+            File.WriteAllText(Path.Combine(root,"dist","app.js"),"bundle");
+            File.WriteAllText(Path.Combine(root,"dist",".env"),"fixture");
+            var queue=new DeploymentQueueViewModel();
+            Assert.Throws<InvalidOperationException>(()=>queue.AddRepositoryPath(root,"../outside",true));
+            Assert.Throws<InvalidOperationException>(()=>queue.AddRepositoryPath(root,"dist",true));
+            Assert.Empty(queue.Items);
+            queue.AddGitChanges(root,[new GitChange("dist/app.js",GitChangeKind.Deleted)]);
+            Assert.Throws<InvalidOperationException>(()=>queue.AddRepositoryPath(root,"dist/app.js",true));
+            Assert.Equal(DeploymentQueueAction.Delete,Assert.Single(queue.Items).Action);
+        }
+        finally { Directory.Delete(root,true); }
+    }
 }

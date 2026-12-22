@@ -118,6 +118,31 @@ public sealed partial class RepositoryWorkspacePage : Page
         }
         catch (Exception ex) { ShowError(ex.Message); }
     }
+    private void DeployAddGenerated_Click(object sender, RoutedEventArgs e) => AddExplicitDeploymentPath(generated: true);
+    private void DeployAddManual_Click(object sender, RoutedEventArgs e) => AddExplicitDeploymentPath(generated: false);
+    private void AddExplicitDeploymentPath(bool generated)
+    {
+        try
+        {
+            if (_deployment.IsExecuting || _serverFormBusy || _gitMutationInProgress || ViewModel.IsBusy) return;
+            var root = ViewModel.RepositoryPath ?? throw new InvalidOperationException("Open a repository first.");
+            var count = _deployment.Queue.AddRepositoryPath(root, DeployInputPath.Text, generated);
+            DeployResultText.Text = $"{count} new file(s) added. Review the entire queue and run Dry Run.";
+            RefreshDeploymentSurface();
+        }
+        catch (Exception ex) { ShowError(ex.Message); }
+    }
+
+    private void DeployRemoveSelected_Click(object sender, RoutedEventArgs e)
+    {
+        if (_deployment.IsExecuting || _serverFormBusy || _gitMutationInProgress || ViewModel.IsBusy) return;
+        if (DeployQueueList.SelectedItem is DeploymentQueueItem item)
+        {
+            _deployment.Queue.Remove(item);
+            RefreshDeploymentSurface();
+        }
+    }
+
     private void DeployClear_Click(object sender, RoutedEventArgs e) { if (_deployment.IsExecuting || _serverFormBusy) return; _deployment.Queue.Clear(); RefreshDeploymentSurface(); }
     private void DryRun_Click(object sender, RoutedEventArgs e) { try { if (_deployment.IsExecuting || _serverFormBusy || ViewModel.IsBusy || _gitMutationInProgress) return; if (string.IsNullOrWhiteSpace(ViewModel.RepositoryPath)) throw new InvalidOperationException("Open a repository first."); _deployment.RefreshDryRunPreview(ViewModel.RepositoryPath); DeployResultText.Text = _deployment.MissingUploadCount > 0 ? "Dry Run contains missing upload files. Restore or remove them before deploying." : "Dry Run ready. Review the mapping before Deploy."; RefreshDeploymentSurface(); } catch (Exception ex) { ShowError(ex.Message); } }
     private async void Deploy_Click(object sender, RoutedEventArgs e)
