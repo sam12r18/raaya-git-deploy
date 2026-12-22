@@ -94,7 +94,7 @@ public sealed class DeploymentWorkspaceViewModel
             var preview = PreviewPlan ?? throw new InvalidOperationException("Run Dry Run before deployment.");
             if (!IsReviewCurrent) throw new InvalidOperationException("Deployment inputs changed after Dry Run. Run Dry Run again and review the updated plan before deploying.");
 
-            var plan = _planner.Plan(repositoryRoot, profile.RemoteRoot, Queue.Items, dryRun: false);
+            var plan = _planner.Plan(repositoryRoot, profile, Queue.Items, dryRun: false);
             if (!preview.Operations.SequenceEqual(plan.Operations)) throw new InvalidOperationException("Deployment inputs changed after Dry Run. Run Dry Run again and review the updated plan before deploying.");
 
             IDisposable lease;

@@ -29,7 +29,7 @@ public sealed class DeploymentDryRunViewModel(DeploymentPlanner planner)
         // entries carry an explicit action/remote path that would be lost if reduced to LocalPath.
         return _planner.Plan(
             repositoryRoot,
-            selectedProfile.RemoteRoot,
+            selectedProfile,
             items,
             dryRun: true);
     }

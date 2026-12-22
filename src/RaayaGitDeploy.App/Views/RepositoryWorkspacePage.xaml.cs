@@ -189,6 +189,7 @@ public sealed partial class RepositoryWorkspacePage : Page
         ServerHost.Text = profile?.Host ?? string.Empty;
         ServerUsername.Text = profile?.Username ?? string.Empty;
         ServerRemoteRoot.Text = profile?.RemoteRoot ?? "/";
+        ServerMappings.Text = profile?.PathMappings is { } mappings ? string.Join(Environment.NewLine, mappings.Select(rule => $"{rule.LocalPrefix} => {rule.RemoteDirectory}")) : string.Empty;
         ServerKeyReference.Text = profile?.Transport == ServerTransportKind.Sftp ? profile.KeyReference : string.Empty;
         ServerPassword.Password = string.Empty;
         var transport = profile?.Transport ?? ServerTransportKind.Ftps;
@@ -244,7 +245,8 @@ public sealed partial class RepositoryWorkspacePage : Page
         if (transport != ServerTransportKind.Sftp && string.IsNullOrEmpty(ServerPassword.Password) && !DesktopFtpCredentialStore.IsManagedReference(reference))
             throw new InvalidOperationException("Enter the FTP account password to create a protected credential.");
         return ServerProfilePolicy.Create(selected?.Id ?? Guid.NewGuid().ToString("N"),
-            ServerName.Text, ServerHost.Text, port, ServerUsername.Text, ServerRemoteRoot.Text, reference, transport);
+            ServerName.Text, ServerHost.Text, port, ServerUsername.Text, ServerRemoteRoot.Text, reference, transport,
+            DeploymentPathMappings.Parse(ServerMappings.Text, ServerRemoteRoot.Text));
     }
 
     private bool BeginServerOperation()

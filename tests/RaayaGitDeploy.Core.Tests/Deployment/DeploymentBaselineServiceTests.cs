@@ -76,6 +76,7 @@ public sealed class DeploymentBaselineServiceTests
         Assert.Equal("aaa", (await sut.GetLastForTargetAsync(@"C:\work\app",profile,CancellationToken.None))?.ToHead);
         Assert.Null(await sut.GetLastForTargetAsync(@"C:\work\app",profile with {RemoteRoot="/var/www/b"},CancellationToken.None));
         Assert.Null(await sut.GetLastForTargetAsync(@"C:\work\app",profile with {Host="other.test"},CancellationToken.None));
+        Assert.Null(await sut.GetLastForTargetAsync(@"C:\work\app",profile with { PathMappings=[new("public","/var/www/a/assets")] },CancellationToken.None));
         Assert.Equal("aaa",(await sut.GetLastForTargetAsync(@"C:\work\app",profile with {DisplayName="Renamed", KeyReference="key:two"},CancellationToken.None))?.ToHead);
     }
 }

@@ -21,6 +21,9 @@ public static class ServerTargetIdentity
             profile.Username,
             RemoteRoot = root
         });
-        return Convert.ToHexString(SHA256.HashData(identity));
+        var baseHash = Convert.ToHexString(SHA256.HashData(identity));
+        var mappings = DeploymentPathMappings.Normalize(profile.PathMappings, profile.RemoteRoot);
+        return mappings.Count == 0 ? baseHash :
+            Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new { Base = baseHash, Mappings = mappings })));
     }
 }

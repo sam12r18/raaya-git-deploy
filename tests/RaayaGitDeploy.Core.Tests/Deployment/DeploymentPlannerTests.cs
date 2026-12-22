@@ -87,4 +87,44 @@ public sealed class DeploymentPlannerTests
         Assert.Throws<InvalidOperationException>(() =>
             planner.Plan(repositoryRoot, "/public_html", [item]));
     }
+    private static ServerProfile Mapped(params DeploymentPathMapping[] rules) =>
+        ServerProfilePolicy.Create("hub","RaayaHub","example.test",21,"user","/","credential:hub",ServerTransportKind.Ftps,rules);
+
+    [Fact]
+    public void Laravel_mapping_strips_public_prefix_and_keeps_core_paths_for_one_connection()
+    {
+        var repo=Path.Combine(Path.GetTempPath(),"raayacore");
+        var profile=Mapped(new(".", "/raaya_core"), new("public", "/public_html"));
+        var queue=new DeploymentQueueItem[] {
+            new("app/Models/App.php",DeploymentQueueSource.GitDetected),
+            new("routes/web.php",DeploymentQueueSource.GitDetected),
+            new("public/build/app.js",DeploymentQueueSource.GeneratedRule),
+            new("public/images/old.png",DeploymentQueueSource.GitDetected,Action:DeploymentQueueAction.Delete)
+        };
+        var plan=new DeploymentPlanner().Plan(repo,profile,queue,true);
+        Assert.Equal(new[]{"/raaya_core/app/Models/App.php","/raaya_core/routes/web.php","/public_html/build/app.js","/public_html/images/old.png"},plan.Operations.Select(x=>x.RemotePath));
+        Assert.Equal(DeploymentOperationKind.Delete,plan.Operations[^1].Kind);
+    }
+
+    [Fact]
+    public void Longest_mapping_wins_and_unmapped_files_cannot_fall_through_to_ftp_root()
+    {
+        var repo=Path.Combine(Path.GetTempPath(),"raayacore");
+        var profile=Mapped(new("public","/public_html"),new("public/build","/static-assets"));
+        var planner=new DeploymentPlanner();
+        Assert.Equal("/static-assets/app.js",Assert.Single(planner.Plan(repo,profile,[new("public/build/app.js",DeploymentQueueSource.GeneratedRule)],true).Operations).RemotePath);
+        Assert.Throws<InvalidOperationException>(()=>planner.Plan(repo,profile,[new("app/secret.php",DeploymentQueueSource.GitDetected)],true));
+    }
+
+    [Fact]
+    public void Mapping_rejects_remote_root_escape_duplicate_destination_and_private_paths()
+    {
+        var repo=Path.Combine(Path.GetTempPath(),"raayacore");
+        Assert.Throws<ArgumentException>(()=>DeploymentPathMappings.Parse("public => /other","/account"));
+        Assert.Throws<ArgumentException>(()=>DeploymentPathMappings.Parse("public => /account/../other","/account"));
+        var planner=new DeploymentPlanner();
+        var profile=Mapped(new("one","/public_html"),new("two","/public_html"));
+        Assert.Throws<InvalidOperationException>(()=>planner.Plan(repo,profile,[new("one/app.js",DeploymentQueueSource.GitDetected),new("two/app.js",DeploymentQueueSource.GitDetected)],true));
+        Assert.Throws<InvalidOperationException>(()=>planner.Plan(repo,Mapped(new(".","/raaya_core")),[new(".env",DeploymentQueueSource.GitDetected)],true));
+    }
 }

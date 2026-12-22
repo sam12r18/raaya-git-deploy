@@ -22,7 +22,8 @@ public static class ServerProfilePolicy
         string username,
         string remoteRoot,
         string credentialReference,
-        ServerTransportKind transport)
+        ServerTransportKind transport,
+        IEnumerable<DeploymentPathMapping>? pathMappings = null)
     {
         if (string.IsNullOrWhiteSpace(id)) throw new ArgumentException("Profile id is required.", nameof(id));
         if (string.IsNullOrWhiteSpace(displayName)) throw new ArgumentException("Profile name is required.", nameof(displayName));
@@ -45,6 +46,7 @@ public static class ServerProfilePolicy
             ? ServerAuthenticationMode.SshKey
             : ServerAuthenticationMode.ExternalCredentialReference;
 
+        var mappings = DeploymentPathMappings.Normalize(pathMappings, root);
         return new ServerProfile(
             id.Trim(),
             displayName.Trim(),
@@ -54,6 +56,7 @@ public static class ServerProfilePolicy
             root,
             authenticationMode,
             credentialReference.Trim(),
-            transport);
+            transport,
+            mappings.Count == 0 ? null : mappings);
     }
 }

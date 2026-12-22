@@ -67,6 +67,33 @@ public sealed class DeploymentPlanner
         return new DeploymentPlan(operations, dryRun);
     }
 
+    public DeploymentPlan Plan(
+        string repositoryRoot, ServerProfile profile, IEnumerable<DeploymentQueueItem> items, bool dryRun = false)
+    {
+        ArgumentNullException.ThrowIfNull(profile);
+        ArgumentNullException.ThrowIfNull(items);
+        var rules = DeploymentPathMappings.Normalize(profile.PathMappings, profile.RemoteRoot);
+        if (rules.Count == 0) return Plan(repositoryRoot, profile.RemoteRoot, items, dryRun);
+        var root = Path.GetFullPath(repositoryRoot);
+        // Validate every local path with the existing containment planner, then apply the chosen mapping.
+        var queued = items.ToArray();
+        var unmapped = Plan(root, profile.RemoteRoot, queued.Select(item=>item with { RemotePath = null }), dryRun);
+        var mapped = new List<DeploymentQueueItem>();
+        var destinations = new HashSet<string>(StringComparer.Ordinal);
+        for (var i=0;i<queued.Length;i++)
+        {
+            var relative = Path.GetRelativePath(root, unmapped.Operations[i].LocalPath);
+            var destination = DeploymentPathMappings.Resolve(rules, relative);
+            if (!string.IsNullOrWhiteSpace(queued[i].RemotePath) &&
+                !string.Equals(queued[i].RemotePath, destination, StringComparison.Ordinal))
+                throw new InvalidOperationException("Explicit remote path conflicts with the configured folder mapping.");
+            if (!destinations.Add(destination))
+                throw new InvalidOperationException($"Multiple local operations map to the same remote file: {destination}");
+            mapped.Add(queued[i] with { RemotePath = destination });
+        }
+        return Plan(root, profile.RemoteRoot, mapped, dryRun);
+    }
+
     private static string MapRemotePath(string normalizedRemoteRoot, string relativePath)
     {
         var remoteRelativePath = relativePath.Replace('\\', '/');

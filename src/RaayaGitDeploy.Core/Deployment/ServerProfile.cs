@@ -25,4 +25,5 @@ public sealed record ServerProfile(
     string RemoteRoot,
     ServerAuthenticationMode AuthenticationMode,
     string KeyReference,
-    ServerTransportKind Transport = ServerTransportKind.Sftp);
+    ServerTransportKind Transport = ServerTransportKind.Sftp,
+    IReadOnlyList<DeploymentPathMapping>? PathMappings = null);

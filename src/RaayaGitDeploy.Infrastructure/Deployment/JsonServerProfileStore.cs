@@ -81,6 +81,7 @@ public sealed class JsonServerProfileStore : IServerProfileStore
         ArgumentException.ThrowIfNullOrWhiteSpace(profile.KeyReference);
         if (profile.Port is < 1 or > 65535) throw new ArgumentOutOfRangeException(nameof(profile), "Server port must be between 1 and 65535.");
 
+        _ = DeploymentPathMappings.Normalize(profile.PathMappings, profile.RemoteRoot);
         var expectedAuthentication = profile.Transport == ServerTransportKind.Sftp
             ? ServerAuthenticationMode.SshKey
             : ServerAuthenticationMode.ExternalCredentialReference;
