@@ -19,12 +19,13 @@ public sealed record DeploymentReviewConfirmation(
     {
         ArgumentNullException.ThrowIfNull(review);
 
-        var summary = $"{review.UploadCount} upload(s), {review.DeleteCount} delete(s) → {review.ServerProfileName} ({review.RemoteRoot})";
+        var summary = $"{review.UploadCount} upload(s), {review.DeleteCount} delete(s), {review.SkipCount} skipped → {review.ServerProfileName} ({review.RemoteRoot})";
         var detail = new StringBuilder()
             .AppendLine($"Target: {review.ServerProfileName}")
             .AppendLine($"Remote root: {review.RemoteRoot}")
             .AppendLine($"Uploads: {review.UploadCount}")
-            .AppendLine($"Deletes: {review.DeleteCount}");
+            .AppendLine($"Deletes: {review.DeleteCount}")
+            .AppendLine($"Skipped: {review.SkipCount}");
 
         if (review.Context is { } git)
         {
@@ -32,6 +33,18 @@ public sealed record DeploymentReviewConfirmation(
             detail.AppendLine(git.CoversAllGitChanges ? "All pending Git paths are included. Baseline advances only after complete success." : "Partial Git selection: the deployed baseline will not advance.");
         }
 
+        if (review.SkipCount > 0)
+        {
+            detail.AppendLine().AppendLine("These files will NOT be transferred:");
+            foreach (var operation in review.SkippedOperations)
+                detail.Append("• ").Append(operation.LocalPath).Append(" — ").AppendLine(operation.SkipReason);
+            detail.AppendLine("The deployed baseline will not advance.");
+        }
+        if (review.DeferredDeletePaths.Count > 0)
+        {
+            detail.AppendLine().AppendLine("These deletes will be deferred because other paths are unmapped:");
+            foreach (var path in review.DeferredDeletePaths) detail.Append("• ").AppendLine(path);
+        }
         if (review.RequiresExplicitConfirmation)
         {
             detail.AppendLine().AppendLine("Remote paths that will be deleted:");
@@ -44,6 +57,6 @@ public sealed record DeploymentReviewConfirmation(
             summary,
             detail.ToString().TrimEnd(),
             review.RequiresExplicitConfirmation,
-            review.RequiresExplicitConfirmation ? "Deploy and delete" : "Deploy");
+            review.RequiresExplicitConfirmation ? "Deploy and delete" : review.UploadCount == 0 && review.SkipCount > 0 ? "Record skipped files" : "Deploy");
     }
 }

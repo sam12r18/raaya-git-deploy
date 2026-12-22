@@ -113,7 +113,10 @@ public sealed class DeploymentPlannerTests
         var profile=Mapped(new("public","/public_html"),new("public/build","/static-assets"));
         var planner=new DeploymentPlanner();
         Assert.Equal("/static-assets/app.js",Assert.Single(planner.Plan(repo,profile,[new("public/build/app.js",DeploymentQueueSource.GeneratedRule)],true).Operations).RemotePath);
-        Assert.Throws<InvalidOperationException>(()=>planner.Plan(repo,profile,[new("app/secret.php",DeploymentQueueSource.GitDetected)],true));
+        var ignored = Assert.Single(planner.Plan(repo,profile,[new("app/secret.php",DeploymentQueueSource.GitDetected)],true).Operations);
+        Assert.Equal(DeploymentOperationKind.Skip, ignored.Kind);
+        Assert.Equal(string.Empty, ignored.RemotePath);
+        Assert.Equal("No destination folder mapping for: app/secret.php", ignored.SkipReason);
     }
 
     [Fact]
@@ -124,7 +127,9 @@ public sealed class DeploymentPlannerTests
         Assert.Throws<ArgumentException>(()=>DeploymentPathMappings.Parse("public => /account/../other","/account"));
         var planner=new DeploymentPlanner();
         var profile=Mapped(new("one","/public_html"),new("two","/public_html"));
-        Assert.Throws<InvalidOperationException>(()=>planner.Plan(repo,profile,[new("one/app.js",DeploymentQueueSource.GitDetected),new("two/app.js",DeploymentQueueSource.GitDetected)],true));
+        Assert.Throws<InvalidOperationException>(()=>planner.Plan(repo,profile,[new("one/app.js",DeploymentQueueSource.GitDetected),new("unmapped/docs.md",DeploymentQueueSource.GitDetected),new("two/app.js",DeploymentQueueSource.GitDetected)],true));
         Assert.Throws<InvalidOperationException>(()=>planner.Plan(repo,Mapped(new DeploymentPathMapping(".","/raaya_core")),[new(".env",DeploymentQueueSource.GitDetected)],true));
+        Assert.Throws<InvalidOperationException>(()=>planner.Plan(repo,profile,[new("unmapped/docs.md",DeploymentQueueSource.GitDetected,"/public_html/docs.md")],true));
+        Assert.Throws<InvalidOperationException>(()=>planner.Plan(repo,profile,[new("../outside.md",DeploymentQueueSource.GitDetected)],true));
     }
 }

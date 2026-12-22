@@ -312,12 +312,17 @@ public sealed class DeploymentWorkspaceViewModelTests
             Assert.Equal(version, queue.Version);
             Assert.Equal(other, servers.SelectedProfile);
             Assert.Empty(transport.Uploads);
-            Assert.Equal("/public_html/app.js", Assert.Single(direct.PreviewReview!.Operations).RemotePath);
+            Assert.Equal("/public_html/app.js", Assert.Single(direct.PreviewReview!.Operations, operation => operation.Kind == DeploymentOperationKind.Upload).RemotePath);
             Assert.Equal(0, direct.PreviewReview.DeleteCount);
+            Assert.Equal(1, direct.PreviewReview.SkipCount);
+            Assert.Contains("does not delete", Assert.Single(direct.PreviewReview.SkippedOperations).SkipReason);
             Assert.Throws<InvalidOperationException>(() => sut.AdoptDirectUpload(direct, false));
             sut.AdoptDirectUpload(direct, true);
             Assert.Equal(target, servers.SelectedProfile);
-            Assert.True((await sut.ExecuteAsync(root, CancellationToken.None)).Succeeded);
+            var partial = await sut.ExecuteAsync(root, CancellationToken.None);
+            Assert.False(partial.Succeeded);
+            Assert.Equal(1, partial.UploadedCount);
+            Assert.Equal(1, partial.SkippedCount);
             Assert.Equal("/public_html/app.js", Assert.Single(transport.Uploads).RemotePath);
             Assert.False(sut.LastBaselineAdvanced);
             Assert.False(Assert.Single(await history.LoadAsync(CancellationToken.None)).BaselineAdvanced);
@@ -376,9 +381,11 @@ public sealed class DeploymentWorkspaceViewModelTests
             queue.AddGitChanges(root, [new("docs/one.md", GitChangeKind.Modified), new("docs/two.md", GitChangeKind.Modified)]);
             var version = queue.Version;
             var selected = new[] { queue.Items[0] };
-            var blocked = await Assert.ThrowsAsync<InvalidOperationException>(() => sut.PrepareSelectedQueueUploadAsync(git.Context, queue.Items.ToArray(), target, version, CancellationToken.None));
-            Assert.Contains("one.md", blocked.Message);
-            Assert.Contains("two.md", blocked.Message);
+            var mixed = await sut.PrepareSelectedQueueUploadAsync(git.Context, queue.Items.ToArray(), target, version, CancellationToken.None);
+            Assert.Equal(1, mixed.PreviewReview!.UploadCount);
+            Assert.Equal(2, mixed.PreviewReview.SkipCount);
+            Assert.Contains(mixed.PreviewReview.SkippedOperations, item => item.SkipReason!.Contains("one.md"));
+            Assert.Contains(mixed.PreviewReview.SkippedOperations, item => item.SkipReason!.Contains("two.md"));
             var reviewed = await sut.PrepareSelectedQueueUploadAsync(git.Context, selected, target, version, CancellationToken.None);
             Assert.Equal(DeploymentQueueSource.GeneratedRule, Assert.Single(reviewed.Queue.Items).Source);
             Assert.Equal("/public_html/app.js", Assert.Single(reviewed.PreviewReview!.Operations).RemotePath);
@@ -388,12 +395,101 @@ public sealed class DeploymentWorkspaceViewModelTests
             Assert.Equal(3, queue.Items.Count);
             Assert.Equal(other, servers.SelectedProfile);
             Assert.False(sut.LastBaselineAdvanced);
-            var reviewedAgain = await sut.PrepareSelectedQueueUploadAsync(git.Context, selected, target, version, CancellationToken.None);
-            Assert.True((await sut.ExecuteSelectedQueueUploadAsync(reviewedAgain, root, version, selected, removeSuccessful: true, CancellationToken.None)).Succeeded);
+            var all = queue.Items.ToArray();
+            var reviewedAgain = await sut.PrepareSelectedQueueUploadAsync(git.Context, all, target, version, CancellationToken.None);
+            var partial = await sut.ExecuteSelectedQueueUploadAsync(reviewedAgain, root, version, all, removeSuccessful: true, CancellationToken.None);
+            Assert.False(partial.Succeeded);
+            Assert.Equal(1, partial.UploadedCount);
+            Assert.Equal(2, partial.SkippedCount);
             Assert.Equal(2, queue.Items.Count);
             Assert.All(queue.Items, item => Assert.Contains("docs", item.LocalPath));
             Assert.Equal(other, servers.SelectedProfile);
             Assert.False(sut.LastBaselineAdvanced);
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public async Task OrdinaryQueueAndDirectHistorySkipUnmappedAndPersistPartialReportWithoutBaseline()
+    {
+        var root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(Path.Combine(root, "docs")); Directory.CreateDirectory(Path.Combine(root, "public"));
+        try
+        {
+            File.WriteAllText(Path.Combine(root, "public", "app.js"), "current");
+            File.WriteAllText(Path.Combine(root, "docs", "one.md"), "docs");
+            var mappings = new List<DeploymentPathMapping> { new("public", "/public_html") };
+            var target = new ServerProfile("target", "Target", "example.test", 22, "user", "/", ServerAuthenticationMode.SshKey, "key:target", PathMappings: mappings);
+            var queue = new DeploymentQueueViewModel();
+            var planner = new DeploymentPlanner();
+            var transport = new FakeTransport();
+            var git = new ReviewGitStub(new GitRepositoryContext(root, "main", "target"));
+            var servers = new ServersViewModel(new FakeStore(target), transport);
+            var history = new FakeHistoryStore();
+            var sut = new DeploymentWorkspaceViewModel(queue, servers, new DeploymentDryRunViewModel(planner), planner, new DeploymentExecutor(transport), history, git);
+            await sut.LoadServersAsync(CancellationToken.None);
+            queue.AddGitChanges(root, [new("public/app.js", GitChangeKind.Modified), new("docs/one.md", GitChangeKind.Modified)]);
+            var range = new PendingGitRange(root, "main", "previous", "target", [new("public/app.js", DeploymentQueueSource.GitSelection), new("docs/one.md", DeploymentQueueSource.GitSelection)], CanAdvanceBaseline: true);
+            await sut.RefreshPendingDryRunAsync(root, range, ServerTargetIdentity.Fingerprint(target), CancellationToken.None);
+            Assert.False(sut.PreviewPlan!.Context!.CoversAllGitChanges);
+            Assert.Equal(1, sut.PreviewReview!.SkipCount);
+            var partial = await sut.ExecuteAsync(root, CancellationToken.None);
+            Assert.False(partial.Succeeded);
+            Assert.Equal(1, partial.UploadedCount);
+            Assert.Equal(1, partial.SkippedCount);
+            Assert.False(sut.LastBaselineAdvanced);
+            var entry = Assert.Single(await history.LoadAsync(CancellationToken.None));
+            Assert.Equal(1, entry.SkippedCount);
+            Assert.False(entry.BaselineAdvanced);
+            Assert.Contains(entry.Items, item => item.Status == DeploymentItemStatus.Skipped && item.Error!.Contains("docs/one.md"));
+            queue.Clear();
+            var direct = await sut.PrepareDirectUploadAsync(new HistoryDeploymentPreview(git.Context, [new("docs/one.md", GitChangeKind.Modified)], 1), target, CancellationToken.None);
+            Assert.Equal(0, direct.PreviewReview!.UploadCount);
+            Assert.Equal(1, direct.PreviewReview.SkipCount);
+            sut.AdoptDirectUpload(direct, false);
+            var allSkipped = await sut.ExecuteAsync(root, CancellationToken.None);
+            Assert.False(allSkipped.Succeeded);
+            Assert.Equal(1, allSkipped.SkippedCount);
+            Assert.Single(transport.Uploads);
+            Assert.Equal(2, (await history.LoadAsync(CancellationToken.None)).Count);
+            queue.Clear();
+            var reviewed = await sut.PrepareDirectUploadAsync(new HistoryDeploymentPreview(git.Context, [new("public/app.js", GitChangeKind.Modified), new("docs/one.md", GitChangeKind.Modified)], 1), target, CancellationToken.None);
+            sut.AdoptDirectUpload(reviewed, false);
+            mappings.Add(new("docs", "/docs"));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => sut.ExecuteAsync(root, CancellationToken.None));
+            Assert.Single(transport.Uploads);
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public async Task ProjectBrowserSkipsUnmappedSensitiveFileButStillRequiresApprovalForMappedSensitiveFile()
+    {
+        var root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(Path.Combine(root, "public"));
+        try
+        {
+            File.WriteAllText(Path.Combine(root, "public", "app.js"), "app");
+            File.WriteAllText(Path.Combine(root, "public", "private.pem"), "key");
+            File.WriteAllText(Path.Combine(root, "private.pem"), "unmapped key");
+            var target = new ServerProfile("target", "Target", "example.test", 22, "user", "/", ServerAuthenticationMode.SshKey, "key:target", PathMappings: [new("public", "/public_html")]);
+            var planner = new DeploymentPlanner();
+            var transport = new FakeTransport();
+            var servers = new ServersViewModel(new FakeStore(target), transport);
+            var sut = new DeploymentWorkspaceViewModel(new DeploymentQueueViewModel(), servers, new DeploymentDryRunViewModel(planner), planner, new DeploymentExecutor(transport), new FakeHistoryStore());
+            await sut.LoadServersAsync(CancellationToken.None);
+            var reviewed = await sut.PrepareProjectFilesUploadAsync(root, ["public/app.js", "private.pem"], target, CancellationToken.None);
+            var result = await sut.ExecuteProjectFilesUploadAsync(reviewed, root, false, CancellationToken.None);
+            Assert.Equal(1, result.UploadedCount);
+            Assert.Equal(1, result.SkippedCount);
+            Assert.Single(transport.Uploads);
+            reviewed = await sut.PrepareProjectFilesUploadAsync(root, ["public/private.pem", "private.pem"], target, CancellationToken.None);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => sut.ExecuteProjectFilesUploadAsync(reviewed, root, false, CancellationToken.None));
+            Assert.Single(transport.Uploads);
+            result = await sut.ExecuteProjectFilesUploadAsync(reviewed, root, true, CancellationToken.None);
+            Assert.Equal(1, result.UploadedCount);
+            Assert.Equal(1, result.SkippedCount);
+            Assert.Equal(2, transport.Uploads.Count);
         }
         finally { Directory.Delete(root, true); }
     }

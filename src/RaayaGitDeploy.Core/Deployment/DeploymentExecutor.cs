@@ -4,7 +4,8 @@ public enum DeploymentItemStatus
 {
     Succeeded,
     Failed,
-    Blocked
+    Blocked,
+    Skipped
 }
 
 public sealed record DeploymentItemResult(
@@ -17,7 +18,9 @@ public sealed record DeploymentItemResult(
 
 public sealed record DeploymentResult(IReadOnlyList<DeploymentItemResult> Items, bool Stopped = false)
 {
-    public bool Succeeded => Items.All(item => item.Succeeded);
+    public bool Succeeded => !Stopped && Items.Count > 0 && Items.All(item => item.Succeeded);
+    public int UploadedCount => Items.Count(item => item.Operation.Kind == DeploymentOperationKind.Upload && item.Status == DeploymentItemStatus.Succeeded);
+    public int SkippedCount => Items.Count(item => item.Status == DeploymentItemStatus.Skipped);
 }
 
 public sealed class DeploymentExecutor(IRemoteTransport transport)
@@ -65,12 +68,12 @@ public sealed class DeploymentExecutor(IRemoteTransport transport)
         }
 
         foreach (var operation in skips)
-            results.Add(new(operation, DeploymentItemStatus.Succeeded));
+            results.Add(new(operation, DeploymentItemStatus.Skipped, operation.SkipReason ?? "Not transferred by the reviewed deployment plan."));
 
-        if (uploadFailed)
+        if (uploadFailed || skips.Length > 0)
         {
             foreach (var operation in deletes)
-                results.Add(new(operation, DeploymentItemStatus.Blocked, stopAfterCurrent.IsCancellationRequested ? stopReason : "Delete blocked because at least one upload failed."));
+                results.Add(new(operation, DeploymentItemStatus.Blocked, stopAfterCurrent.IsCancellationRequested ? stopReason : uploadFailed ? "Delete blocked because at least one upload failed." : "Delete deferred because the deployment contains unmapped or skipped paths."));
 
             if (deletes.Length > 0 && stopAfterCurrent.IsCancellationRequested) stopped = true;
 

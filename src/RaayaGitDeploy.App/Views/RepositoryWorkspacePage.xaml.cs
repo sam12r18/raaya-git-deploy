@@ -120,8 +120,12 @@ public sealed partial class RepositoryWorkspacePage : Page
         DryRunList.ItemsSource = review?.Operations;
         DryRunSummaryText.Text = review is null
             ? "Run Dry Run to review the exact remote operations."
-            : $"{review.ServerProfileName} • {review.RemoteRoot} • {review.UploadCount} upload(s), {review.DeleteCount} delete(s)";
+            : $"{review.ServerProfileName} • {review.RemoteRoot} • {review.UploadCount} upload(s), {review.DeleteCount} delete(s), {review.SkipCount} skipped, {review.DeferredDeletePaths.Count} deferred deletes";
         DestructiveDryRunInfo.IsOpen = review?.RequiresExplicitConfirmation == true;
+        SkippedDryRunInfo.IsOpen = review?.SkipCount > 0;
+        SkippedDryRunInfo.Message = review is { SkipCount: > 0 } ? $"{review.SkipCount} path(s) will not be transferred. Reasons are listed below. {review.DeferredDeletePaths.Count} mapped delete(s) deferred. The deployed baseline will not advance." : "";
+        DeployButton.Content = review is { UploadCount: 0, DeleteCount: 0, SkipCount: > 0 } ? "Record skipped files" : "Deploy reviewed files";
+        DeployReportButton.IsEnabled = _deployment.History.Count > 0;
         DeployTargetText.Text = _deployment.Servers.SelectedProfile is { } target
             ? $"Target: {target.DisplayName} • {target.Transport} • {target.Host}:{target.Port} • {target.RemoteRoot}"
             : "No deployment target selected. Open Targets & mappings.";
@@ -190,6 +194,8 @@ public sealed partial class RepositoryWorkspacePage : Page
             else _deployment.RefreshDryRunPreview(root);
             DeployResultText.Text = _deployment.MissingUploadCount > 0
                 ? "Dry Run contains missing upload files. Restore or remove them before deploying."
+                : _deployment.PreviewReview is { SkipCount: > 0 } reviewed
+                    ? $"Dry Run: {reviewed.UploadCount} mapped uploads, {reviewed.SkipCount} skipped. Only mapped uploads proceed; any deletes are deferred. Review the report before confirming."
                 : _deployment.PreviewPlan?.Context is { } git && git.CoversAllGitChanges
                     ? "Dry Run ready. All pending Git paths are present; the baseline advances only after complete success."
                     : "Dry Run ready. This is a partial/manual selection; the deployed baseline will not advance automatically.";
@@ -227,7 +233,19 @@ public sealed partial class RepositoryWorkspacePage : Page
             var result = execute is null ? await _deployment.ExecuteAsync(RequiredRepository(), CancellationToken.None, stop.Token, sensitiveConfirmed) : await execute(stop.Token);
             var failed = result.Items.Count(item => item.Status == DeploymentItemStatus.Failed);
             var blocked = result.Items.Count(item => item.Status == DeploymentItemStatus.Blocked);
-            DeployResultText.Text = result.Succeeded ? $"Deployment succeeded ({result.Items.Count} operation(s)). " + (_deployment.LastBaselineAdvanced ? "All pending Git paths were transferred; deployed SHA recorded." : "The deployed baseline was not changed.") : $"{(result.Stopped ? "Deployment stopped" : "Deployment completed")} with {failed} failed and {blocked} blocked operation(s). Open History for details and recovery guidance.";
+            var deleted = result.Items.Count(item => item.Operation.Kind == DeploymentOperationKind.Delete && item.Status == DeploymentItemStatus.Succeeded);
+            var outcome = result.Succeeded ? "Deployment succeeded" : result.Stopped ? "Deployment stopped" :
+                result.UploadedCount == 0 && deleted == 0 && result.SkippedCount > 0 && failed == 0 ? "No files transferred" : "Deployment incomplete";
+            var report = $"{outcome}: {result.UploadedCount} uploaded, {deleted} deleted, {result.SkippedCount} skipped, {failed} failed, {blocked} blocked. " +
+                (_deployment.LastBaselineAdvanced ? "All pending Git paths were transferred; deployed SHA recorded." : "The deployed baseline was not changed.");
+            var notTransferred = result.Items.Where(item => item.Status != DeploymentItemStatus.Succeeded).ToArray();
+            if (notTransferred.Length > 0)
+            {
+                report += "\n" + string.Join("\n", notTransferred.Take(3).Select(item =>
+                    $"{System.IO.Path.GetRelativePath(RequiredRepository(), item.Operation.LocalPath)} — {item.Error}"));
+                report += notTransferred.Length > 3 ? $"\n+ {notTransferred.Length - 3} more. Open View report for every path." : "\nOpen View report for the saved result.";
+            }
+            DeployResultText.Text = report;
             await LoadHistoryAsync();
     }
     private void StopDeployment_Click(object sender, RoutedEventArgs e)
@@ -237,6 +255,7 @@ public sealed partial class RepositoryWorkspacePage : Page
         StopDeploymentButton.IsEnabled = false;
         DeployResultText.Text = "Stopping after the current operation. Completed results will be saved; no further operation will start.";
     }
+    private void DeployReport_Click(object sender, RoutedEventArgs e) => NavigateToSection(WorkspaceSection.History);
     private async void HistoryRefresh_Click(object sender, RoutedEventArgs e) => await LoadHistoryAsync();
     private void HistoryList_SelectionChanged(object sender, SelectionChangedEventArgs e) { HistoryDetailsList.ItemsSource = (HistoryList.SelectedItem as DeploymentHistoryEntry)?.Items; }
     private void ServersList_SelectionChanged(object sender, SelectionChangedEventArgs e)

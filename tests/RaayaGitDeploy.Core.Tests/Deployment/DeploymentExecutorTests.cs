@@ -9,7 +9,7 @@ public sealed class DeploymentExecutorTests
         ServerAuthenticationMode.SshKey, "test-key");
 
     [Fact]
-    public async Task ExecuteAsync_UploadsBeforeDeletes_AndRecordsPerItemResults()
+    public async Task ExecuteAsync_SkipDefersDeletes_AndRecordsPerItemResults()
     {
         var transport = new RecordingTransport();
         var executor = new DeploymentExecutor(transport);
@@ -22,10 +22,37 @@ public sealed class DeploymentExecutorTests
 
         var result = await executor.ExecuteAsync(Profile, plan, CancellationToken.None);
 
-        Assert.Equal(["upload:/var/www/app/app.txt", "delete:/var/www/app/old.txt"], transport.Calls);
-        Assert.True(result.Succeeded);
+        Assert.Equal(["upload:/var/www/app/app.txt"], transport.Calls);
+        Assert.False(result.Succeeded);
         Assert.Equal(3, result.Items.Count);
-        Assert.All(result.Items, item => Assert.True(item.Succeeded));
+        Assert.Single(result.Items, item => item.Status == DeploymentItemStatus.Succeeded);
+        Assert.Single(result.Items, item => item.Status == DeploymentItemStatus.Skipped);
+        Assert.Single(result.Items, item => item.Status == DeploymentItemStatus.Blocked);
+        Assert.Contains(result.Items, item => item.Operation.Kind == DeploymentOperationKind.Delete && item.Error!.Contains("deferred"));
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_AllMappedUploadsBeforeDeletes()
+    {
+        var transport = new RecordingTransport();
+        var plan = new DeploymentPlan([new(DeploymentOperationKind.Delete, "", "/var/www/app/old.txt"),
+            new(DeploymentOperationKind.Upload, "C:/repo/app.txt", "/var/www/app/app.txt")], false);
+        var result = await new DeploymentExecutor(transport).ExecuteAsync(Profile, plan, CancellationToken.None);
+        Assert.True(result.Succeeded);
+        Assert.Equal(["upload:/var/www/app/app.txt", "delete:/var/www/app/old.txt"], transport.Calls);
+    }
+
+    [Fact]
+    public async Task AllUnmapped_DoesNotContactTransportAndReportsExactReasons()
+    {
+        var transport = new RecordingTransport();
+        var plan = new DeploymentPlan([new(DeploymentOperationKind.Skip, "C:/repo/docs.md", "", "No destination folder mapping for: docs.md")], false);
+        var result = await new DeploymentExecutor(transport).ExecuteAsync(Profile, plan, CancellationToken.None);
+        Assert.Empty(transport.Calls);
+        Assert.False(result.Succeeded);
+        Assert.Equal(0, result.UploadedCount);
+        Assert.Equal(1, result.SkippedCount);
+        Assert.Equal("No destination folder mapping for: docs.md", Assert.Single(result.Items).Error);
     }
 
     [Fact]
@@ -91,7 +118,8 @@ public sealed class DeploymentExecutorTests
         [
             new(DeploymentOperationKind.Upload, "C:/repo/one.txt", "/var/www/app/one.txt"),
             new(DeploymentOperationKind.Upload, "C:/repo/two.txt", "/var/www/app/two.txt"),
-            new(DeploymentOperationKind.Delete, string.Empty, "/var/www/app/old.txt")
+            new(DeploymentOperationKind.Delete, string.Empty, "/var/www/app/old.txt"),
+            new(DeploymentOperationKind.Skip, "C:/repo/docs.md", "", "No destination folder mapping for: docs.md")
         ], false);
 
         var result = await executor.ExecuteAsync(Profile, plan, CancellationToken.None, stop.Token);
@@ -99,10 +127,11 @@ public sealed class DeploymentExecutorTests
         Assert.Equal(["upload:/var/www/app/one.txt"], transport.Calls);
         Assert.False(result.Succeeded);
         Assert.True(result.Stopped);
-        Assert.Equal(3, result.Items.Count);
+        Assert.Equal(4, result.Items.Count);
         Assert.Equal(DeploymentItemStatus.Succeeded, result.Items[0].Status);
         Assert.Equal(DeploymentItemStatus.Blocked, result.Items[1].Status);
-        Assert.Equal(DeploymentItemStatus.Blocked, result.Items[2].Status);
+        Assert.Equal(DeploymentItemStatus.Skipped, result.Items[2].Status);
+        Assert.Equal(DeploymentItemStatus.Blocked, result.Items[3].Status);
     }
 
     [Fact]

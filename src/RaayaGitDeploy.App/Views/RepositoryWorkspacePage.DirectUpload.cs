@@ -156,10 +156,9 @@ public sealed partial class RepositoryWorkspacePage
             };
             var replace = new CheckBox { Content = "Replace the existing advanced queue", Visibility = queueSelection is null && projectFiles is null && _deployment.Queue.Items.Count > 0 ? Visibility.Visible : Visibility.Collapsed };
             var remove = new CheckBox { Content = "Remove successfully uploaded selected rows from the queue", IsChecked = false, Visibility = queueSelection is not null ? Visibility.Visible : Visibility.Collapsed };
-            var sensitive = selection.Changes.Where(change => change.Kind != GitChangeKind.Deleted).Select(change => change.Path).Where(ProjectFileBrowser.IsSensitivePath).ToArray();
-            var confirmSensitive = new CheckBox { Content = "I understand these files may contain credentials and authorize uploading them to the selected destination.", Visibility = sensitive.Length > 0 ? Visibility.Visible : Visibility.Collapsed };
-            var sensitiveWarning = new InfoBar { IsOpen = sensitive.Length > 0, IsClosable = false, Severity = InfoBarSeverity.Warning,
-                Title = "Sensitive files selected", Message = string.Join(", ", sensitive) + "\nUploading secrets to publicly accessible folders can expose credentials. Check the mapped destinations carefully." };
+            var confirmSensitive = new CheckBox { Content = "I understand these files may contain credentials and authorize uploading them to the selected destination.", Visibility = Visibility.Collapsed };
+            var sensitiveWarning = new InfoBar { IsOpen = false, IsClosable = false, Severity = InfoBarSeverity.Warning,
+                Title = "Sensitive files selected" };
             var detail = new TextBlock { Text = "Choose a target to see the exact destination of every selected file.", TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true, FontFamily = new FontFamily("Consolas") };
             var text = new TextBlock { Text = (projectFiles is not null ? "Only explicitly selected local files will be uploaded, including untracked or generated files. The existing advanced queue and its target remain unchanged.\n" : queueSelection is null ? "" : "Only selected rows will be uploaded. Other queue files and their destination are unchanged.\n") + $"{selection.Context.BranchName} @ {selection.Context.HeadSha[..Math.Min(8, selection.Context.HeadSha.Length)]}\nUploads use the reviewed local files; remote deletion is never part of direct upload. {skipped} deletion(s) excluded. The deployed baseline will not advance.", TextWrapping = TextWrapping.Wrap };
             var warning = new InfoBar { IsOpen = false, IsClosable = false, Severity = InfoBarSeverity.Warning, Title = "Unencrypted FTP", Message = "The selected server uses plain FTP, which does not encrypt credentials or files. Prefer FTPS." };
@@ -178,7 +177,9 @@ public sealed partial class RepositoryWorkspacePage
             {
                 var current = ++generation;
                 reviewed = null;
-                if (sensitive.Length > 0) confirmSensitive.IsChecked = false;
+                confirmSensitive.IsChecked = false;
+                confirmSensitive.Visibility = Visibility.Collapsed;
+                sensitiveWarning.IsOpen = false;
                 UpdateEnabled();
                 if (picker.SelectedItem is not UploadTargetOption option) return;
                 warning.IsOpen = option.Profile.Transport == ServerTransportKind.Ftp;
@@ -193,7 +194,18 @@ public sealed partial class RepositoryWorkspacePage
                     if (closed || current != generation) return;
                     reviewed = prepared;
                     var review = prepared.PreviewReview!;
-                    detail.Text = $"{option.Label}\n{review.UploadCount} upload(s)\n\n" + string.Join("\n", review.Operations.Select(operation => $"{System.IO.Path.GetRelativePath(selection.Context.RootPath, operation.LocalPath)}\n  → {operation.RemotePath}"));
+                    var sensitive = review.Operations.Where(operation => operation.Kind == DeploymentOperationKind.Upload)
+                        .Select(operation => System.IO.Path.GetRelativePath(selection.Context.RootPath, operation.LocalPath))
+                        .Where(ProjectFileBrowser.IsSensitivePath).ToArray();
+                    confirmSensitive.Visibility = sensitive.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+                    sensitiveWarning.IsOpen = sensitive.Length > 0;
+                    sensitiveWarning.Message = string.Join(", ", sensitive) + "\nUploading secrets to publicly accessible folders can expose credentials. Check the mapped destinations carefully.";
+                    dialog.PrimaryButtonText = review.UploadCount == 0 && review.SkipCount > 0 ? "Record skipped files" : "Upload";
+                    detail.Text = $"{option.Label}\n{review.UploadCount} upload(s), {review.SkipCount} skipped\n" +
+                        (review.UploadCount == 0 ? "No files will be transferred. A skipped-file report will be saved.\n" : "") + "\n" +
+                        string.Join("\n", review.Operations.Select(operation => operation.Kind == DeploymentOperationKind.Skip
+                            ? $"SKIP {System.IO.Path.GetRelativePath(selection.Context.RootPath, operation.LocalPath)}\n  {operation.SkipReason}"
+                            : $"UPLOAD {System.IO.Path.GetRelativePath(selection.Context.RootPath, operation.LocalPath)}\n  → {operation.RemotePath}"));
                     UpdateEnabled();
                 }
                 catch (Exception ex) { if (!closed && current == generation) detail.Text = ex.Message; }
@@ -217,6 +229,12 @@ public sealed partial class RepositoryWorkspacePage
                 NavigateToSection(WorkspaceSection.DeployQueue);
                 await ExecuteReviewedUploadAsync(sensitiveConfirmed: confirmSensitive.IsChecked == true);
                 if (_deployment.LastResult?.Succeeded == true) _deployment.Queue.Clear();
+                else if (_deployment.LastResult is { } result)
+                {
+                    var sent = result.Items.Where(item => item.Operation.Kind == DeploymentOperationKind.Upload && item.Status == DeploymentItemStatus.Succeeded)
+                        .Select(item => item.Operation.LocalPath).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                    foreach (var item in _deployment.Queue.Items.Where(item => sent.Contains(item.LocalPath)).ToArray()) _deployment.Queue.Remove(item);
+                }
             }
             else
             {

@@ -43,4 +43,19 @@ public sealed class DeploymentReviewConfirmationTests
         Assert.Equal("Deploy", confirmation.PrimaryActionText);
         Assert.DoesNotContain("Remote paths that will be deleted", confirmation.Detail);
     }
+    [Fact]
+    public void From_skip_only_review_records_report_without_destructive_action()
+    {
+        var profile = new ServerProfile("target", "Target", "example.test", 22, "user", "/", ServerAuthenticationMode.SshKey, "key");
+        var plan = new DeploymentPlan([new(DeploymentOperationKind.Skip, "docs/readme.md", "", "No destination folder mapping for: docs/readme.md"),
+            new(DeploymentOperationKind.Delete, "public/old.js", "/public_html/old.js")], true);
+        var review = DeploymentReviewSnapshot.From(profile, plan);
+        Assert.Equal(0, review.DeleteCount);
+        Assert.Single(review.DeferredDeletePaths);
+        var prompt = DeploymentReviewConfirmation.From(review);
+        Assert.Equal("Record skipped files", prompt.PrimaryActionText);
+        Assert.False(prompt.IsDestructive);
+        Assert.Contains("docs/readme.md", prompt.Detail);
+        Assert.Contains("deferred", prompt.Detail);
+    }
 }

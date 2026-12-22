@@ -44,7 +44,7 @@ public sealed class DeploymentPlanner
                 : Path.GetFullPath(Path.Combine(normalizedRepositoryRoot, item.LocalPath));
             var relativePath = Path.GetRelativePath(normalizedRepositoryRoot, normalizedLocalPath);
 
-            if (IsOutsideRepository(relativePath))
+            if (relativePath == "." || IsOutsideRepository(relativePath))
             {
                 throw new InvalidOperationException(
                     $"Deployment path must remain inside the repository root: {item.LocalPath}");
@@ -78,20 +78,26 @@ public sealed class DeploymentPlanner
         // Validate every local path with the existing containment planner, then apply the chosen mapping.
         var queued = items.ToArray();
         var unmapped = Plan(root, profile.RemoteRoot, queued.Select(item=>item with { RemotePath = null }), dryRun);
-        var mapped = new List<DeploymentQueueItem>();
+        var mapped = new List<DeploymentOperation>();
         var destinations = new HashSet<string>(StringComparer.Ordinal);
         for (var i=0;i<queued.Length;i++)
         {
             var relative = Path.GetRelativePath(root, unmapped.Operations[i].LocalPath);
-            var destination = DeploymentPathMappings.Resolve(rules, relative);
+            var destination = DeploymentPathMappings.TryResolve(rules, relative);
             if (!string.IsNullOrWhiteSpace(queued[i].RemotePath) &&
                 !string.Equals(queued[i].RemotePath, destination, StringComparison.Ordinal))
                 throw new InvalidOperationException("Explicit remote path conflicts with the configured folder mapping.");
+            if (destination is null)
+            {
+                mapped.Add(new DeploymentOperation(DeploymentOperationKind.Skip, unmapped.Operations[i].LocalPath, string.Empty,
+                    "No destination folder mapping for: " + relative.Replace('\\', '/')));
+                continue;
+            }
             if (!destinations.Add(destination))
                 throw new InvalidOperationException($"Multiple local operations map to the same remote file: {destination}");
-            mapped.Add(queued[i] with { RemotePath = destination });
+            mapped.Add(unmapped.Operations[i] with { RemotePath = ValidateExplicitRemotePath(NormalizeRemoteRoot(profile.RemoteRoot), destination) });
         }
-        return Plan(root, profile.RemoteRoot, mapped, dryRun);
+        return new DeploymentPlan(mapped, dryRun);
     }
 
     private static string MapRemotePath(string normalizedRemoteRoot, string relativePath)

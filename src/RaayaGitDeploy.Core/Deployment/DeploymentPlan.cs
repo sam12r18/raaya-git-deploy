@@ -10,7 +10,8 @@ public enum DeploymentOperationKind
 public sealed record DeploymentOperation(
     DeploymentOperationKind Kind,
     string LocalPath,
-    string RemotePath);
+    string RemotePath,
+    string? SkipReason = null);
 
 public sealed record DeploymentPlan(
     IReadOnlyList<DeploymentOperation> Operations,

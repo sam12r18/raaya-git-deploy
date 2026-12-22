@@ -38,9 +38,15 @@ public static class DeploymentPathMappings
             .ThenBy(rule=>rule.LocalPrefix,StringComparer.OrdinalIgnoreCase).ToArray();
     }
 
-    public static string Resolve(IReadOnlyList<DeploymentPathMapping> rules, string relativePath)
+    public static string Resolve(IReadOnlyList<DeploymentPathMapping> rules, string relativePath) =>
+        TryResolve(rules, relativePath) ?? throw new InvalidOperationException($"No destination folder mapping for: {relativePath}.");
+
+    /// <summary>Only a valid path without a matching rule returns null. Protected paths and invalid rules remain errors.</summary>
+    public static string? TryResolve(IReadOnlyList<DeploymentPathMapping> rules, string relativePath)
     {
         var path = relativePath.Replace('\\','/');
+        if (path.StartsWith('/') || path.Contains(':') || path.Split('/').Any(part => part is "" or "." or ".." || part.Any(char.IsControl)))
+            throw new InvalidOperationException($"Invalid repository-relative mapping path: {path}");
         if (path.Split('/').Any(part => part.Equals(".git",StringComparison.OrdinalIgnoreCase) ||
             part.Equals(".env",StringComparison.OrdinalIgnoreCase) || part.StartsWith(".env.",StringComparison.OrdinalIgnoreCase)))
             throw new InvalidOperationException($"Protected local path cannot be deployed through a folder mapping: {path}");
@@ -51,7 +57,7 @@ public static class DeploymentPathMappings
             if (string.IsNullOrEmpty(remainder)) continue;
             return rule.RemoteDirectory.TrimEnd('/') + "/" + remainder;
         }
-        throw new InvalidOperationException($"No destination folder mapping for: {path}. Add a mapping or remove this path from the queue.");
+        return null;
     }
 
     public static string RemoteDirectory(string input)
