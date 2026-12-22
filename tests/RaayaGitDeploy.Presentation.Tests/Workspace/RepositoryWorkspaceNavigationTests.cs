@@ -20,6 +20,7 @@ public sealed class RepositoryWorkspaceNavigationTests
     [InlineData(WorkspaceSection.DeployQueue)]
     [InlineData(WorkspaceSection.Servers)]
     [InlineData(WorkspaceSection.History)]
+    [InlineData(WorkspaceSection.ProjectFiles)]
     public async Task SelectSection_PreservesRepositoryContext(WorkspaceSection section)
     {
         var viewModel = new RepositoryWorkspaceViewModel(new StubGitRepositoryService());

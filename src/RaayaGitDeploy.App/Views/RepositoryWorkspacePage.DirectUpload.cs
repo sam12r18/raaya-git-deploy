@@ -127,7 +127,7 @@ public sealed partial class RepositoryWorkspacePage
         public string Label => $"{Profile.DisplayName} • {Profile.Transport} • {Profile.Host}:{Profile.Port} • {Profile.RemoteRoot}";
     }
 
-    private async Task DirectUploadAsync(Func<Task<HistoryDeploymentPreview>> readSelection, IReadOnlyList<DeploymentQueueItem>? queueSelection = null, long queueVersion = -1)
+    private async Task DirectUploadAsync(Func<Task<HistoryDeploymentPreview>> readSelection, IReadOnlyList<DeploymentQueueItem>? queueSelection = null, long queueVersion = -1, IReadOnlyList<string>? projectFiles = null)
     {
         if (_deployClickInProgress || !TryBeginGitMutation("Preparing direct upload...")) return;
         _deployClickInProgress = true;
@@ -143,31 +143,40 @@ public sealed partial class RepositoryWorkspacePage
                 ItemsSource = _deployment.Servers.Profiles.Select(profile => new UploadTargetOption(profile)).ToArray(),
                 DisplayMemberPath = nameof(UploadTargetOption.Label), HorizontalAlignment = HorizontalAlignment.Stretch
             };
-            var replace = new CheckBox { Content = "Replace the existing advanced queue", Visibility = queueSelection is null && _deployment.Queue.Items.Count > 0 ? Visibility.Visible : Visibility.Collapsed };
+            var replace = new CheckBox { Content = "Replace the existing advanced queue", Visibility = queueSelection is null && projectFiles is null && _deployment.Queue.Items.Count > 0 ? Visibility.Visible : Visibility.Collapsed };
             var remove = new CheckBox { Content = "Remove successfully uploaded selected rows from the queue", IsChecked = false, Visibility = queueSelection is not null ? Visibility.Visible : Visibility.Collapsed };
+            var sensitive = projectFiles?.Where(ProjectFileBrowser.IsSensitivePath).ToArray() ?? Array.Empty<string>();
+            var confirmSensitive = new CheckBox { Content = "I understand these files may contain credentials and authorize uploading them to the selected destination.", Visibility = sensitive.Length > 0 ? Visibility.Visible : Visibility.Collapsed };
+            var sensitiveWarning = new InfoBar { IsOpen = sensitive.Length > 0, IsClosable = false, Severity = InfoBarSeverity.Warning,
+                Title = "Sensitive files selected", Message = string.Join(", ", sensitive) + "\nUploading secrets to publicly accessible folders can expose credentials. Check the mapped destinations carefully." };
             var detail = new TextBlock { Text = "Choose a target to see the exact destination of every selected file.", TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true, FontFamily = new FontFamily("Consolas") };
-            var text = new TextBlock { Text = (queueSelection is null ? "" : "Only selected rows will be uploaded. Other queue files and their destination are unchanged.\n") + $"{selection.Context.BranchName} @ {selection.Context.HeadSha[..Math.Min(8, selection.Context.HeadSha.Length)]}\nUploads use the reviewed local files; remote deletion is never part of direct upload. {skipped} deletion(s) excluded. The deployed baseline will not advance.", TextWrapping = TextWrapping.Wrap };
+            var text = new TextBlock { Text = (projectFiles is not null ? "Only explicitly selected local files will be uploaded, including untracked or generated files. The existing advanced queue and its target remain unchanged.\n" : queueSelection is null ? "" : "Only selected rows will be uploaded. Other queue files and their destination are unchanged.\n") + $"{selection.Context.BranchName} @ {selection.Context.HeadSha[..Math.Min(8, selection.Context.HeadSha.Length)]}\nUploads use the reviewed local files; remote deletion is never part of direct upload. {skipped} deletion(s) excluded. The deployed baseline will not advance.", TextWrapping = TextWrapping.Wrap };
             var warning = new InfoBar { IsOpen = false, IsClosable = false, Severity = InfoBarSeverity.Warning, Title = "Unencrypted FTP", Message = "The selected server uses plain FTP, which does not encrypt credentials or files. Prefer FTPS." };
             var content = new StackPanel { Spacing = 8 };
-            content.Children.Add(picker); content.Children.Add(text); content.Children.Add(replace); content.Children.Add(remove); content.Children.Add(warning);
+            content.Children.Add(picker); content.Children.Add(text); content.Children.Add(replace); content.Children.Add(remove); content.Children.Add(warning); content.Children.Add(sensitiveWarning); content.Children.Add(confirmSensitive);
             content.Children.Add(new ScrollViewer { MaxHeight = 340, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = detail });
             var dialog = new ContentDialog { XamlRoot = XamlRoot, Title = "Upload selected files", Content = content,
                 PrimaryButtonText = "Upload", CloseButtonText = "Cancel", DefaultButton = ContentDialogButton.Close, IsPrimaryButtonEnabled = false };
             DeploymentWorkspaceViewModel? reviewed = null;
             var generation = 0;
             var closed = false;
-            void UpdateEnabled() => dialog.IsPrimaryButtonEnabled = !closed && reviewed?.CanDeploy == true && (replace.Visibility != Visibility.Visible || replace.IsChecked == true);
+            void UpdateEnabled() => dialog.IsPrimaryButtonEnabled = !closed && reviewed?.CanDeploy == true && (replace.Visibility != Visibility.Visible || replace.IsChecked == true) && (confirmSensitive.Visibility != Visibility.Visible || confirmSensitive.IsChecked == true);
             replace.Checked += (_, _) => UpdateEnabled(); replace.Unchecked += (_, _) => UpdateEnabled();
+            confirmSensitive.Checked += (_, _) => UpdateEnabled(); confirmSensitive.Unchecked += (_, _) => UpdateEnabled();
             picker.SelectionChanged += async (_, _) =>
             {
                 var current = ++generation;
-                reviewed = null; UpdateEnabled();
+                reviewed = null;
+                if (sensitive.Length > 0) confirmSensitive.IsChecked = false;
+                UpdateEnabled();
                 if (picker.SelectedItem is not UploadTargetOption option) return;
                 warning.IsOpen = option.Profile.Transport == ServerTransportKind.Ftp;
                 detail.Text = "Reviewing exact remote paths...";
                 try
                 {
-                    var prepared = queueSelection is null
+                    var prepared = projectFiles is not null
+                        ? await _deployment.PrepareProjectFilesUploadAsync(selection.Context.RootPath, projectFiles, option.Profile, CancellationToken.None)
+                        : queueSelection is null
                         ? await _deployment.PrepareDirectUploadAsync(selection, option.Profile, CancellationToken.None)
                         : await _deployment.PrepareSelectedQueueUploadAsync(selection.Context, queueSelection, option.Profile, queueVersion, CancellationToken.None);
                     if (closed || current != generation) return;
@@ -183,7 +192,13 @@ public sealed partial class RepositoryWorkspacePage
             if (answer != ContentDialogResult.Primary || reviewed is null || picker.SelectedItem is not UploadTargetOption chosen) return;
             if (ViewModel.GetHistoryContext() != selection.Context) throw new InvalidOperationException("Repository changed. Review again.");
             if (!ReferenceEquals(reviewed.Servers.SelectedProfile, chosen.Profile)) throw new InvalidOperationException("Target changed. Review again.");
-            if (queueSelection is null)
+            if (projectFiles is not null)
+            {
+                NavigateToSection(WorkspaceSection.DeployQueue);
+                await ExecuteReviewedUploadAsync(stop => _deployment.ExecuteProjectFilesUploadAsync(reviewed,
+                    selection.Context.RootPath, confirmSensitive.IsChecked == true, CancellationToken.None, stop));
+            }
+            else if (queueSelection is null)
             {
                 _deployment.AdoptDirectUpload(reviewed, replace.IsChecked == true);
                 ClearBaselineInput();

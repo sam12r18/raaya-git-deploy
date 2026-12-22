@@ -48,7 +48,7 @@ public sealed partial class RepositoryWorkspacePage
         var expanded = _navigationLayout.IsExpanded;
         WorkbenchNavigationShell.Width = expanded ? 220 : 54;
         var visibility = expanded ? Visibility.Visible : Visibility.Collapsed;
-        NavHeaderLabel.Visibility = NavChangesLabel.Visibility = NavServersLabel.Visibility =
+        NavProjectFilesLabel.Visibility = NavHeaderLabel.Visibility = NavChangesLabel.Visibility = NavServersLabel.Visibility =
             NavDeployQueueLabel.Visibility = NavHistoryLabel.Visibility = NavCommitsLabel.Visibility =
             NavTerminalLabel.Visibility = NavCommandsLabel.Visibility = visibility;
         var action = expanded ? "Collapse navigation" : "Expand navigation";

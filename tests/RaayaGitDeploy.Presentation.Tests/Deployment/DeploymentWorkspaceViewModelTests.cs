@@ -432,6 +432,70 @@ public sealed class DeploymentWorkspaceViewModelTests
     }
 
     [Fact]
+    public async Task ProjectFilesUploadAllowsUntrackedBuildOutputsAndHiddenFilesAndPreservesAdvancedQueue()
+    {
+        var root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(Path.Combine(root, "web", "dist"));
+        try
+        {
+            File.WriteAllText(Path.Combine(root, "web", "dist", "app.js"), "output");
+            File.WriteAllText(Path.Combine(root, ".htaccess"), "configuration");
+            File.WriteAllText(Path.Combine(root, ".env"), "SECRET=example");
+            File.WriteAllText(Path.Combine(root, "private.pem"), "example test key");
+            var target = new ServerProfile("target", "Target", "card.example.test", 22, "user", "/", ServerAuthenticationMode.SshKey, "key:target",
+                PathMappings: [new(".", "/core"), new("web/dist", "/public_html/app")]);
+            var other = target with { Id = "other", Host = "other.example.test" };
+            var queue = new DeploymentQueueViewModel();
+            var planner = new DeploymentPlanner();
+            var transport = new FakeTransport();
+            // No Git service at all: local files need not be committed or clean.
+            var servers = new ServersViewModel(new FakeStore(other, target), transport);
+            var sut = new DeploymentWorkspaceViewModel(queue, servers, new DeploymentDryRunViewModel(planner), planner, new DeploymentExecutor(transport), new FakeHistoryStore());
+            await sut.LoadServersAsync(CancellationToken.None);
+            queue.AddGitChanges(root, [new("existing.cs", GitChangeKind.Modified)]);
+            var version = queue.Version;
+            var blocked = await Assert.ThrowsAsync<InvalidOperationException>(() => sut.PrepareProjectFilesUploadAsync(root, [".env"], target, CancellationToken.None));
+            Assert.Contains("Protected local path", blocked.Message);
+            var reviewed = await sut.PrepareProjectFilesUploadAsync(root, [".htaccess", "web/dist/app.js", "private.pem"], target, CancellationToken.None);
+            Assert.All(reviewed.Queue.Items, item => Assert.Equal(DeploymentQueueSource.ManualFile, item.Source));
+            Assert.Equal(new[] { "/core/.htaccess", "/public_html/app/app.js", "/core/private.pem" }, reviewed.PreviewReview!.Operations.Select(operation => operation.RemotePath));
+            Assert.Empty(transport.Uploads);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => sut.ExecuteProjectFilesUploadAsync(reviewed, root, false, CancellationToken.None));
+            Assert.Empty(transport.Uploads);
+            Assert.True((await sut.ExecuteProjectFilesUploadAsync(reviewed, root, true, CancellationToken.None)).Succeeded);
+            Assert.Equal(3, transport.Uploads.Count);
+            Assert.Equal(version, queue.Version);
+            Assert.Equal(other, servers.SelectedProfile);
+            Assert.False(sut.LastBaselineAdvanced);
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public async Task ProjectFileUploadRejectsChangedSnapshotAfterReview()
+    {
+        var root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var file = Path.Combine(root, "output.js");
+            File.WriteAllText(file, "initial");
+            var target = new ServerProfile("target", "Target", "example.test", 22, "user", "/", ServerAuthenticationMode.SshKey, "key:target");
+            var planner = new DeploymentPlanner();
+            var transport = new FakeTransport();
+            var servers = new ServersViewModel(new FakeStore(target), transport);
+            var sut = new DeploymentWorkspaceViewModel(new DeploymentQueueViewModel(), servers, new DeploymentDryRunViewModel(planner),
+                planner, new DeploymentExecutor(transport), new FakeHistoryStore());
+            await sut.LoadServersAsync(CancellationToken.None);
+            var reviewed = await sut.PrepareProjectFilesUploadAsync(root, ["output.js"], target, CancellationToken.None);
+            File.WriteAllText(file, "changed");
+            await Assert.ThrowsAsync<InvalidOperationException>(() => sut.ExecuteProjectFilesUploadAsync(reviewed, root, false, CancellationToken.None));
+            Assert.Empty(transport.Uploads);
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [Fact]
     public async Task HistoryRetryPreservesTheOriginalHeadAndTargetPin()
     {
         var root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));

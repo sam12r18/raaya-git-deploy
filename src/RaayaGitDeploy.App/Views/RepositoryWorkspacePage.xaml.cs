@@ -77,13 +77,15 @@ public sealed partial class RepositoryWorkspacePage : Page
         if (section == WorkspaceSection.Commands) await LoadCommandsAsync();
         if (section is WorkspaceSection.Servers or WorkspaceSection.DeployQueue) await LoadDeploymentAsync();
         if (section == WorkspaceSection.History) await LoadHistoryAsync();
+        if (section == WorkspaceSection.ProjectFiles) LoadProjectFiles();
     }
 
     private void UpdateSectionSurface()
     {
-        ChangesWorkspace.Visibility = CommitsWorkspace.Visibility = TerminalWorkspace.Visibility = CommandsWorkspace.Visibility = DeployQueueWorkspace.Visibility = ServersWorkspace.Visibility = HistoryWorkspace.Visibility = Visibility.Collapsed;
+        ProjectFilesWorkspace.Visibility = ChangesWorkspace.Visibility = CommitsWorkspace.Visibility = TerminalWorkspace.Visibility = CommandsWorkspace.Visibility = DeployQueueWorkspace.Visibility = ServersWorkspace.Visibility = HistoryWorkspace.Visibility = Visibility.Collapsed;
         switch (ViewModel.SelectedSection)
         {
+            case WorkspaceSection.ProjectFiles: ProjectFilesWorkspace.Visibility = Visibility.Visible; break;
             case WorkspaceSection.Changes: ChangesWorkspace.Visibility = Visibility.Visible; break;
             case WorkspaceSection.Commits: CommitsWorkspace.Visibility = Visibility.Visible; break;
             case WorkspaceSection.Terminal: TerminalWorkspace.Visibility = Visibility.Visible; break;
@@ -217,7 +219,7 @@ public sealed partial class RepositoryWorkspacePage : Page
             DeployButton.IsEnabled = false;
             StopDeploymentButton.IsEnabled = true;
             DeployResultText.Text = "Deployment in progress...";
-            var result = execute is null ? await _deployment.ExecuteAsync(ViewModel.RepositoryPath, CancellationToken.None, stop.Token) : await execute(stop.Token);
+            var result = execute is null ? await _deployment.ExecuteAsync(RequiredRepository(), CancellationToken.None, stop.Token) : await execute(stop.Token);
             var failed = result.Items.Count(item => item.Status == DeploymentItemStatus.Failed);
             var blocked = result.Items.Count(item => item.Status == DeploymentItemStatus.Blocked);
             DeployResultText.Text = result.Succeeded ? $"Deployment succeeded ({result.Items.Count} operation(s)). " + (_deployment.LastBaselineAdvanced ? "All pending Git paths were transferred; deployed SHA recorded." : "The deployed baseline was not changed.") : $"{(result.Stopped ? "Deployment stopped" : "Deployment completed")} with {failed} failed and {blocked} blocked operation(s). Open History for details and recovery guidance.";
@@ -625,7 +627,7 @@ public sealed partial class RepositoryWorkspacePage : Page
     private void ChangesList_SelectionChanged(object sender,SelectionChangedEventArgs e){if(!ViewModel.IsBusy&&ChangesList.SelectedItem is ChangedPathRow { IsFolder: false } row && row.Files.FirstOrDefault() is ChangeItemViewModel item)_=ViewModel.LoadDiffAsync(item,CancellationToken.None);}
     private void ReviewStateComboBox_Loaded(object sender,RoutedEventArgs e){if(sender is ComboBox comboBox&&comboBox.DataContext is ChangeItemViewModel item)comboBox.SelectedIndex=(int)item.ReviewState;}
     private void ReviewStateComboBox_SelectionChanged(object sender,SelectionChangedEventArgs e){if(sender is ComboBox comboBox&&comboBox.DataContext is ChangeItemViewModel item&&comboBox.SelectedIndex>=0)item.ReviewState=(ReviewState)comboBox.SelectedIndex;}
-    private void ViewModel_PropertyChanged(object? sender,PropertyChangedEventArgs e){if(e.PropertyName==nameof(RepositoryWorkspaceViewModel.SelectedSection)){UpdateSectionSurface();return;}if(e.PropertyName is nameof(RepositoryWorkspaceViewModel.RepositoryPath) or nameof(RepositoryWorkspaceViewModel.HeadSha) or nameof(RepositoryWorkspaceViewModel.BranchName) or nameof(RepositoryWorkspaceViewModel.HistoryRef)) ResetHistorySelection();if(e.PropertyName==nameof(RepositoryWorkspaceViewModel.RepositoryPath)){_commands.SetRepository(ViewModel.RepositoryPath);ClearBaselineInput();}if(e.PropertyName==nameof(RepositoryWorkspaceViewModel.ErrorMessage))ShowError(ViewModel.ErrorMessage??string.Empty);}
+    private void ViewModel_PropertyChanged(object? sender,PropertyChangedEventArgs e){if(e.PropertyName==nameof(RepositoryWorkspaceViewModel.SelectedSection)){UpdateSectionSurface();return;}if(e.PropertyName is nameof(RepositoryWorkspaceViewModel.RepositoryPath) or nameof(RepositoryWorkspaceViewModel.HeadSha) or nameof(RepositoryWorkspaceViewModel.BranchName) or nameof(RepositoryWorkspaceViewModel.HistoryRef)) ResetHistorySelection();if(e.PropertyName==nameof(RepositoryWorkspaceViewModel.RepositoryPath)){_commands.SetRepository(ViewModel.RepositoryPath);ClearBaselineInput();ResetProjectFiles();if(ViewModel.SelectedSection==WorkspaceSection.ProjectFiles) LoadProjectFiles();}if(e.PropertyName==nameof(RepositoryWorkspaceViewModel.ErrorMessage))ShowError(ViewModel.ErrorMessage??string.Empty);}
     private void ClearBaselineInput()
     {
         if (BaseRefTextBox is null || DeploymentBaselineStatus is null) return;

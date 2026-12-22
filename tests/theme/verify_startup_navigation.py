@@ -10,7 +10,7 @@ page = ET.parse(ROOT / "Views/RepositoryWorkspacePage.xaml").getroot()
 nav = next(e for e in page.iter() if e.get(XAML + "Name") == "WorkbenchNavigation")
 assert nav.tag == UI + "ListView"
 items = list(nav.findall(UI + "ListViewItem"))
-assert [i.get("Tag") for i in items] == ["Changes", "Servers", "DeployQueue", "History", "Commits", "Terminal", "Commands"]
+assert [i.get("Tag") for i in items] == ["ProjectFiles", "Changes", "Servers", "DeployQueue", "History", "Commits", "Terminal", "Commands"]
 for item in items:
     assert item.find(".//" + UI + "SymbolIcon") is not None
     label = item.find(".//" + UI + "TextBlock")
@@ -24,4 +24,4 @@ assert "NavigateToSection(ViewModel.SelectedSection)" in code
 for cs in (ROOT / "Views").glob("RepositoryWorkspacePage*.cs"):
     assert "WorkbenchNavigation.MenuItems" not in cs.read_text()
     assert "WorkbenchNavigation.IsPaneOpen" not in cs.read_text()
-print("All seven explicit sidebar items, expanded startup, navigation wiring and restoration hook verified.")
+print("All eight explicit sidebar items, expanded startup, navigation wiring and restoration hook verified.")

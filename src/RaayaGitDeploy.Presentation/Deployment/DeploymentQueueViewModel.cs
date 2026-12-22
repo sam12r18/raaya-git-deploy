@@ -39,6 +39,14 @@ public sealed class DeploymentQueueViewModel
         Version++;
     }
 
+    internal void AddManualBrowserFiles(string root, IReadOnlyList<string> files)
+    {
+        if (_items.Count != 0 || files.Count == 0) throw new InvalidOperationException("Select regular project files first.");
+        foreach (var file in files.Distinct(StringComparer.OrdinalIgnoreCase))
+            _items.Add(new DeploymentQueueItem(ProjectFileBrowser.ValidateFile(root, file), DeploymentQueueSource.ManualFile));
+        Version++;
+    }
+
     internal void AdoptReviewedUpload(DeploymentQueueViewModel reviewed)
     {
         if (reviewed.HistoryContext is null || reviewed.Items.Count == 0 || reviewed.Items.Any(item => item.Action != DeploymentQueueAction.Upload))

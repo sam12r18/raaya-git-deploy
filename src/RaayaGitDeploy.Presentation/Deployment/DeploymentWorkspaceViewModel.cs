@@ -16,6 +16,9 @@ public sealed class DeploymentWorkspaceViewModel
     private long _previewQueueVersion = -1;
     private ReviewedUploadFiles? _previewFiles;
     private int _executionInProgress;
+    private string? _manualBrowserRoot;
+    private IReadOnlyList<string>? _manualBrowserFiles;
+    private bool _manualBrowserSensitiveApproved;
 
     public DeploymentWorkspaceViewModel(DeploymentQueueViewModel queue, ServersViewModel servers, DeploymentDryRunViewModel dryRun, DeploymentPlanner planner, DeploymentExecutor executor, IDeploymentHistoryStore historyStore, IGitRepositoryService? git = null)
     {
@@ -61,6 +64,55 @@ public sealed class DeploymentWorkspaceViewModel
         if (!direct.CanDeploy || direct.PreviewReview?.DeleteCount != 0)
             throw new InvalidOperationException("This upload selection is incomplete or contains a deletion.");
         return direct;
+    }
+
+    /// <summary>Review explicit filesystem uploads, including ignored and generated files, without requiring Git cleanliness.</summary>
+    public Task<DeploymentWorkspaceViewModel> PrepareProjectFilesUploadAsync(string root, IReadOnlyList<string> selected, ServerProfile target, CancellationToken token)
+    {
+        if (IsExecuting || !Servers.Profiles.Contains(target))
+            throw new InvalidOperationException("Select an available target when no deployment is active.");
+        token.ThrowIfCancellationRequested();
+        var direct = new DeploymentWorkspaceViewModel(new DeploymentQueueViewModel(), Servers.ForReview(target),
+            _dryRun, _planner, _executor, _historyStore, _git);
+        direct._manualBrowserRoot = Path.GetFullPath(root);
+        direct._manualBrowserFiles = selected.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        direct.Queue.AddManualBrowserFiles(direct._manualBrowserRoot, direct._manualBrowserFiles);
+        var errors = new List<string>();
+        foreach (var item in direct.Queue.Items)
+        {
+            try { _planner.Plan(root, target, new[] { item }, dryRun: true); }
+            catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
+            { errors.Add($"{Path.GetRelativePath(root, item.LocalPath)}: {ex.Message}"); }
+        }
+        if (errors.Count != 0)
+            throw new InvalidOperationException("Selected paths cannot be mapped. Cancel and deselect these files or update Targets & mappings.\n" + string.Join("\n", errors));
+        direct.RefreshDryRunPreview(root);
+        if (!direct.CanDeploy || direct.PreviewReview?.DeleteCount != 0)
+            throw new InvalidOperationException("This upload selection is incomplete or stale.");
+        return Task.FromResult(direct);
+    }
+
+    public async Task<DeploymentResult> ExecuteProjectFilesUploadAsync(DeploymentWorkspaceViewModel direct, string repositoryRoot,
+        bool sensitiveConfirmed, CancellationToken token, CancellationToken stopAfterCurrent = default)
+    {
+        if (Interlocked.CompareExchange(ref _executionInProgress, 1, 0) != 0)
+            throw new InvalidOperationException("A deployment is already in progress.");
+        try
+        {
+            if (!direct.CanDeploy || direct._manualBrowserFiles is not { } files || direct._manualBrowserRoot != Path.GetFullPath(repositoryRoot) ||
+                direct.PreviewReview?.DeleteCount != 0 || direct.Servers.SelectedProfile is not { } target || !Servers.Profiles.Contains(target))
+                throw new InvalidOperationException("Project file or target review is stale. Review again.");
+            if (!sensitiveConfirmed && files.Any(ProjectFileBrowser.IsSensitivePath))
+                throw new InvalidOperationException("Explicitly confirm sensitive-file transfer.");
+            direct._manualBrowserSensitiveApproved = sensitiveConfirmed;
+            var result = await direct.ExecuteAsync(repositoryRoot, token, stopAfterCurrent);
+            LastResult = result;
+            LastBaselineAdvanced = false;
+            History = direct.History;
+            InvalidateReview();
+            return result;
+        }
+        finally { Interlocked.Exchange(ref _executionInProgress, 0); }
     }
 
     /// <summary>Review only selected queue rows, keeping original source, queue, and destination intact.</summary>
@@ -308,6 +360,14 @@ public sealed class DeploymentWorkspaceViewModel
             }
             if (!preview.Operations.SequenceEqual(plan.Operations)) throw new InvalidOperationException("Deployment inputs changed after Dry Run. Run Dry Run again and review the updated plan before deploying.");
 
+            if (_manualBrowserFiles is { } manualFiles)
+            {
+                if (_manualBrowserRoot != Path.GetFullPath(repositoryRoot))
+                    throw new InvalidOperationException("The reviewed repository changed.");
+                if (!_manualBrowserSensitiveApproved && manualFiles.Any(ProjectFileBrowser.IsSensitivePath))
+                    throw new InvalidOperationException("Explicitly confirm sensitive-file transfer.");
+                foreach (var file in manualFiles) ProjectFileBrowser.ValidateFile(repositoryRoot, file);
+            }
             IDisposable lease;
             try { lease = (_previewFiles ?? throw new InvalidOperationException("Run Dry Run again.")).AcquireValidated(cancellationToken); }
             catch { InvalidateReview(); throw; }
