@@ -205,6 +205,48 @@ public sealed class DeploymentWorkspaceViewModelTests
         finally { Directory.Delete(root,true); }
     }
 
+    [Fact]
+    public async Task Stopped_full_range_is_recorded_without_advancing_baseline_and_upload_can_be_requeued()
+    {
+        var root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        using var stop = new CancellationTokenSource();
+        try
+        {
+            File.WriteAllText(Path.Combine(root, "a.js"), "one");
+            File.WriteAllText(Path.Combine(root, "b.js"), "two");
+            var profile = new ServerProfile("prod", "Production", "example.test", 22, "user", "/public_html", ServerAuthenticationMode.SshKey, "key:prod");
+            var transport = new FakeTransport { AfterUpload = stop.Cancel };
+            var history = new FakeHistoryStore();
+            var queue = new DeploymentQueueViewModel();
+            var git = new ReviewGitStub(new GitRepositoryContext(root, "main", "target"));
+            var planner = new DeploymentPlanner();
+            var sut = new DeploymentWorkspaceViewModel(queue, new ServersViewModel(new FakeStore(profile), transport),
+                new DeploymentDryRunViewModel(planner), planner, new DeploymentExecutor(transport), history, git);
+            await sut.LoadServersAsync(CancellationToken.None);
+            queue.AddGitChanges(root, [new GitChange("a.js", GitChangeKind.Modified), new GitChange("b.js", GitChangeKind.Modified)]);
+            var required = new DeploymentQueueItem[] { new("a.js", DeploymentQueueSource.GitDetected), new("b.js", DeploymentQueueSource.GitDetected) };
+            await sut.RefreshPendingDryRunAsync(root, new PendingGitRange(root, "main", "base", "target", required), ServerTargetIdentity.Fingerprint(profile), CancellationToken.None);
+
+            var result = await sut.ExecuteAsync(root, CancellationToken.None, stop.Token);
+
+            Assert.True(result.Stopped);
+            Assert.False(result.Succeeded);
+            Assert.Single(transport.Uploads);
+            Assert.False(sut.LastBaselineAdvanced);
+            var record = Assert.Single(await history.LoadAsync(CancellationToken.None));
+            Assert.False(record.Succeeded);
+            Assert.False(record.BaselineAdvanced);
+            Assert.Equal(2, record.Items.Count);
+            Assert.Null(await new DeploymentBaselineService(history).GetLastForTargetAsync(root, profile, CancellationToken.None));
+
+            sut.PrepareRetry(record, root);
+            Assert.EndsWith("b.js", Assert.Single(sut.Queue.Items).LocalPath, StringComparison.Ordinal);
+            Assert.Null(sut.PreviewPlan);
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
     private sealed class ReviewGitStub(GitRepositoryContext context) : IGitRepositoryService
     {
         public GitRepositoryContext Context {get;set;}=context;
@@ -238,10 +280,11 @@ public sealed class DeploymentWorkspaceViewModelTests
 
     private sealed class FakeTransport : IRemoteTransport
     {
+        public Action? AfterUpload { get; init; }
         public List<(string LocalPath, string RemotePath)> Uploads { get; } = [];
         public Task TestConnectionAsync(ServerProfile profile, CancellationToken cancellationToken) => Task.CompletedTask;
         public Task<IReadOnlyList<string>> ListAsync(ServerProfile profile, string remotePath, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<string>>([]);
-        public Task UploadAsync(ServerProfile profile, string localPath, string remotePath, CancellationToken cancellationToken) { Uploads.Add((localPath, remotePath)); return Task.CompletedTask; }
+        public Task UploadAsync(ServerProfile profile, string localPath, string remotePath, CancellationToken cancellationToken) { Uploads.Add((localPath, remotePath)); AfterUpload?.Invoke(); return Task.CompletedTask; }
         public Task DeleteAsync(ServerProfile profile, string remotePath, CancellationToken cancellationToken) => Task.CompletedTask;
     }
 }

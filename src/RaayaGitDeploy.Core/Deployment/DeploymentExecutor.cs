@@ -15,7 +15,7 @@ public sealed record DeploymentItemResult(
     public bool Succeeded => Status == DeploymentItemStatus.Succeeded;
 }
 
-public sealed record DeploymentResult(IReadOnlyList<DeploymentItemResult> Items)
+public sealed record DeploymentResult(IReadOnlyList<DeploymentItemResult> Items, bool Stopped = false)
 {
     public bool Succeeded => Items.All(item => item.Succeeded);
 }
@@ -25,7 +25,8 @@ public sealed class DeploymentExecutor(IRemoteTransport transport)
     public async Task<DeploymentResult> ExecuteAsync(
         ServerProfile profile,
         DeploymentPlan plan,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        CancellationToken stopAfterCurrent = default)
     {
         if (plan.IsDryRun)
             throw new InvalidOperationException("A dry-run deployment plan cannot mutate the remote server.");
@@ -35,9 +36,17 @@ public sealed class DeploymentExecutor(IRemoteTransport transport)
         var deletes = plan.Operations.Where(operation => operation.Kind == DeploymentOperationKind.Delete).ToArray();
         var skips = plan.Operations.Where(operation => operation.Kind == DeploymentOperationKind.Skip).ToArray();
         var uploadFailed = false;
+        var stopped = false;
+        const string stopReason = "Stopped by user before this operation started. Review again before retrying.";
 
         foreach (var operation in uploads)
         {
+            if (stopAfterCurrent.IsCancellationRequested)
+            {
+                stopped = true;
+                results.Add(new(operation, DeploymentItemStatus.Blocked, stopReason));
+                continue;
+            }
             cancellationToken.ThrowIfCancellationRequested();
             try
             {
@@ -61,13 +70,21 @@ public sealed class DeploymentExecutor(IRemoteTransport transport)
         if (uploadFailed)
         {
             foreach (var operation in deletes)
-                results.Add(new(operation, DeploymentItemStatus.Blocked, "Delete blocked because at least one upload failed."));
+                results.Add(new(operation, DeploymentItemStatus.Blocked, stopAfterCurrent.IsCancellationRequested ? stopReason : "Delete blocked because at least one upload failed."));
 
-            return new DeploymentResult(results);
+            if (deletes.Length > 0 && stopAfterCurrent.IsCancellationRequested) stopped = true;
+
+            return new DeploymentResult(results, stopped);
         }
 
         foreach (var operation in deletes)
         {
+            if (stopAfterCurrent.IsCancellationRequested)
+            {
+                stopped = true;
+                results.Add(new(operation, DeploymentItemStatus.Blocked, stopReason));
+                continue;
+            }
             cancellationToken.ThrowIfCancellationRequested();
             try
             {
@@ -84,6 +101,6 @@ public sealed class DeploymentExecutor(IRemoteTransport transport)
             }
         }
 
-        return new DeploymentResult(results);
+        return new DeploymentResult(results, stopped);
     }
 }

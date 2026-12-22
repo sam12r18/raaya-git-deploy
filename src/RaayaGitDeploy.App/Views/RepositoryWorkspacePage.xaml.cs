@@ -24,6 +24,8 @@ public sealed partial class RepositoryWorkspacePage : Page
     private readonly DesktopFtpCredentialStore _ftpCredentials;
     private bool _refreshingServerList;
     private bool _serverFormBusy;
+    private CancellationTokenSource? _stopDeployment;
+    private bool _deployClickInProgress;
 
     public RepositoryWorkspacePage(RepositoryWorkspaceViewModel viewModel, TerminalViewModel terminalViewModel, CommandsViewModel commandsViewModel, DeploymentWorkspaceViewModel deploymentViewModel, RepositoryOpenCoordinator openCoordinator, DesktopFtpCredentialStore ftpCredentials)
     {
@@ -168,24 +170,36 @@ public sealed partial class RepositoryWorkspacePage : Page
     }
     private async void Deploy_Click(object sender, RoutedEventArgs e)
     {
+        if (_deployClickInProgress) return;
+        _deployClickInProgress = true;
         try
         {
-            if (ViewModel.IsBusy || _gitMutationInProgress || _serverFormBusy) throw new InvalidOperationException("Wait for the active Git/server operation.");
+            if (ViewModel.IsBusy || _gitMutationInProgress || _serverFormBusy || _deployment.IsExecuting || _stopDeployment is not null) throw new InvalidOperationException("Wait for the active Git/server/deployment operation.");
             if (string.IsNullOrWhiteSpace(ViewModel.RepositoryPath)) throw new InvalidOperationException("Open a repository first.");
             if (_deployment.PreviewPlan is null) throw new InvalidOperationException("Run Dry Run before deployment.");
             var review = _deployment.PreviewReview ?? throw new InvalidOperationException("Dry Run review is missing or stale. Run Dry Run again before deployment.");
             var dialog = DeploymentConfirmationDialogFactory.Create(XamlRoot, review, _deployment.Servers.SelectedProfile?.Transport == ServerTransportKind.Ftp);
             if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+            using var stop = new CancellationTokenSource();
+            _stopDeployment = stop;
             DeployButton.IsEnabled = false;
+            StopDeploymentButton.IsEnabled = true;
             DeployResultText.Text = "Deployment in progress...";
-            var result = await _deployment.ExecuteAsync(ViewModel.RepositoryPath, CancellationToken.None);
+            var result = await _deployment.ExecuteAsync(ViewModel.RepositoryPath, CancellationToken.None, stop.Token);
             var failed = result.Items.Count(item => item.Status == DeploymentItemStatus.Failed);
             var blocked = result.Items.Count(item => item.Status == DeploymentItemStatus.Blocked);
-            DeployResultText.Text = result.Succeeded ? $"Deployment succeeded ({result.Items.Count} operation(s)). " + (_deployment.LastBaselineAdvanced ? "All pending Git paths were transferred; deployed SHA recorded." : "The deployed baseline was not changed.") : $"Deployment completed with {failed} failed and {blocked} blocked operation(s). Open History for details and recovery guidance.";
+            DeployResultText.Text = result.Succeeded ? $"Deployment succeeded ({result.Items.Count} operation(s)). " + (_deployment.LastBaselineAdvanced ? "All pending Git paths were transferred; deployed SHA recorded." : "The deployed baseline was not changed.") : $"{(result.Stopped ? "Deployment stopped" : "Deployment completed")} with {failed} failed and {blocked} blocked operation(s). Open History for details and recovery guidance.";
             await LoadHistoryAsync();
         }
         catch (Exception ex) { DeployResultText.Text = "Deployment failed before completion. Correct the error and run Dry Run again before retrying."; ShowError(ex.Message); }
-        finally { RefreshDeploymentSurface(); }
+        finally { _stopDeployment = null; _deployClickInProgress = false; StopDeploymentButton.IsEnabled = false; RefreshDeploymentSurface(); }
+    }
+    private void StopDeployment_Click(object sender, RoutedEventArgs e)
+    {
+        if (_stopDeployment is null) return;
+        _stopDeployment.Cancel();
+        StopDeploymentButton.IsEnabled = false;
+        DeployResultText.Text = "Stopping after the current operation. Completed results will be saved; no further operation will start.";
     }
     private async void HistoryRefresh_Click(object sender, RoutedEventArgs e) => await LoadHistoryAsync();
     private void HistoryList_SelectionChanged(object sender, SelectionChangedEventArgs e) { HistoryDetailsList.ItemsSource = (HistoryList.SelectedItem as DeploymentHistoryEntry)?.Items; }

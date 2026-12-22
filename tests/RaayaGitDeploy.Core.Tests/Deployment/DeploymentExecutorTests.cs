@@ -81,6 +81,45 @@ public sealed class DeploymentExecutorTests
         Assert.Equal(["upload:/var/www/app/one.txt"], transport.Calls);
     }
 
+    [Fact]
+    public async Task StopAfterCurrentUpload_RecordsCompletedFileAndBlocksRemainingOperations()
+    {
+        using var stop = new CancellationTokenSource();
+        var transport = new RecordingTransport { CancelAfterFirstUpload = stop };
+        var executor = new DeploymentExecutor(transport);
+        var plan = new DeploymentPlan(
+        [
+            new(DeploymentOperationKind.Upload, "C:/repo/one.txt", "/var/www/app/one.txt"),
+            new(DeploymentOperationKind.Upload, "C:/repo/two.txt", "/var/www/app/two.txt"),
+            new(DeploymentOperationKind.Delete, string.Empty, "/var/www/app/old.txt")
+        ], false);
+
+        var result = await executor.ExecuteAsync(Profile, plan, CancellationToken.None, stop.Token);
+
+        Assert.Equal(["upload:/var/www/app/one.txt"], transport.Calls);
+        Assert.False(result.Succeeded);
+        Assert.True(result.Stopped);
+        Assert.Equal(3, result.Items.Count);
+        Assert.Equal(DeploymentItemStatus.Succeeded, result.Items[0].Status);
+        Assert.Equal(DeploymentItemStatus.Blocked, result.Items[1].Status);
+        Assert.Equal(DeploymentItemStatus.Blocked, result.Items[2].Status);
+    }
+
+    [Fact]
+    public async Task StopBeforeFirstOperation_DoesNotContactServer()
+    {
+        using var stop = new CancellationTokenSource();
+        stop.Cancel();
+        var transport = new RecordingTransport();
+        var plan = new DeploymentPlan([new(DeploymentOperationKind.Upload, "C:/repo/one.txt", "/var/www/app/one.txt")], false);
+        var result = await new DeploymentExecutor(transport).ExecuteAsync(Profile, plan, CancellationToken.None, stop.Token);
+
+        Assert.Empty(transport.Calls);
+        Assert.False(result.Succeeded);
+        Assert.True(result.Stopped);
+        Assert.Equal(DeploymentItemStatus.Blocked, Assert.Single(result.Items).Status);
+    }
+
     private sealed class RecordingTransport : IRemoteTransport
     {
         public List<string> Calls { get; } = [];

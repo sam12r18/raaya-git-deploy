@@ -139,7 +139,7 @@ public sealed class DeploymentWorkspaceViewModel
         LastBaselineAdvanced = false;
     }
 
-    public async Task<DeploymentResult> ExecuteAsync(string repositoryRoot, CancellationToken cancellationToken)
+    public async Task<DeploymentResult> ExecuteAsync(string repositoryRoot, CancellationToken cancellationToken, CancellationToken stopAfterCurrent = default)
     {
         if (Interlocked.CompareExchange(ref _executionInProgress, 1, 0) != 0) throw new InvalidOperationException("A deployment is already in progress.");
         try
@@ -165,7 +165,7 @@ public sealed class DeploymentWorkspaceViewModel
             catch { InvalidateReview(); throw; }
             using var reviewedFilesLease = lease;
             var startedAt = DateTimeOffset.UtcNow;
-            var result = await _executor.ExecuteAsync(profile, plan, cancellationToken);
+            var result = await _executor.ExecuteAsync(profile, plan, cancellationToken, stopAfterCurrent);
             LastResult = result;
             var context = plan.Context;
             var advance = false;
