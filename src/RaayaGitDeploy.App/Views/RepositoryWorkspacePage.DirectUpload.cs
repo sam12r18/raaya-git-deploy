@@ -1,9 +1,11 @@
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using RaayaGitDeploy.Core.Deployment;
 using RaayaGitDeploy.Core.Git;
+using RaayaGitDeploy.Infrastructure.GitCli;
 using RaayaGitDeploy.Presentation.Deployment;
 using RaayaGitDeploy.Presentation.Workspace;
 
@@ -33,7 +35,8 @@ public sealed partial class RepositoryWorkspacePage
         var isHistory = ReferenceEquals(list, CommitFilesList);
         var selected = list.SelectedItems.OfType<ChangedPathRow>().Select(row => (row.Path, row.IsFolder)).ToHashSet();
         var rows = ChangedPathTree.Build(isHistory ? ViewModel.CommitChanges.Cast<object>() : ViewModel.Changes.Cast<object>(),
-            isHistory ? _collapsedHistoryPaths : _collapsedReviewPaths);
+            isHistory ? _collapsedHistoryPaths : _collapsedReviewPaths,
+            isHistory ? ViewModel.HistoryPathKind : null, isHistory ? ViewModel.HistoryPathTooltip : null);
         list.ItemsSource = rows;
         foreach (var row in rows.Where(row => selected.Contains((row.Path, row.IsFolder))))
             list.SelectedItems.Add(row);
@@ -88,17 +91,25 @@ public sealed partial class RepositoryWorkspacePage
 
     private async void DirectCommitsUpload_Click(object sender, RoutedEventArgs args)
     {
-        var commits = CommitsList.SelectedItems.OfType<GitCommitInfo>().Select(commit => new HistoryCommitSelection(commit.Sha)).ToArray();
-        await DirectUploadAsync(() => ViewModel.ReviewHistoryDeploymentAsync(ViewModel.GetHistoryContext(), commits, CancellationToken.None, directUpload: true));
+        var selected=CommitsList.SelectedItems.OfType<GitCommitInfo>().ToArray();
+        if(selected.Length==0||!ViewModel.HistorySelectionMatches(selected)){ShowError("Select commits and wait for their files to load.");return;}
+        var commits=selected.Select(commit=>new HistoryCommitSelection(commit.Sha)).ToArray();
+        await DirectUploadAsync(()=>ViewModel.ReviewHistoryDeploymentAsync(ViewModel.GetHistoryContext(),commits,CancellationToken.None,directUpload:true),
+            publicationCommits:commits.Select(c=>c.Sha).ToArray());
     }
 
     private async void DirectCommitFilesUpload_Click(object sender, RoutedEventArgs args)
     {
-        var paths = ChangedPathTree.SelectFiles<GitChange>(CommitFilesList.SelectedItems.OfType<ChangedPathRow>());
-        var commit = ViewModel.SelectedCommit;
-        if (commit is null || paths.Count == 0 || paths.Any(path => !ViewModel.CommitChanges.Contains(path))) { ShowError("Select changed files or folders from a commit."); return; }
-        await DirectUploadAsync(() => ViewModel.ReviewHistoryDeploymentAsync(ViewModel.GetHistoryContext(),
-            new[] { new HistoryCommitSelection(commit.Sha, paths.Select(path => path.Path).ToArray()) }, CancellationToken.None, directUpload: true));
+        try
+        {
+            if(!ViewModel.HistorySelectionMatches(CommitsList.SelectedItems.OfType<GitCommitInfo>()))
+                throw new InvalidOperationException("Commit selection changed. Select files again.");
+            var paths=ChangedPathTree.SelectFiles<GitChange>(CommitFilesList.SelectedItems.OfType<ChangedPathRow>());
+            var commits=ViewModel.BuildHistoryFileSelections(paths);
+            await DirectUploadAsync(()=>ViewModel.ReviewHistoryDeploymentAsync(ViewModel.GetHistoryContext(),commits,CancellationToken.None,directUpload:true),
+                publicationCommits:commits.Select(c=>c.Sha).ToArray());
+        }
+        catch(Exception ex){ShowError(ex.Message);}
     }
 
     private async void DirectQueueUpload_Click(object sender, RoutedEventArgs args)
@@ -138,7 +149,7 @@ public sealed partial class RepositoryWorkspacePage
         public string Label => $"{Profile.DisplayName} • {Profile.Transport} • {Profile.Host}:{Profile.Port} • {Profile.RemoteRoot}";
     }
 
-    private async Task DirectUploadAsync(Func<Task<HistoryDeploymentPreview>> readSelection, IReadOnlyList<DeploymentQueueItem>? queueSelection = null, long queueVersion = -1, IReadOnlyList<string>? projectFiles = null)
+    private async Task DirectUploadAsync(Func<Task<HistoryDeploymentPreview>> readSelection, IReadOnlyList<DeploymentQueueItem>? queueSelection = null, long queueVersion = -1, IReadOnlyList<string>? projectFiles = null, IReadOnlyList<string>? publicationCommits = null)
     {
         if (_deployClickInProgress || !TryBeginGitMutation("Preparing direct upload...")) return;
         _deployClickInProgress = true;
@@ -159,7 +170,7 @@ public sealed partial class RepositoryWorkspacePage
                 {
                     if(ViewModel.GetHistoryContext()!=selection.Context || !ReferenceEquals(QuickTarget(),bound))
                         throw new InvalidOperationException("Project or destination changed. Review again.");
-                    await ExecuteQuickReviewedAsync(ready,selection.Context.RootPath,bound,false);
+                    await ExecuteQuickReviewedAsync(ready,selection.Context.RootPath,bound,false,publicationCommits??[]);
                     return;
                 }
                 // The normal direct path never approves sensitive files. Fall through to the explicit review.
@@ -237,7 +248,7 @@ public sealed partial class RepositoryWorkspacePage
             if(quick)
             {
                 if(!ReferenceEquals(QuickTarget(),chosen.Profile))throw new InvalidOperationException("Saved destination changed.");
-                await ExecuteQuickReviewedAsync(reviewed,selection.Context.RootPath,chosen.Profile,confirmSensitive.IsChecked==true);
+                await ExecuteQuickReviewedAsync(reviewed,selection.Context.RootPath,chosen.Profile,confirmSensitive.IsChecked==true,publicationCommits??[]);
             }
             else if (projectFiles is not null)
             {
@@ -274,7 +285,7 @@ public sealed partial class RepositoryWorkspacePage
         }
     }
 
-    private async Task ExecuteQuickReviewedAsync(DeploymentWorkspaceViewModel reviewed,string root,ServerProfile bound,bool sensitiveConfirmed)
+    private async Task ExecuteQuickReviewedAsync(DeploymentWorkspaceViewModel reviewed,string root,ServerProfile bound,bool sensitiveConfirmed,IReadOnlyList<string> commits)
     {
         QuickStopButton.Visibility=Visibility.Visible;QuickStopButton.IsEnabled=true;
         try{
@@ -282,13 +293,49 @@ public sealed partial class RepositoryWorkspacePage
             await _projects.InvalidatePublicationsAsync(root,ServerTargetIdentity.Fingerprint(bound),CancellationToken.None);
             _currentProject=(await _projects.LoadAsync(CancellationToken.None)).Single(p=>p.RepositoryPath==root);
             RefreshPublicationBadges();
-            await ExecuteReviewedUploadAsync((stop,progress)=>_deployment.ExecuteQuickDirectUploadAsync(reviewed,root,sensitiveConfirmed,
+            var result=await ExecuteReviewedUploadAsync((stop,progress)=>_deployment.ExecuteQuickDirectUploadAsync(reviewed,root,sensitiveConfirmed,
                 CancellationToken.None,stop,progress),review:reviewed.PreviewReview,target:bound);
-            if(_deployment.LastResult is { } result)
+            _stopDeployment=null;
+            QuickStopButton.IsEnabled=false;QuickStopButton.Visibility=Visibility.Collapsed;
+            StopDeploymentButton.IsEnabled=false;
+            var failed=result.Items.Count(x=>x.Status==DeploymentItemStatus.Failed||x.Status==DeploymentItemStatus.Blocked);
+            var outcome=$"{result.UploadedCount} uploaded • {result.SkippedCount} skipped • {failed} failed/blocked.";
+            ShowQuickNotice(outcome+" See deployment history for details.",failed>0||result.Stopped);
+            if(result.UploadedCount==0||result.Stopped||commits.Count==0)return;
+            var verifying=true;
+            try
             {
-                var failed=result.Items.Count(x=>x.Status==DeploymentItemStatus.Failed||x.Status==DeploymentItemStatus.Blocked);
-                ShowQuickNotice($"{result.UploadedCount} uploaded • {result.SkippedCount} skipped • {failed} failed/blocked. See deployment history for details.",failed>0||result.Stopped);
+                QuickOperationProgress.Visibility=Visibility.Visible;
+                QuickOperationProgress.IsIndeterminate=true;
+                HistorySyncStatus.Text="Verifying publication on the saved host…";
+                var progress=new Progress<(int Completed,int Total)>(p=>{
+                    if(!verifying||!_gitMutationInProgress)return;
+                    QuickOperationProgress.IsIndeterminate=false;
+                    QuickOperationProgress.Maximum=Math.Max(1,p.Total);
+                    QuickOperationProgress.Value=Math.Min(p.Completed,Math.Max(1,p.Total));
+                });
+                var service=((App)Application.Current).Services.GetRequiredService<DesktopCommitPublicationService>();
+                var checks=await service.VerifyAfterUploadAsync(root,commits,bound,result,_projects,CancellationToken.None,progress);
+                if(ViewModel.RepositoryPath==root&&QuickTarget() is {} current&&
+                    ServerTargetIdentity.Fingerprint(current)==ServerTargetIdentity.Fingerprint(bound))
+                {
+                    _currentProject=(await _projects.LoadAsync(CancellationToken.None)).Single(p=>p.RepositoryPath==root);
+                    RefreshPublicationBadges();
+                }
+                var published=checks.Count(c=>c.Result.State==CommitPublicationState.Published);
+                var partial=checks.Count(c=>c.Result.State==CommitPublicationState.Partial);
+                var unknown=checks.Count(c=>c.Result.State==CommitPublicationState.Unknown);
+                var notPublished=checks.Count(c=>c.Result.State==CommitPublicationState.NotPublished);
+                HistorySyncStatus.Text="Publication check completed.";
+                ShowQuickNotice($"{outcome} Host check: {published} published, {partial} partial, {notPublished} not published, {unknown} unknown.",
+                    failed>0||published!=checks.Count);
             }
+            catch(Exception)
+            {
+                HistorySyncStatus.Text="Publication check unavailable.";
+                ShowQuickNotice(outcome+" Transfer result saved; publication check unavailable. Click the badge to retry.",true);
+            }
+            finally{verifying=false;}
         }finally{QuickStopButton.Visibility=Visibility.Collapsed;}
     }
 }

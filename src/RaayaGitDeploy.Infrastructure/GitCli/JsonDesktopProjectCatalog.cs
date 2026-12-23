@@ -47,12 +47,17 @@ public sealed class JsonDesktopProjectCatalog(string storagePath)
         {BranchName=branch,Ahead=ahead,Behind=behind},ct);
 
     public Task RecordPublicationAsync(string path,string commit,CommitPublicationResult result,CancellationToken ct) =>
+        RecordPublicationsAsync(path,[new(commit,result)],ct);
+
+    public Task RecordPublicationsAsync(string path,IReadOnlyList<DesktopCommitPublication> results,CancellationToken ct) =>
         UpdateAsync(path,existing=>{
-            if(existing is null||existing.TargetFingerprint!=result.TargetFingerprint)
+            if(existing is null||results.Any(p=>p.Result.TargetFingerprint!=existing.TargetFingerprint))
                 throw new InvalidOperationException("The saved project destination changed during comparison.");
-            if(commit.Length is not (40 or 64)||!commit.All(Uri.IsHexDigit))throw new ArgumentException("Expected an exact commit SHA.");
-            return existing with{Publications=new[]{new DesktopCommitPublication(commit,result)}
-                .Concat((existing.Publications??[]).Where(p=>p.CommitSha!=commit||p.Result.TargetFingerprint!=result.TargetFingerprint))
+            if(results.Any(p=>p.CommitSha.Length is not (40 or 64)||!p.CommitSha.All(Uri.IsHexDigit)))
+                throw new ArgumentException("Expected an exact commit SHA.");
+            var keys=results.Select(p=>(p.CommitSha,p.Result.TargetFingerprint)).ToHashSet();
+            return existing with{Publications=results
+                .Concat((existing.Publications??[]).Where(p=>!keys.Contains((p.CommitSha,p.Result.TargetFingerprint))))
                 .Take(100).ToArray()};
         },ct);
 

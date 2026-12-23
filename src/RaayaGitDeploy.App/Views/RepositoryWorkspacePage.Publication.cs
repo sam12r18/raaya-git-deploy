@@ -43,6 +43,7 @@ public sealed partial class RepositoryWorkspacePage
             CommitPublicationState.NotPublished=>"Not published",
             _=>"Unknown"
         };
+        ApplyPublicationBadgeStyle(button,result?.State??CommitPublicationState.Unknown);
         button.IsEnabled=target is not null&&!HistorySelectionBusy&&!_deployClickInProgress;
         ToolTipService.SetToolTip(button,result is null?"Compare exact committed files with the saved host (read-only)."
             :$"Last check: {result.CheckedAt.ToLocalTime():g}. Matched {result.Matched}, different {result.Different}, skipped {result.Skipped}, uncertain {result.Uncertain}. Click to recheck.");

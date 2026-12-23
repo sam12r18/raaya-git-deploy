@@ -78,6 +78,59 @@ public sealed class DesktopCommitPublicationService(IGitRepositoryService git,IR
         return new(state,matched,different,skipped,uncertain,fingerprint,DateTimeOffset.UtcNow);
     }
 
+    /// <summary>Recheck selected commits after an actual upload. Persist evidence for the same bound host only.</summary>
+    public async Task<IReadOnlyList<DesktopCommitPublication>> VerifyAfterUploadAsync(string repository,
+        IReadOnlyList<string> commits,ServerProfile profile,DeploymentResult transfer,JsonDesktopProjectCatalog catalog,
+        CancellationToken ct,IProgress<(int Completed,int Total)>? progress=null)
+    {
+        if(transfer.Stopped||transfer.UploadedCount==0||commits.Count==0)return [];
+        var selected=commits.Distinct(StringComparer.OrdinalIgnoreCase).Take(100).ToArray();
+        if(selected.Any(sha=>sha.Length is not (40 or 64)||!sha.All(Uri.IsHexDigit)))
+            throw new ArgumentException("Expected exact commit SHAs.");
+        var root=Path.TrimEndingDirectorySeparator(Path.GetFullPath(repository));
+        var project=(await catalog.LoadAsync(ct).ConfigureAwait(false)).SingleOrDefault(p=>string.Equals(p.RepositoryPath,root,
+            OperatingSystem.IsWindows()?StringComparison.OrdinalIgnoreCase:StringComparison.Ordinal));
+        var fingerprint=ServerTargetIdentity.Fingerprint(profile);
+        if(project?.ResolveTarget([profile]) is null)
+            throw new InvalidOperationException("The saved project destination changed before verification.");
+        var verifier=new DesktopCommitPublicationService(git,new BatchReader(remote));
+        var results=new List<DesktopCommitPublication>(selected.Length);
+        foreach(var sha in selected)
+        {
+            ct.ThrowIfCancellationRequested();
+            CommitPublicationResult result;
+            try {result=await verifier.CompareAsync(root,sha,profile,ct).ConfigureAwait(false);}
+            catch(OperationCanceledException) when(ct.IsCancellationRequested){throw;}
+            catch {result=new(CommitPublicationState.Unknown,0,0,0,1,fingerprint,DateTimeOffset.UtcNow);}
+            results.Add(new(sha,result));
+            progress?.Report((results.Count,selected.Length));
+        }
+        await catalog.RecordPublicationsAsync(root,results,ct).ConfigureAwait(false);
+        return results;
+    }
+
+    // One bounded, request-local snapshot for overlapping paths across the selected commits.
+    private sealed class BatchReader(IRemoteBlobReader source):IRemoteBlobReader
+    {
+        private readonly Dictionary<(string Path,long Size),RemoteBlobRead> _reads=new();
+        private long _reserved;
+        public async Task<RemoteBlobRead> ReadBlobAsync(ServerProfile profile,string path,long expectedSize,CancellationToken ct)
+        {
+            if(_reads.TryGetValue((path,expectedSize),out var cached))return cached;
+            if(_reads.Count>=1000||expectedSize<0||expectedSize>BoundedRemoteBlob.MaxBytes||_reserved+expectedSize+1>MaxBatchBytes)
+                return new(RemoteBlobReadKind.Unknown,null);
+            _reserved+=expectedSize+1;
+            RemoteBlobRead result;
+            try{result=await source.ReadBlobAsync(profile,path,expectedSize,ct).ConfigureAwait(false);}
+            catch(OperationCanceledException) when(ct.IsCancellationRequested){throw;}
+            catch{result=new(RemoteBlobReadKind.Unknown,null);}
+            if(result.Bytes is {} bytes && bytes.LongLength>expectedSize)
+                result=new(RemoteBlobReadKind.DifferentSize,null);
+            _reads.Add((path,expectedSize),result);
+            return result;
+        }
+    }
+
     private static bool Matches(GitCommitBlobEntry blob,byte[] content)
     {
         if(content.LongLength!=blob.Size)return false;

@@ -4,15 +4,17 @@ namespace RaayaGitDeploy.Presentation.Workspace;
 
 /// <summary>A repository-relative tree containing only the currently reviewed changed files.</summary>
 public sealed record ChangedPathRow(string Path, string Name, int Depth, bool IsFolder, string Kind,
-    IReadOnlyList<object> Files, bool IsExpanded)
+    IReadOnlyList<object> Files, bool IsExpanded, string? HistoryTooltip = null)
 {
+    public string Tooltip => HistoryTooltip ?? Path;
     public string IconGlyph => IsFolder ? "\uE8B7" : "\uE8A5";
     public string Label => new string(' ', Depth * 3) + (IsFolder ? (IsExpanded ? "▾  " : "▸  ") : "    ") + Name;
 }
 
 public static class ChangedPathTree
 {
-    public static IReadOnlyList<ChangedPathRow> Build(IEnumerable<object> changes, IReadOnlySet<string> collapsed)
+    public static IReadOnlyList<ChangedPathRow> Build(IEnumerable<object> changes, IReadOnlySet<string> collapsed,
+        Func<GitChange, string>? historyKind = null, Func<GitChange, string>? historyTooltip = null)
     {
         var entries = changes.Select(change => (Change: change, Path: change switch
         {
@@ -40,8 +42,9 @@ public static class ChangedPathTree
                 }
                 foreach (var file in files)
                 {
-                    var state = file.Change switch { GitChange git => git.Kind.ToString(), ChangeItemViewModel vm => vm.Kind.ToString(), _ => "" };
-                    rows.Add(new(path, group.Name, depth, false, state, new[] { file.Change }, false));
+                    var state = file.Change switch { GitChange git => historyKind?.Invoke(git) ?? git.Kind.ToString(), ChangeItemViewModel vm => vm.Kind.ToString(), _ => "" };
+                    rows.Add(new(path, group.Name, depth, false, state, new[] { file.Change }, false,
+                        file.Change is GitChange history ? historyTooltip?.Invoke(history) : null));
                 }
             }
         }

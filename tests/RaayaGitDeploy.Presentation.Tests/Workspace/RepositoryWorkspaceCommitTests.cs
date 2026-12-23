@@ -64,6 +64,64 @@ public sealed class RepositoryWorkspaceCommitTests
         Assert.Equal("2026-09-17 12:00:00 +00:00", commit.AuthorDateTooltip);
     }
 
+    [Fact]
+    public async Task MultipleCommits_ShowUnionAndPreserveEveryOriginatingChange()
+    {
+        var service = new CommitGitService { Multiple = true };
+        var vm = new RepositoryWorkspaceViewModel(service);
+        var token = TestContext.Current.CancellationToken;
+        await vm.OpenRepositoryAsync(@"I:\Projects\sample", token);
+        var commits = vm.Commits.ToArray();
+        await vm.SelectCommitsAsync(commits, token);
+
+        Assert.Null(vm.SelectedCommit);
+        Assert.False(vm.CanCompareFromSelectedCommit);
+        Assert.True(vm.HistorySelectionMatches(commits.Reverse()));
+        Assert.Equal(new[] { "only-new.php", "only-old.php", "src/App.cs" }, vm.CommitChanges.Select(c => c.Path).Order(StringComparer.Ordinal));
+        var shared = Assert.Single(vm.CommitChanges,c => c.Path == "src/App.cs");
+        Assert.Equal(2, vm.ResolveHistoryChanges(shared.Path).Count);
+        Assert.Equal("2 commits", vm.HistoryPathKind(shared));
+        Assert.Contains(commits[0].ShortSha, vm.HistoryPathTooltip(shared));
+        Assert.Contains(commits[1].ShortSha, vm.HistoryPathTooltip(shared));
+        var rows = ChangedPathTree.Build(vm.CommitChanges.Cast<object>(), new HashSet<string>(), vm.HistoryPathKind, vm.HistoryPathTooltip);
+        Assert.Equal("2 commits", Assert.Single(rows,r => r.Path == shared.Path).Kind);
+        var chosen = ChangedPathTree.SelectFiles<GitChange>(rows.Where(r => r.Path is "src" or "only-old.php"));
+        var selections = vm.BuildHistoryFileSelections(chosen);
+        Assert.Equal(new[] { "src/App.cs" }, selections.Single(s => s.Sha == commits[0].Sha).Paths);
+        Assert.Equal(new[] { "only-old.php", "src/App.cs" }, selections.Single(s => s.Sha == commits[1].Sha).Paths!.Order(StringComparer.Ordinal));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => vm.SelectCommitFileAsync(shared, token));
+        var source = vm.ResolveHistoryChanges(shared.Path).Single(s => s.Commit == commits[1]);
+        await vm.SelectCommitFileAsync(source.Commit, source.Change, token);
+        Assert.Equal(source.Commit.Sha, service.LastDiffSha);
+        Assert.Same(source.Commit, vm.SelectedCommitDiffCommit);
+        Assert.Equal("commit diff", vm.SelectedCommitDiffText);
+    }
+
+    [Fact]
+    public async Task DeselectionAndFailedLoadDiscardOldProvenance()
+    {
+        var service = new CommitGitService { Multiple = true };
+        var vm = new RepositoryWorkspaceViewModel(service);
+        var token = TestContext.Current.CancellationToken;
+        await vm.OpenRepositoryAsync(@"I:\Projects\sample", token);
+        var commits = vm.Commits.ToArray();
+        await vm.SelectCommitsAsync(commits, token);
+        var stale = vm.CommitChanges.Single(c => c.Path == "only-old.php");
+        await vm.SelectCommitsAsync([commits[0]], token);
+        Assert.Same(commits[0], vm.SelectedCommit);
+        Assert.Empty(vm.ResolveHistoryChanges(stale.Path));
+        Assert.Throws<InvalidOperationException>(() => vm.BuildHistoryFileSelections([stale]));
+        Assert.False(vm.HistorySelectionMatches(commits));
+        service.CommitChangesException = new InvalidOperationException("commit files failed");
+        await vm.SelectCommitsAsync(commits, token);
+        Assert.Empty(vm.CommitChanges);
+        Assert.Empty(vm.SelectedHistoryCommits);
+        Assert.Equal("commit files failed", vm.ErrorMessage);
+        await vm.SelectCommitsAsync([], token);
+        Assert.Empty(vm.CommitChanges);
+    }
+
     private sealed class CommitGitService : IGitRepositoryService
     {
         private readonly GitCommitInfo _commit = new(
@@ -74,6 +132,9 @@ public sealed class RepositoryWorkspaceCommitTests
             DateTimeOffset.Parse("2026-09-17T12:00:00+00:00"));
 
         public Exception? CommitChangesException { get; set; }
+        public bool Multiple { get; set; }
+        public string? LastDiffSha { get; private set; }
+        private readonly GitCommitInfo _older = new(new string('b',40),"bbbbbbbb","Earlier commit","Developer",DateTimeOffset.Parse("2026-09-16T12:00:00+00:00"));
 
         public Task<GitRepositoryContext> GetContextAsync(string path, CancellationToken cancellationToken) =>
             Task.FromResult(new GitRepositoryContext(@"I:\Projects\sample", "feature/workbench", _commit.Sha));
@@ -82,16 +143,20 @@ public sealed class RepositoryWorkspaceCommitTests
             Task.FromResult<IReadOnlyList<GitWorkingTreeChange>>([]);
 
         public Task<IReadOnlyList<GitCommitInfo>> GetRecentCommitsAsync(string repositoryPath, int limit, CancellationToken cancellationToken) =>
-            Task.FromResult<IReadOnlyList<GitCommitInfo>>([_commit]);
+            Task.FromResult<IReadOnlyList<GitCommitInfo>>(Multiple ? [_commit, _older] : [_commit]);
 
         public Task<IReadOnlyList<GitChange>> GetCommitChangesAsync(string repositoryPath, string commitSha, CancellationToken cancellationToken)
         {
             if (CommitChangesException is not null) throw CommitChangesException;
-            return Task.FromResult<IReadOnlyList<GitChange>>([new GitChange("src/App.cs", GitChangeKind.Modified)]);
+            return Task.FromResult<IReadOnlyList<GitChange>>(Multiple
+                ? commitSha == _commit.Sha
+                    ? [new GitChange("src/App.cs", GitChangeKind.Modified),new GitChange("only-new.php",GitChangeKind.Added)]
+                    : [new GitChange("src/App.cs", GitChangeKind.Added),new GitChange("only-old.php",GitChangeKind.Modified)]
+                : [new GitChange("src/App.cs", GitChangeKind.Modified)]);
         }
 
-        public Task<string> GetCommitFileDiffAsync(string repositoryPath, string commitSha, string repositoryRelativePath, CancellationToken cancellationToken) =>
-            Task.FromResult("commit diff");
+        public Task<string> GetCommitFileDiffAsync(string repositoryPath, string commitSha, string repositoryRelativePath, CancellationToken cancellationToken)
+        { LastDiffSha = commitSha; return Task.FromResult("commit diff"); }
 
         public Task<IReadOnlyList<GitChange>> GetChangesSinceAsync(string repositoryPath, GitComparisonRequest request, CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<GitChange>>([]);

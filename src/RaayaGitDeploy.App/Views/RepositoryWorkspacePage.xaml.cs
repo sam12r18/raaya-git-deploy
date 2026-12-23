@@ -241,7 +241,7 @@ public sealed partial class RepositoryWorkspacePage : Page
         catch (Exception ex) { DeployResultText.Text = "Deployment failed before completion. Correct the error and run Dry Run again before retrying."; ShowError(ex.Message); }
         finally { _stopDeployment = null; _deployClickInProgress = false; StopDeploymentButton.IsEnabled = false; RefreshDeploymentSurface(); }
     }
-    private async Task ExecuteReviewedUploadAsync(Func<CancellationToken, IProgress<DeploymentTransferProgress>, Task<DeploymentResult>>? execute = null, bool sensitiveConfirmed = false, DeploymentReviewSnapshot? review = null, ServerProfile? target = null)
+    private async Task<DeploymentResult> ExecuteReviewedUploadAsync(Func<CancellationToken, IProgress<DeploymentTransferProgress>, Task<DeploymentResult>>? execute = null, bool sensitiveConfirmed = false, DeploymentReviewSnapshot? review = null, ServerProfile? target = null)
     {
             using var stop = new CancellationTokenSource();
             _stopDeployment = stop;
@@ -274,6 +274,7 @@ public sealed partial class RepositoryWorkspacePage : Page
             }
             DeployResultText.Text = report;
             await LoadHistoryAsync();
+            return result;
     }
     private void StopDeployment_Click(object sender, RoutedEventArgs e)
     {

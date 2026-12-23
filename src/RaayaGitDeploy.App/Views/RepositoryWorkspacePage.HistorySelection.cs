@@ -133,10 +133,14 @@ public sealed partial class RepositoryWorkspacePage
     private void UpdateHistoryCounts()
     {
         if (HistoryCommitCount is null || HistoryCommitPathsTitle is null || HistoryFileCount is null || CommitsList is null || CommitFilesList is null) return;
-        var commit = ViewModel.SelectedCommit;
-        HistoryCommitCount.Text = $"{CommitsList.SelectedItems.Count} selected / {ViewModel.Commits.Count} commits";
-        HistoryCommitPathsTitle.Text = commit is null ? "Select a commit" : $"{commit.ShortSha} • {ViewModel.CommitChanges.Count} changed paths";
-        ToolTipService.SetToolTip(HistoryCommitPathsTitle, commit is null ? "" : $"{commit.Subject}\n{commit.Sha}");
+        var selected = CommitsList.SelectedItems.OfType<GitCommitInfo>().ToArray();
+        var loaded = ViewModel.SelectedHistoryCommits;
+        HistoryCommitCount.Text = $"{selected.Length} selected / {ViewModel.Commits.Count} commits";
+        HistoryCommitPathsTitle.Text = selected.Length == 0 ? "Select one or more commits" :
+            !ViewModel.HistorySelectionMatches(selected) ? (ViewModel.IsBusy ? "Loading selected commit paths…" : "Changed paths unavailable; reselect commits") :
+            loaded.Count == 1 ? $"{loaded[0].ShortSha} • {ViewModel.CommitChanges.Count} changed paths" :
+            $"{loaded.Count} commits • {ViewModel.CommitChanges.Count} unique changed paths";
+        ToolTipService.SetToolTip(HistoryCommitPathsTitle, string.Join("\n", loaded.Select(commit => $"{commit.ShortSha} • {commit.Subject}")));
         var count = ChangedPathTree.SelectFiles<GitChange>(CommitFilesList.SelectedItems.OfType<ChangedPathRow>()).Count;
         HistoryFileCount.Text = $"{count} selected";
         RefreshQuickProjectSurface();
@@ -145,22 +149,26 @@ public sealed partial class RepositoryWorkspacePage
     private async void CommitsList_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (HistorySelectionBusy || CommitFilesList is null || HistoryCommitPathsTitle is null) return;
-        var commit = e.AddedItems.OfType<GitCommitInfo>().LastOrDefault() ??
-            CommitsList.SelectedItems.OfType<GitCommitInfo>().LastOrDefault();
-        if (commit is null)
-        {
-            ViewModel.ClearCommitFocus();
-            UpdateHistoryCounts();
-            return;
-        }
-        if (ViewModel.SelectedCommit == commit) { UpdateHistoryCounts(); return; }
-        CommitFilesList.SelectedItems.Clear();
+        var commits = CommitsList.SelectedItems.OfType<GitCommitInfo>().ToArray();
+        if (ViewModel.HistorySelectionMatches(commits)) { UpdateHistoryCounts(); return; }
+        CommitFilesList.SelectedItems.Clear(); // a new commit set changes the provenance of overlapping paths
         CommitsList.IsEnabled = false;
         CommitFilesList.IsEnabled = false;
         _collapsedHistoryPaths.Clear();
-        try { await ViewModel.SelectCommitAsync(commit, CancellationToken.None); }
-        catch (Exception ex) { ShowError(ex.Message); }
-        finally { CommitsList.IsEnabled = true; CommitFilesList.IsEnabled = true; UpdateHistoryCounts(); }
+        try
+        {
+            await ViewModel.SelectCommitsAsync(commits, CancellationToken.None);
+            // Programmatic history resets can occur while the Git read is in flight.
+            if (!ViewModel.HistorySelectionMatches(CommitsList.SelectedItems.OfType<GitCommitInfo>()))
+                ViewModel.ClearCommitFocus();
+        }
+        catch (Exception ex) { ViewModel.ClearCommitFocus(); ShowError(ex.Message); }
+        finally
+        {
+            CommitsList.IsEnabled = true;
+            CommitFilesList.IsEnabled = true;
+            UpdateHistoryCounts();
+        }
     }
 
     private void CommitFilesList_SelectionChanged(object sender, SelectionChangedEventArgs e) => UpdateHistoryCounts();
@@ -175,17 +183,50 @@ public sealed partial class RepositoryWorkspacePage
     private async Task OpenHistoryDiffAsync(ChangedPathRow row)
     {
         if (_historyDiffOpen || HistorySelectionBusy || row.IsFolder ||
-            row.Files.OfType<GitChange>().SingleOrDefault() is not { } file ||
-            ViewModel.SelectedCommit is not { } commit) return;
-        if (!ViewModel.CommitChanges.Contains(file) || !CommitsList.SelectedItems.Contains(commit))
-        { ShowError("Select a file from the currently displayed commit."); return; }
+            row.Files.OfType<GitChange>().SingleOrDefault() is not { } representative) return;
+        if (!ViewModel.HistorySelectionMatches(CommitsList.SelectedItems.OfType<GitCommitInfo>()) ||
+            !ViewModel.CommitChanges.Contains(representative))
+        { ShowError("Select a file from the current commit selection."); return; }
+        var origins = ViewModel.ResolveHistoryChanges(representative.Path);
+        if (origins.Count == 0) { ShowError("The selected file is no longer available."); return; }
         _historyDiffOpen = true;
         CommitsList.IsEnabled = false;
         CommitFilesList.IsEnabled = false;
         try
         {
-            await ViewModel.SelectCommitFileAsync(file, CancellationToken.None);
-            if (ViewModel.SelectedSection != WorkspaceSection.Commits || ViewModel.SelectedCommit != commit || ViewModel.SelectedCommitFile != file || ViewModel.SelectedCommitDiffText is not { } diff)
+            HistoryChangedPathSource source;
+            if (origins.Count == 1) source = origins[0];
+            else
+            {
+                var picker = new ComboBox
+                {
+                    ItemsSource = origins,
+                    DisplayMemberPath = nameof(HistoryChangedPathSource.Label),
+                    PlaceholderText = "Choose the exact commit",
+                    HorizontalAlignment = HorizontalAlignment.Stretch,
+                    MinWidth = 280
+                };
+                var chooser = new ContentDialog
+                {
+                    XamlRoot = XamlRoot,
+                    Title = "This path changed in multiple commits",
+                    Content = picker,
+                    PrimaryButtonText = "View diff",
+                    CloseButtonText = "Cancel",
+                    IsPrimaryButtonEnabled = false
+                };
+                picker.SelectionChanged += (_, _) => chooser.IsPrimaryButtonEnabled = picker.SelectedItem is HistoryChangedPathSource;
+                if (await chooser.ShowAsync() != ContentDialogResult.Primary || picker.SelectedItem is not HistoryChangedPathSource chosen) return;
+                source = chosen;
+            }
+            var commit = source.Commit;
+            var file = source.Change;
+            if (!ViewModel.HistorySelectionMatches(CommitsList.SelectedItems.OfType<GitCommitInfo>()) ||
+                !ViewModel.ResolveHistoryChanges(file.Path).Contains(source))
+            { ShowError("History changed. Select the file again."); return; }
+            await ViewModel.SelectCommitFileAsync(commit, file, CancellationToken.None);
+            if (ViewModel.SelectedSection != WorkspaceSection.Commits || ViewModel.SelectedCommitDiffCommit != commit ||
+                ViewModel.SelectedCommitFile != file || ViewModel.SelectedCommitDiffText is not { } diff)
                 return;
             var scroll = new ScrollViewer
             {
@@ -241,12 +282,12 @@ public sealed partial class RepositoryWorkspacePage
         if (HistorySelectionBusy) return;
         try
         {
-            var commit = ViewModel.SelectedCommit;
+            if (!ViewModel.HistorySelectionMatches(CommitsList.SelectedItems.OfType<GitCommitInfo>()))
+                throw new InvalidOperationException("Wait for the selected commits to load, then select changed files.");
             var files = ChangedPathTree.SelectFiles<GitChange>(CommitFilesList.SelectedItems.OfType<ChangedPathRow>());
-            if (commit is null || !CommitsList.SelectedItems.Contains(commit) || files.Count == 0)
-                throw new InvalidOperationException("Select a commit and one or more of its changed files first.");
+            var selections = ViewModel.BuildHistoryFileSelections(files);
             var draft = CurrentHistoryDraft();
-            draft.AddPaths(commit.Sha, files.Select(file => file.Path));
+            foreach (var selection in selections) draft.AddPaths(selection.Sha, selection.Paths!);
             HistorySelectionStatus.Text = draft.Summary;
             ShowError(string.Empty);
         }

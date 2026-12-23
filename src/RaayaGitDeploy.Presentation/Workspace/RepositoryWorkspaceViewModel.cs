@@ -43,6 +43,12 @@ public partial class RepositoryWorkspaceViewModel : ObservableObject
     public ObservableCollection<GitCommitInfo> Commits { get; } = new();
     public ObservableCollection<string> HistoryRefs { get; } = new() { "HEAD" };
     public ObservableCollection<GitChange> CommitChanges { get; } = new();
+    public IReadOnlyList<GitCommitInfo> SelectedHistoryCommits { get; private set; } = [];
+
+    private readonly Dictionary<string, IReadOnlyList<HistoryChangedPathSource>> _historySources = new(StringComparer.Ordinal);
+    private GitRepositoryContext? _historySelectionContext;
+    private string? _historySelectionRef;
+    public GitCommitInfo? SelectedCommitDiffCommit { get; private set; }
 
     public string RepositoryDisplayPath => string.IsNullOrWhiteSpace(RepositoryPath) ? "No repository selected" : RepositoryPath;
     public string? AbbreviatedHeadSha => string.IsNullOrEmpty(HeadSha) ? null : HeadSha[..Math.Min(8, HeadSha.Length)];
@@ -328,10 +334,92 @@ public partial class RepositoryWorkspaceViewModel : ObservableObject
         }, cancellationToken);
     }
 
-    public async Task SelectCommitAsync(GitCommitInfo commit, CancellationToken cancellationToken = default)
+    public Task SelectCommitAsync(GitCommitInfo commit, CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(commit); var path = GetRequiredRepositoryPath(); ClearCommitSelection(); SelectedCommit = commit;
-        await ExecuteAsync(async () => { var changes = await _repositoryService.GetCommitChangesAsync(path, commit.Sha, cancellationToken); foreach (var change in changes) CommitChanges.Add(change); }, cancellationToken);
+        ArgumentNullException.ThrowIfNull(commit);
+        return SelectCommitsAsync([commit], cancellationToken);
+    }
+
+    /// <summary>Load the full selection atomically; the tree contains one row per exact Git path.</summary>
+    public async Task SelectCommitsAsync(IEnumerable<GitCommitInfo> commits, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(commits);
+        if (IsBusy) return;
+        var requested = commits.Select(commit => commit.Sha).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        ClearCommitSelection();
+        if (requested.Count == 0) return;
+        var context = GetHistoryContext();
+        var reference = HistoryRef;
+        var selected = Commits.Where(commit => requested.Contains(commit.Sha)).DistinctBy(commit => commit.Sha, StringComparer.OrdinalIgnoreCase).ToArray();
+        if (selected.Length != requested.Count)
+            throw new InvalidOperationException("The selected commits are no longer in the displayed history.");
+        await ExecuteAsync(async () =>
+        {
+            var sources = new Dictionary<string, List<HistoryChangedPathSource>>(StringComparer.Ordinal);
+            foreach (var commit in selected)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var changes = await _repositoryService.GetCommitChangesAsync(context.RootPath, commit.Sha, cancellationToken);
+                foreach (var change in changes)
+                {
+                    if (!sources.TryGetValue(change.Path, out var list)) sources.Add(change.Path, list = []);
+                    list.Add(new HistoryChangedPathSource(commit, change));
+                }
+            }
+            cancellationToken.ThrowIfCancellationRequested();
+            if (context != GetHistoryContext() || reference != HistoryRef || selected.Any(commit => !Commits.Contains(commit)))
+                throw new InvalidOperationException("History changed while loading the selected commits. Select them again.");
+
+            _historySelectionContext = context;
+            _historySelectionRef = reference;
+            SelectedHistoryCommits = selected;
+            foreach (var (path, list) in sources) _historySources.Add(path, list.Distinct().ToArray());
+            SelectedCommit = selected.Length == 1 ? selected[0] : null;
+            // Keep the representative for the existing tree only. All operations use provenance below.
+            foreach (var (_, list) in _historySources) CommitChanges.Add(list[0].Change);
+        }, cancellationToken);
+    }
+
+    public bool HistorySelectionMatches(IEnumerable<GitCommitInfo> commits)
+    {
+        var ids = commits.Select(commit => commit.Sha).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return ids.Count == SelectedHistoryCommits.Count &&
+            ids.SetEquals(SelectedHistoryCommits.Select(commit => commit.Sha)) &&
+            (ids.Count == 0 || HistorySnapshotIsCurrent());
+    }
+
+    private bool HistorySnapshotIsCurrent() => _historySelectionContext is not null && RepositoryPath is not null &&
+        _historySelectionContext == GetHistoryContext() && _historySelectionRef == HistoryRef &&
+        SelectedHistoryCommits.All(Commits.Contains);
+
+    public IReadOnlyList<HistoryChangedPathSource> ResolveHistoryChanges(string path) =>
+        HistorySnapshotIsCurrent() && _historySources.TryGetValue(path, out var sources) ? sources : [];
+
+    public string HistoryPathKind(GitChange change)
+    {
+        var sources = ResolveHistoryChanges(change.Path);
+        var count = sources.Select(source => source.Commit.Sha).Distinct(StringComparer.OrdinalIgnoreCase).Count();
+        return count > 1 ? $"{count} commits" : sources.Count > 1 ? "Multiple changes" : change.Kind.ToString();
+    }
+
+    public string HistoryPathTooltip(GitChange change)
+    {
+        var sources = ResolveHistoryChanges(change.Path);
+        return change.Path + (sources.Count == 0 ? "" : Environment.NewLine +
+            string.Join(Environment.NewLine, sources.Select(source => source.Label)));
+    }
+
+    /// <summary>Every selected path contributes its change in every originating commit to the existing HEAD planner.</summary>
+    public IReadOnlyList<HistoryCommitSelection> BuildHistoryFileSelections(IEnumerable<GitChange> files)
+    {
+        if (!HistorySnapshotIsCurrent()) throw new InvalidOperationException("History changed. Select changed paths again.");
+        var selectedFiles = files.Distinct().ToArray();
+        if (selectedFiles.Length == 0 || selectedFiles.Any(file => !CommitChanges.Contains(file)))
+            throw new InvalidOperationException("Select changed files or folders from the current commit selection.");
+        return selectedFiles.SelectMany(file => ResolveHistoryChanges(file.Path))
+            .GroupBy(source => source.Commit.Sha, StringComparer.OrdinalIgnoreCase)
+            .Select(group => new HistoryCommitSelection(group.Key, group.Select(source => source.Change.Path).Distinct(StringComparer.Ordinal).ToArray()))
+            .ToArray();
     }
 
     public Task CompareFromSelectedCommitAsync(CancellationToken cancellationToken = default)
@@ -342,18 +430,32 @@ public partial class RepositoryWorkspaceViewModel : ObservableObject
 
     public async Task SelectCommitFileAsync(GitChange file, CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(file); var path = GetRequiredRepositoryPath(); var commit = SelectedCommit ?? throw new InvalidOperationException("Select a commit before loading its diff.");
-        SelectedCommitFile = null; SelectedCommitDiffText = null;
-        if (!CommitChanges.Contains(file) || !Commits.Contains(commit))
-            throw new InvalidOperationException("Select a changed file of the currently displayed commit.");
-        var reference = HistoryRef;
+        ArgumentNullException.ThrowIfNull(file);
+        ClearCommitDiff();
+        var sources = ResolveHistoryChanges(file.Path);
+        if (!CommitChanges.Contains(file) || sources.Count != 1)
+            throw new InvalidOperationException("Select a changed file and its exact originating commit to load a diff.");
+        await SelectCommitFileAsync(sources[0].Commit, sources[0].Change, cancellationToken);
+    }
+
+    public async Task SelectCommitFileAsync(GitCommitInfo commit, GitChange file, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(commit); ArgumentNullException.ThrowIfNull(file);
+        if (IsBusy) return;
+        ClearCommitDiff();
+        var path = GetRequiredRepositoryPath();
+        var source = new HistoryChangedPathSource(commit, file);
+        if (!ResolveHistoryChanges(file.Path).Contains(source))
+            throw new InvalidOperationException("Select a changed file and its exact originating commit to load a diff.");
+        var selection = SelectedHistoryCommits;
         await ExecuteAsync(async () =>
         {
             var diff = await _repositoryService.GetCommitChangeDiffAsync(path, commit.Sha, file, cancellationToken);
-            if (RepositoryPath != path || SelectedCommit != commit || HistoryRef != reference || !CommitChanges.Contains(file))
+            if (!ReferenceEquals(selection, SelectedHistoryCommits) || !ResolveHistoryChanges(file.Path).Contains(source))
                 throw new InvalidOperationException("The selected commit or file changed while loading the diff.");
             SelectedCommitDiffText = diff;
             SelectedCommitFile = file;
+            SelectedCommitDiffCommit = commit;
         }, cancellationToken);
     }
 
@@ -373,7 +475,17 @@ public partial class RepositoryWorkspaceViewModel : ObservableObject
     }
 
     private void ClearRepositoryState() { _diffTarget = null; PendingRange = null; RepositoryPath = null; BranchName = null; HeadSha = null; BaseRef = null; SelectedDiffText = null; DryRunPlan = null; ClearChanges(); Commits.Clear(); HistoryRefs.Clear(); HistoryRefs.Add("HEAD"); HistoryRef = "HEAD"; ClearCommitSelection(); }
-    private void ClearCommitSelection() { SelectedCommit = null; CommitChanges.Clear(); SelectedCommitFile = null; SelectedCommitDiffText = null; }
+    private void ClearCommitDiff() { SelectedCommitFile = null; SelectedCommitDiffText = null; SelectedCommitDiffCommit = null; }
+    private void ClearCommitSelection()
+    {
+        _historySelectionContext = null;
+        _historySelectionRef = null;
+        SelectedHistoryCommits = [];
+        _historySources.Clear();
+        SelectedCommit = null;
+        ClearCommitDiff();
+        CommitChanges.Clear();
+    }
     private void SetWorkingTreeChanges(IReadOnlyList<GitWorkingTreeChange> changes)
     { var domainChanges = changes.Select(static change => new GitChange(change.Path, change.Kind, change.OriginalPath)).ToArray(); var flagsByPath = changes.ToDictionary(static change => change.Path, static change => (change.IsStaged, change.IsUnstaged), StringComparer.Ordinal); SetChanges(domainChanges, item => flagsByPath.TryGetValue(item.Path, out var flags) ? flags : default); }
 

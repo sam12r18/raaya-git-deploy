@@ -59,6 +59,76 @@ public sealed class DesktopCommitPublicationTests
         }
     }
 
+    [Fact]
+    public async Task SuccessfulUploadRechecksSelectedCommitVersionsAndPersistsDestinationBoundEvidence()
+    {
+        var ct=TestContext.Current.CancellationToken;
+        var folder=Path.Combine(Path.GetTempPath(), $"rgd-post-upload-{Guid.NewGuid():N}");
+        var root=Path.Combine(folder,"repo");Directory.CreateDirectory(root);
+        var runner=new GitProcessRunner();
+        async Task<string> Git(params string[] args)
+        {
+            var result=await runner.RunAsync(root,args,ct);
+            Assert.True(result.ExitCode==0,result.StandardError);return result.StandardOutput.Trim();
+        }
+        try
+        {
+            await Git("init","-b","main");await Git("config","user.name","Test");await Git("config","user.email","test@example.invalid");
+            await File.WriteAllBytesAsync(Path.Combine(root,"x.bin"),[1,2,3],ct);
+            await File.WriteAllBytesAsync(Path.Combine(root,"y.bin"),[4,5,6],ct);
+            await Git("add",".");await Git("commit","-m","first");
+            var first=await Git("rev-parse","HEAD");
+            await File.WriteAllBytesAsync(Path.Combine(root,"x.bin"),[7,8,9],ct);
+            await Git("add","x.bin");await Git("commit","-m","second");
+            var second=await Git("rev-parse","HEAD");
+            var target=new ServerProfile("target","test","example.invalid",21,"user","/home",ServerAuthenticationMode.ExternalCredentialReference,"test",ServerTransportKind.Ftp);
+            var fingerprint=ServerTargetIdentity.Fingerprint(target);
+            var catalog=new JsonDesktopProjectCatalog(Path.Combine(folder,"projects.json"));
+            await catalog.RememberAsync(root,ct);await catalog.BindAsync(root,target,false,ct);
+            var existing=new CommitPublicationResult(CommitPublicationState.Published,1,0,0,0,fingerprint,DateTimeOffset.UtcNow);
+            await catalog.RecordPublicationAsync(root,first,existing,ct);
+            await catalog.InvalidatePublicationsAsync(root,fingerprint,ct);
+            var remote=new FakeReader(new Dictionary<string,RemoteBlobRead>{
+                ["/home/x.bin"]=new(RemoteBlobReadKind.Content,[7,8,9]),
+                ["/home/y.bin"]=new(RemoteBlobReadKind.Content,[4,5,6])
+            });
+            var service=new DesktopCommitPublicationService(new GitRepositoryService(runner),remote);
+            var transfer=new DeploymentResult([new(new(DeploymentOperationKind.Upload,Path.Combine(root,"x.bin"),"/home/x.bin"),DeploymentItemStatus.Succeeded)]);
+            var result=await service.VerifyAfterUploadAsync(root,[first,second,second],target,transfer,catalog,ct);
+            Assert.Equal(2,result.Count);
+            var stored=(await new JsonDesktopProjectCatalog(Path.Combine(folder,"projects.json")).LoadAsync(ct)).Single();
+            Assert.Equal(CommitPublicationState.Partial,stored.PublicationFor(first,target)?.State);
+            Assert.Equal(CommitPublicationState.Published,stored.PublicationFor(second,target)?.State);
+            Assert.Equal(2,remote.Paths.Count);
+            Assert.Null(stored.PublicationFor(second,target with{RemoteRoot="/other"}));
+            Assert.Empty(await service.VerifyAfterUploadAsync(root,[second],target,transfer with{Stopped=true},catalog,ct));
+            Assert.Equal(2,remote.Paths.Count);
+        }
+        finally
+        {
+            foreach(var file in Directory.EnumerateFiles(folder,"*",SearchOption.AllDirectories))File.SetAttributes(file,FileAttributes.Normal);
+            Directory.Delete(folder,true);
+        }
+    }
+
+    [Fact]
+    public async Task UnboundOrChangedDestinationCannotTriggerPostUploadRead()
+    {
+        var ct=TestContext.Current.CancellationToken;
+        var folder=Path.Combine(Path.GetTempPath(), $"rgd-post-upload-{Guid.NewGuid():N}");
+        var root=Path.Combine(folder,"repo");Directory.CreateDirectory(root);
+        try{
+            var target=new ServerProfile("target","test","example.invalid",21,"user","/home",ServerAuthenticationMode.ExternalCredentialReference,"test",ServerTransportKind.Ftp);
+            var catalog=new JsonDesktopProjectCatalog(Path.Combine(folder,"projects.json"));
+            await catalog.RememberAsync(root,ct);await catalog.BindAsync(root,target with{RemoteRoot="/other"},false,ct);
+            var remote=new FakeReader([]);
+            var service=new DesktopCommitPublicationService(new GitRepositoryService(new GitProcessRunner()),remote);
+            var transfer=new DeploymentResult([new(new(DeploymentOperationKind.Upload,Path.Combine(root,"x.bin"),"/home/x.bin"),DeploymentItemStatus.Succeeded)]);
+            await Assert.ThrowsAsync<InvalidOperationException>(()=>service.VerifyAfterUploadAsync(root,[new string('a',40)],target,transfer,catalog,ct));
+            Assert.Empty(remote.Paths);
+        }finally{Directory.Delete(folder,true);}
+    }
+
     private sealed class FakeReader(Dictionary<string,RemoteBlobRead> bytes):IRemoteBlobReader
     {
         public List<string> Paths {get;}=[];
