@@ -68,6 +68,7 @@ public sealed partial class RepositoryWorkspacePage
             UpdateHistoryCounts();
             HistorySyncStatus.Text = "Fetched all remotes. Select a branch to browse, switch or pull; working files are unchanged.";
             await ReadQuickGitStatusAsync();
+            ShowQuickNotice("Fetch completed. " + (_currentProject?.GitSummary ?? "Remote refs refreshed."), false);
         }
         catch (Exception ex) { HistorySyncStatus.Text = ex.Message; ShowError(ex.Message); }
         finally { EndGitMutation(); UpdateHistoryRefActions(); }
@@ -111,6 +112,7 @@ public sealed partial class RepositoryWorkspacePage
             UpdateHistoryCounts();
             HistorySyncStatus.Text = pull ? checkoutMessage + " " + ViewModel.ReviewDetail : checkoutMessage;
             await ReadQuickGitStatusAsync();
+            ShowQuickNotice(pull ? "Pull completed. " + ViewModel.ReviewDetail : checkoutMessage, false);
         }
         catch (Exception ex) { HistorySyncStatus.Text = ex.Message; ShowError(ex.Message); }
         finally { EndGitMutation(); UpdateHistoryRefActions(); RefreshDeploymentSurface(); }

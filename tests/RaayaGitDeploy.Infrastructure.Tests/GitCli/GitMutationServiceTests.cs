@@ -93,7 +93,16 @@ public sealed class GitMutationServiceTests
             await RunAsync(runner,root,["reset","--hard",first],ct); // local synthetic fixture only
             await Assert.ThrowsAsync<InvalidOperationException>(()=>service.PushCurrentBranchAsync(root,"main",first,ct));
             Assert.Equal(second,(await runner.RunAsync(bare,["rev-parse","refs/heads/main"],ct)).StandardOutput.Trim());
-        }finally{Directory.Delete(folder,true);}
+        }finally{
+            // Git on Windows can leave loose objects read-only. Clear attributes only
+            // in this test's unique temporary local/remote repositories.
+            if (Directory.Exists(folder))
+            {
+                foreach (var file in Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories))
+                    File.SetAttributes(file, File.GetAttributes(file) & ~FileAttributes.ReadOnly);
+                Directory.Delete(folder, recursive: true);
+            }
+        }
     }
 
     private static async Task RunAsync(GitProcessRunner runner, string root, IReadOnlyList<string> arguments, CancellationToken cancellationToken)
