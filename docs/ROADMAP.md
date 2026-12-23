@@ -30,19 +30,14 @@ Required behavior:
 - Successful deployment records repository, branch, from/to SHA, target server profile, item results and timestamp. Failed or partial deployment must never advance the successful deployed HEAD incorrectly.
 - Desktop may execute Git and FTP/FTPS/SFTP locally; secrets stay in the Desktop/agent credential boundary and never enter shared deployment/history models.
 
-### Mobile Companion
+### Standalone Android (owner decision 2026-12-23)
 
-Mobile follows the same deployment intent and history contracts but is **not a mobile FileZilla or SSH client**. Its preferred flow is:
+Android now targets independent GitHub → FTP/FTPS deployment, even when the desktop is off. See [ADR 0006](adr/0006-standalone-android-deployment.md).
 
-**Repository → Pending deployment range → Review summary/files → Dry Run → Confirm Deploy → Progress/Result → History**
-
-- Pending ranges and queue plans come from a controlled agent/API.
-- Mobile never receives raw SSH/SFTP/FTP/FTPS/Git credentials.
-- HTTPS authorization, least privilege, audit logging and explicit confirmation are mandatory for deploy execution.
-- Android Keystore (or platform equivalent) protects session/API credentials once the Android platform host exists.
-- Destructive operations remain constrained by server-side authorization and deployment policy rather than being exposed merely for Desktop parity.
-
-This north-star workflow takes precedence over isolated visual polish and secondary tooling unless a usability defect blocks the flow.
+- Direct GitHub HTTPS read-only repository, branch, pinned commit history and changed-file review; no mandatory companion service.
+- Store GitHub tokens and FTP/FTPS secrets in separate Android Keystore-protected stores.
+- Next: profile and connection-test screens, immutable deployment range and file staging, review of exact remote mappings, explicit confirmation, transfer result and history. No automatic deletes or premature advancement of the successful baseline.
+- Existing experimental Mobile Companion remains separate and unchanged in its underlying authorization contracts.
 
 ---
 

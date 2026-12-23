@@ -17,7 +17,10 @@ namespace RaayaGitDeploy.Android.Security;
 /// </summary>
 public sealed class AndroidKeystoreAccessTokenProtector : Java.Lang.Object, IPlatformAccessTokenProtector
 {
-    private const string KeyAlias = "raaya_git_deploy_companion_session_v1";
+    private readonly string _keyAlias;
+
+    public AndroidKeystoreAccessTokenProtector(string keyAlias = "raaya_git_deploy_companion_session_v1") =>
+        _keyAlias = keyAlias;
     private const string Transformation = "AES/GCM/NoPadding";
     private const int IvLength = 12;
     private const int TagLengthBits = 128;
@@ -60,14 +63,14 @@ public sealed class AndroidKeystoreAccessTokenProtector : Java.Lang.Object, IPla
         return Task.FromResult<string?>(Encoding.UTF8.GetString(plaintext));
     }
 
-    private static IKey GetOrCreateKey()
+    private IKey GetOrCreateKey()
     {
         var existing = GetExistingKey();
         if (existing is not null) return existing;
 
         using var generator = KeyGenerator.GetInstance(KeyProperties.KeyAlgorithmAes, "AndroidKeyStore")
             ?? throw new CryptographicException("Android Keystore AES key generator is unavailable.");
-        using var spec = new KeyGenParameterSpec.Builder(KeyAlias, KeyStorePurpose.Encrypt | KeyStorePurpose.Decrypt)
+        using var spec = new KeyGenParameterSpec.Builder(_keyAlias, KeyStorePurpose.Encrypt | KeyStorePurpose.Decrypt)
             .SetBlockModes(KeyProperties.BlockModeGcm)
             .SetEncryptionPaddings(KeyProperties.EncryptionPaddingNone)
             .SetRandomizedEncryptionRequired(true)
@@ -76,11 +79,11 @@ public sealed class AndroidKeystoreAccessTokenProtector : Java.Lang.Object, IPla
         return generator.GenerateKey() ?? throw new CryptographicException("Android Keystore failed to generate the session key.");
     }
 
-    private static IKey? GetExistingKey()
+    private IKey? GetExistingKey()
     {
         using var keyStore = KeyStore.GetInstance("AndroidKeyStore") ?? throw new CryptographicException("Android Keystore is unavailable.");
         keyStore.Load(null);
-        return keyStore.GetKey(KeyAlias, null);
+        return keyStore.GetKey(_keyAlias, null);
     }
 }
 
@@ -90,12 +93,15 @@ public sealed class AndroidKeystoreAccessTokenProtector : Java.Lang.Object, IPla
 /// </summary>
 public sealed class AndroidProtectedAccessTokenPersistence : IProtectedAccessTokenPersistence
 {
-    private const string PreferenceName = "raaya_git_deploy_secure_session";
-    private const string TokenKey = "protected_companion_token";
+    private readonly string _preferenceName;
+    private readonly string _tokenKey;
     private readonly Context _context;
 
-    public AndroidProtectedAccessTokenPersistence(Context context)
+    public AndroidProtectedAccessTokenPersistence(Context context,
+        string preferenceName = "raaya_git_deploy_secure_session", string tokenKey = "protected_companion_token")
     {
+        _preferenceName = preferenceName;
+        _tokenKey = tokenKey;
         ArgumentNullException.ThrowIfNull(context);
         _context = context.ApplicationContext ?? context;
     }
@@ -103,7 +109,7 @@ public sealed class AndroidProtectedAccessTokenPersistence : IProtectedAccessTok
     public Task<byte[]?> ReadAsync(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var encoded = Preferences.GetString(TokenKey, null);
+        var encoded = Preferences.GetString(_tokenKey, null);
         return Task.FromResult(string.IsNullOrWhiteSpace(encoded) ? null : Convert.FromBase64String(encoded));
     }
 
@@ -113,7 +119,7 @@ public sealed class AndroidProtectedAccessTokenPersistence : IProtectedAccessTok
         cancellationToken.ThrowIfCancellationRequested();
         if (protectedToken.Length == 0) throw new ArgumentException("Protected token payload cannot be empty.", nameof(protectedToken));
         using var editor = Preferences.Edit() ?? throw new IOException("Could not edit protected companion session preferences.");
-        editor.PutString(TokenKey, Convert.ToBase64String(protectedToken));
+        editor.PutString(_tokenKey, Convert.ToBase64String(protectedToken));
         if (!editor.Commit()) throw new IOException("Could not persist the protected companion session.");
         return Task.CompletedTask;
     }
@@ -122,11 +128,11 @@ public sealed class AndroidProtectedAccessTokenPersistence : IProtectedAccessTok
     {
         cancellationToken.ThrowIfCancellationRequested();
         using var editor = Preferences.Edit() ?? throw new IOException("Could not edit protected companion session preferences.");
-        editor.Remove(TokenKey);
+        editor.Remove(_tokenKey);
         if (!editor.Commit()) throw new IOException("Could not clear the protected companion session.");
         return Task.CompletedTask;
     }
 
-    private ISharedPreferences Preferences => _context.GetSharedPreferences(PreferenceName, FileCreationMode.Private)
+    private ISharedPreferences Preferences => _context.GetSharedPreferences(_preferenceName, FileCreationMode.Private)
         ?? throw new InvalidOperationException("App-private Android preferences are unavailable.");
 }

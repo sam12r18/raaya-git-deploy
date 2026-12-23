@@ -8,7 +8,7 @@
 
 ## 1. Product Definition
 
-Raaya Git Deploy is a specialized Windows desktop application for reviewing Git changes, validating them, approving them, and deploying selected files to a remote server.
+Raaya Git Deploy is a specialized Windows desktop and standalone Android application for reviewing Git changes, validating them, approving them, and deploying selected files to a remote server.
 
 The primary product scenario is AI-assisted development:
 
@@ -42,6 +42,8 @@ The product is therefore a **Git Review & Deploy Workbench**, not a generic FTP/
 
 ---
 
+**Android architecture amendment (2026-12-23):** standalone GitHub and FTP/FTPS directly from the device, with Android Keystore credential isolation and no mandatory companion service. Android uses the GitHub API first, not a local `git.exe` worktree. The original companion client remains isolated. See [ADR 0006](../adr/0006-standalone-android-deployment.md).
+
 ## 2. Architecture Goals
 
 The architecture must provide:
@@ -49,7 +51,7 @@ The architecture must provide:
 1. Fast inspection of repository changes.
 2. Strong support for AI-generated changes.
 3. Clear separation between review approval and deployment selection.
-4. Predictable Git behavior based on `git.exe`.
+4. Predictable Git behavior based on `git.exe` on Desktop and immutable GitHub object references on standalone Android.
 5. Safe remote path planning and preview.
 6. Explicit handling of destructive operations.
 7. Repository-aware terminal access.

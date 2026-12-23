@@ -12,7 +12,7 @@ using RaayaGitDeploy.Core.Companion;
 
 namespace RaayaGitDeploy.Android;
 
-[Activity(Label = "Raaya Git Deploy", MainLauncher = true)]
+[Activity(Label = "Raaya Git Deploy Companion", MainLauncher = false, Exported = false)]
 public sealed class MainActivity : Activity
 {
     private readonly CancellationTokenSource _lifetime = new();

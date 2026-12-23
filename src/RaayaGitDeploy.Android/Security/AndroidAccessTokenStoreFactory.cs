@@ -17,4 +17,12 @@ public static class AndroidAccessTokenStoreFactory
             new AndroidProtectedAccessTokenPersistence(context));
         return new ValidatedAccessTokenStore(protectedStore);
     }
+
+    public static IAccessTokenStore CreateForGitHub(Context context)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        return new ValidatedAccessTokenStore(new ProtectedAccessTokenStore(
+            new AndroidKeystoreAccessTokenProtector("raaya_git_deploy_direct_github_v1"),
+            new AndroidProtectedAccessTokenPersistence(context, "raaya_git_deploy_direct_github_secure", "protected_github_token")));
+    }
 }

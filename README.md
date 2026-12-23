@@ -1,6 +1,6 @@
 # Raaya Git Deploy
 
-**Raaya Git Deploy** is a Windows-native Git review and deployment workbench built for a modern AI-assisted development workflow.
+**Raaya Git Deploy** is a Windows-native and standalone Android Git review and deployment workbench built for a modern AI-assisted development workflow.
 
 Its core use case is simple:
 
@@ -29,6 +29,10 @@ Deploy
     ↓
 Deployment History
 ```
+
+## Standalone Android
+
+The owner selected autonomous Android operation on 2026-12-23. The first direct slice browses GitHub repositories, branches, pinned commit history and changed files using a Keystore-protected, read-only token. FTP/FTPS target profiles, file staging and reviewed deployment are subsequent work; this slice does not yet upload files to a host. See [ADR 0006](docs/adr/0006-standalone-android-deployment.md).
 
 ## Product Principles
 
