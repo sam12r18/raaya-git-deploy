@@ -89,7 +89,7 @@ public sealed partial class RepositoryWorkspacePage
     private async void DirectCommitsUpload_Click(object sender, RoutedEventArgs args)
     {
         var commits = CommitsList.SelectedItems.OfType<GitCommitInfo>().Select(commit => new HistoryCommitSelection(commit.Sha)).ToArray();
-        await DirectUploadAsync(() => ViewModel.ReviewHistoryDeploymentAsync(ViewModel.GetHistoryContext(), commits, CancellationToken.None));
+        await DirectUploadAsync(() => ViewModel.ReviewHistoryDeploymentAsync(ViewModel.GetHistoryContext(), commits, CancellationToken.None, directUpload: true));
     }
 
     private async void DirectCommitFilesUpload_Click(object sender, RoutedEventArgs args)
@@ -98,7 +98,7 @@ public sealed partial class RepositoryWorkspacePage
         var commit = ViewModel.SelectedCommit;
         if (commit is null || paths.Count == 0 || paths.Any(path => !ViewModel.CommitChanges.Contains(path))) { ShowError("Select changed files or folders from a commit."); return; }
         await DirectUploadAsync(() => ViewModel.ReviewHistoryDeploymentAsync(ViewModel.GetHistoryContext(),
-            new[] { new HistoryCommitSelection(commit.Sha, paths.Select(path => path.Path).ToArray()) }, CancellationToken.None));
+            new[] { new HistoryCommitSelection(commit.Sha, paths.Select(path => path.Path).ToArray()) }, CancellationToken.None, directUpload: true));
     }
 
     private async void DirectQueueUpload_Click(object sender, RoutedEventArgs args)

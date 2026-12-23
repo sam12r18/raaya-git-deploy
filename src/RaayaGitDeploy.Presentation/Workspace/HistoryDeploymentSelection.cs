@@ -6,7 +6,7 @@ namespace RaayaGitDeploy.Presentation.Workspace;
 /// <summary>Null Paths means the entire commit. Otherwise only named changed paths (including both sides of a rename) are selected.</summary>
 public sealed record HistoryCommitSelection(string Sha, IReadOnlyList<string>? Paths = null);
 
-public sealed record HistoryDeploymentPreview(GitRepositoryContext Context, IReadOnlyList<GitChange> Changes, int CommitCount);
+public sealed record HistoryDeploymentPreview(GitRepositoryContext Context, IReadOnlyList<GitChange> Changes, int CommitCount, bool VerifySelectedHeadFilesOnly = false);
 
 /// <summary>Collects whole commits and individual files without depending on which history item is currently inspected.</summary>
 public sealed class HistorySelectionDraft(GitRepositoryContext context, string reference)
@@ -34,11 +34,11 @@ public sealed class HistorySelectionDraft(GitRepositoryContext context, string r
 public sealed class HistoryDeploymentSelection(IGitRepositoryService git)
 {
     public async Task<HistoryDeploymentPreview> ReviewAsync(
-        GitRepositoryContext expected, IReadOnlyList<HistoryCommitSelection> selected, CancellationToken token)
+        GitRepositoryContext expected, IReadOnlyList<HistoryCommitSelection> selected, CancellationToken token, bool directUpload = false)
     {
         ArgumentNullException.ThrowIfNull(expected);
         if (selected.Count == 0) throw new InvalidOperationException("Collect one or more commits or files first.");
-        await EnsureContextAndCleanAsync(expected, token);
+        await EnsureContextAndCleanAsync(expected, token, directUpload);
 
         var requests = new Dictionary<string, (bool Upload, bool Delete)>(StringComparer.Ordinal);
         void Register(string path, bool deletion)
@@ -102,23 +102,23 @@ public sealed class HistoryDeploymentSelection(IGitRepositoryService git)
                 final.Add(new GitChange(path, GitChangeKind.Deleted));
             }
         }
-        var finalStatus = await EnsureContextAndCleanAsync(expected, token);
+        var finalStatus = await EnsureContextAndCleanAsync(expected, token, directUpload);
         foreach (var deletion in final.Where(change => change.Kind == GitChangeKind.Deleted))
             if (finalStatus.Any(change => PathCollides(deletion.Path, change.Path, caseComparer)))
                 throw new InvalidOperationException($"A local untracked path occupies the selected deletion destination: {deletion.Path}.");
-        return new HistoryDeploymentPreview(expected, final, selected.Count);
+        return new HistoryDeploymentPreview(expected, final, selected.Count, directUpload);
     }
 
     private static bool PathCollides(string left, string right, StringComparer comparer) =>
         comparer.Equals(left, right) || (right.Length > left.Length && right[left.Length] == '/' && comparer.Equals(left, right[..left.Length])) ||
         (left.Length > right.Length && left[right.Length] == '/' && comparer.Equals(right, left[..right.Length]));
 
-    private async Task<IReadOnlyList<GitWorkingTreeChange>> EnsureContextAndCleanAsync(GitRepositoryContext expected, CancellationToken token)
+    private async Task<IReadOnlyList<GitWorkingTreeChange>> EnsureContextAndCleanAsync(GitRepositoryContext expected, CancellationToken token, bool directUpload)
     {
         if (await git.GetContextAsync(expected.RootPath, token) != expected)
             throw new InvalidOperationException("Git HEAD, branch, or repository changed. Refresh and collect the selection again.");
         var status = await git.GetWorkingTreeChangesAsync(expected.RootPath, token);
-        if (status.Any(change => change.Kind != GitChangeKind.Untracked))
+        if (!directUpload && status.Any(change => change.Kind != GitChangeKind.Untracked))
             throw new InvalidOperationException("Tracked files have local changes. Commit or restore them before deploying from history.");
         if (await git.GetContextAsync(expected.RootPath, token) != expected)
             throw new InvalidOperationException("Git HEAD changed during history review. Refresh and collect again.");

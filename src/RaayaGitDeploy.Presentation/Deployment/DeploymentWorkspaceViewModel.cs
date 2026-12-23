@@ -69,7 +69,7 @@ public sealed class DeploymentWorkspaceViewModel
         direct._directExclusions = DirectDeletionExclusions(selection.Context.RootPath,
             selection.Changes.Where(change => change.Kind == GitChangeKind.Deleted).Select(change => change.Path));
         var pin = direct.Queue.HistoryContext!;
-        await direct.RefreshPendingDryRunAsync(selection.Context.RootPath, pin.Range, pin.TargetFingerprint, token, includeDirectExclusions: true);
+        await direct.RefreshPendingDryRunAsync(selection.Context.RootPath, pin.Range, pin.TargetFingerprint, token, includeDirectExclusions: true, verifySelectedHeadFilesOnly: selection.VerifySelectedHeadFilesOnly);
         if (!direct.CanDeploy || direct.PreviewReview?.Operations.Any(operation => operation.Kind == DeploymentOperationKind.Delete) != false)
             throw new InvalidOperationException("This upload selection is incomplete or contains a deletion.");
         return direct;
@@ -263,7 +263,7 @@ public sealed class DeploymentWorkspaceViewModel
         _previewReview = DeploymentReviewSnapshot.From(profile, PreviewPlan);
     }
 
-    public async Task RefreshPendingDryRunAsync(string repositoryRoot, PendingGitRange range, string targetFingerprint, CancellationToken cancellationToken, bool includeDirectExclusions = false)
+    public async Task RefreshPendingDryRunAsync(string repositoryRoot, PendingGitRange range, string targetFingerprint, CancellationToken cancellationToken, bool includeDirectExclusions = false, bool verifySelectedHeadFilesOnly = false)
     {
         if (!includeDirectExclusions) _directExclusions = [];
         ArgumentNullException.ThrowIfNull(range);
@@ -276,16 +276,20 @@ public sealed class DeploymentWorkspaceViewModel
             throw new InvalidOperationException("The target or repository changed. Run Pull & review for this destination again.");
 
         InvalidateReview();
-        var context = new DeploymentPlanContext(range.RepositoryPath, range.Branch, range.FromHead, range.ToHead, profile.Id, targetFingerprint);
-        await ValidateGitContextAsync(context, cancellationToken);
+        if (verifySelectedHeadFilesOnly && (range.CanAdvanceBaseline || Queue.HistoryContext is null ||
+            Queue.Items.Any(item => item.Source != DeploymentQueueSource.GitSelection || item.Action != DeploymentQueueAction.Upload)))
+            throw new InvalidOperationException("Selected-file verification is restricted to direct committed history uploads.");
+        var context = new DeploymentPlanContext(range.RepositoryPath, range.Branch, range.FromHead, range.ToHead, profile.Id, targetFingerprint,
+            VerifySelectedHeadFilesOnly: verifySelectedHeadFilesOnly);
         ValidateProjectBrowserQueueFiles(repositoryRoot);
         var plan = CreateDryRunPreview(repositoryRoot);
+        await ValidateGitContextAsync(context, cancellationToken, plan);
         var coversAll = false;
         try
         {
             var expected = _planner.Plan(repositoryRoot, profile, range.RequiredItems, dryRun: true);
             var selected = plan.Operations.ToHashSet();
-            coversAll = range.CanAdvanceBaseline && !expected.Operations.Any(operation => operation.Kind == DeploymentOperationKind.Skip) &&
+            coversAll = !verifySelectedHeadFilesOnly && range.CanAdvanceBaseline && !expected.Operations.Any(operation => operation.Kind == DeploymentOperationKind.Skip) &&
                 !plan.Operations.Any(operation => operation.Kind == DeploymentOperationKind.Skip) && !Queue.Items.Any(item => item.Source == DeploymentQueueSource.ProjectBrowser) && expected.Operations.Count > 0 && expected.Operations.All(selected.Contains);
         }
         catch (ArgumentException) { /* an excluded/unmapped pending path cannot establish full coverage */ }
@@ -295,6 +299,12 @@ public sealed class DeploymentWorkspaceViewModel
             throw new InvalidOperationException("Server changed during review. Run Dry Run again.");
         var planWithContext = plan with { Context = context with { CoversAllGitChanges = coversAll } };
         var files = ReviewedUploadFiles.Capture(planWithContext);
+        if (verifySelectedHeadFilesOnly)
+        {
+            // Validate again with the exact captured bytes read-locked before offering confirmation.
+            using var lease = files.AcquireValidated(cancellationToken);
+            await ValidateGitContextAsync(context, cancellationToken, planWithContext);
+        }
         PreviewPlan = planWithContext;
         _previewFiles = files;
         _previewProfile = profile;
@@ -303,7 +313,7 @@ public sealed class DeploymentWorkspaceViewModel
         _previewReview = DeploymentReviewSnapshot.From(profile, planWithContext);
     }
 
-    private async Task ValidateGitContextAsync(DeploymentPlanContext context, CancellationToken cancellationToken)
+    private async Task ValidateGitContextAsync(DeploymentPlanContext context, CancellationToken cancellationToken, DeploymentPlan? plan = null)
     {
         var git = _git ?? throw new InvalidOperationException("Git review service is required for a deployment range.");
         var current = await git.GetContextAsync(context.RepositoryPath, cancellationToken);
@@ -311,6 +321,29 @@ public sealed class DeploymentWorkspaceViewModel
             !string.Equals(current.HeadSha, context.ToHead, StringComparison.Ordinal))
             throw new InvalidOperationException("Git HEAD or branch changed after review. Run Pull & review and Dry Run again.");
         var changes = await git.GetWorkingTreeChangesAsync(context.RepositoryPath, cancellationToken);
+        if (context.VerifySelectedHeadFilesOnly)
+        {
+            if (plan is null || Queue.HistoryContext is null || context.CoversAllGitChanges)
+                throw new InvalidOperationException("Selected history verification requires its exact reviewed upload plan.");
+            var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            bool Collides(string left, string right) => left.Equals(right, comparison) ||
+                left.StartsWith(right + "/", comparison) || right.StartsWith(left + "/", comparison);
+            var dirty = new List<string>();
+            foreach (var upload in plan.Operations.Where(operation => operation.Kind == DeploymentOperationKind.Upload))
+            {
+                var relative = Path.GetRelativePath(context.RepositoryPath, upload.LocalPath).Replace('\\', '/');
+                ProjectFileBrowser.ValidateFile(context.RepositoryPath, relative);
+                if (changes.Any(change => Collides(relative, change.Path) || (change.OriginalPath is not null && Collides(relative, change.OriginalPath))) ||
+                    !await git.IsSelectedHeadFileCleanAsync(context.RepositoryPath, context.ToHead, relative, cancellationToken))
+                    dirty.Add(relative);
+            }
+            if (dirty.Count > 0)
+                throw new InvalidOperationException("Selected committed files have local changes: " + string.Join(", ", dirty) +
+                    ". Deselect these files to transfer clean selections, or use Project files to explicitly upload local edits.");
+            if (await git.GetContextAsync(context.RepositoryPath, cancellationToken) != current)
+                throw new InvalidOperationException("Git changed while the selected history files were being verified.");
+            return;
+        }
         if (changes.Any(change => change.Kind != GitChangeKind.Untracked))
             throw new InvalidOperationException("Tracked files changed after review. Commit or restore them before deploying a Git range.");
         if (Queue.HistoryContext is not null)
@@ -410,7 +443,7 @@ public sealed class DeploymentWorkspaceViewModel
                 if (!string.Equals(reviewedContext.RepositoryPath, repositoryRoot, StringComparison.OrdinalIgnoreCase) ||
                     !string.Equals(reviewedContext.ServerTargetFingerprint, ServerTargetIdentity.Fingerprint(profile), StringComparison.Ordinal))
                     throw new InvalidOperationException("The reviewed destination changed. Run Dry Run again.");
-                await ValidateGitContextAsync(reviewedContext, cancellationToken);
+                await ValidateGitContextAsync(reviewedContext, cancellationToken, plan);
                 plan = plan with { Context = reviewedContext };
             }
             if (!preview.Operations.SequenceEqual(plan.Operations)) throw new InvalidOperationException("Deployment inputs changed after Dry Run. Run Dry Run again and review the updated plan before deploying.");
@@ -428,6 +461,8 @@ public sealed class DeploymentWorkspaceViewModel
             try { lease = (_previewFiles ?? throw new InvalidOperationException("Run Dry Run again.")).AcquireValidated(cancellationToken); }
             catch { InvalidateReview(); throw; }
             using var reviewedFilesLease = lease;
+            if (plan.Context is { VerifySelectedHeadFilesOnly: true } selectedContext)
+                await ValidateGitContextAsync(selectedContext, cancellationToken, plan);
             var startedAt = DateTimeOffset.UtcNow;
             var result = await _executor.ExecuteAsync(profile, plan, cancellationToken, stopAfterCurrent, progress);
             LastResult = result;

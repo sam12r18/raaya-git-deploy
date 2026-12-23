@@ -236,11 +236,11 @@ public partial class RepositoryWorkspaceViewModel : ObservableObject
         HeadSha ?? throw new InvalidOperationException("Open a Git commit first."));
 
     public Task<HistoryDeploymentPreview> ReviewHistoryDeploymentAsync(
-        GitRepositoryContext expected, IReadOnlyList<HistoryCommitSelection> selections, CancellationToken token = default)
+        GitRepositoryContext expected, IReadOnlyList<HistoryCommitSelection> selections, CancellationToken token = default, bool directUpload = false)
     {
         if (expected != GetHistoryContext())
             throw new InvalidOperationException("The history selection belongs to a different repository or HEAD.");
-        return new HistoryDeploymentSelection(_repositoryService).ReviewAsync(expected, selections, token);
+        return new HistoryDeploymentSelection(_repositoryService).ReviewAsync(expected, selections, token, directUpload);
     }
 
     public async Task<HistoryDeploymentPreview> ReviewCurrentUploadAsync(IReadOnlyList<ChangeItemViewModel> items, CancellationToken token)

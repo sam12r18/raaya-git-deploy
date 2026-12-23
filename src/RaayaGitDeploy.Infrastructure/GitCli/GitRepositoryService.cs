@@ -124,6 +124,37 @@ public sealed class GitRepositoryService : IGitRepositoryService
         return GitNameStatusParser.Parse(result.StandardOutput);
     }
 
+    public async Task<bool> IsSelectedHeadFileCleanAsync(string repositoryPath, string headSha, string relativePath, CancellationToken cancellationToken)
+    {
+        var root = await RunRequiredAsync(repositoryPath, ["rev-parse", "--show-toplevel"], cancellationToken);
+        var path = NormalizeGitPath(relativePath);
+        ValidateRepositoryRelativePath(root, path);
+        var commit = await ResolveCommitAsync(root, headSha, cancellationToken);
+        var tree = await _runner.RunAsync(root, ["--literal-pathspecs", "ls-tree", "-z", commit, "--", path], cancellationToken);
+        if (tree.ExitCode != 0) return false;
+        var treeRecords = tree.StandardOutput.Split('\0', StringSplitOptions.RemoveEmptyEntries);
+        if (treeRecords.Length != 1) return false;
+        var tab = treeRecords[0].IndexOf('\t');
+        if (tab < 0 || treeRecords[0][(tab + 1)..] != path) return false;
+        var expected = treeRecords[0][..tab].Split(' ');
+        if (expected.Length != 3 || expected[0] is not ("100644" or "100755") || expected[1] != "blob") return false;
+
+        var index = await _runner.RunAsync(root, ["--literal-pathspecs", "ls-files", "--stage", "-z", "--", path], cancellationToken);
+        if (index.ExitCode != 0) return false;
+        var indexRecords = index.StandardOutput.Split('\0', StringSplitOptions.RemoveEmptyEntries);
+        if (indexRecords.Length != 1) return false;
+        tab = indexRecords[0].IndexOf('\t');
+        if (tab < 0 || indexRecords[0][(tab + 1)..] != path) return false;
+        var staged = indexRecords[0][..tab].Split(' ');
+        if (staged.Length != 3 || staged[0] != expected[0] || staged[1] != expected[2] || staged[2] != "0") return false;
+        var working = Path.Combine(root, path.Replace('/', Path.DirectorySeparatorChar));
+        if (!File.Exists(working)) return false;
+        // Stateless hash-object bypasses Git status' assume-unchanged/skip-worktree shortcuts.
+        // --path uses the repository's normal clean filters/line-ending rules.
+        var hash = await RunRequiredAsync(root, ["hash-object", "--path=" + path, "--", working], cancellationToken);
+        return hash.Trim() == expected[2];
+    }
+
     public async Task<IReadOnlyList<GitTreeEntry>> GetTreeEntriesAsync(
         string repositoryPath, string commitSha, CancellationToken cancellationToken)
     {

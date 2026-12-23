@@ -123,6 +123,58 @@ public sealed class GitRepositoryCommitDetailsTests : IDisposable
         await Assert.ThrowsAsync<InvalidOperationException>(() => service.GetCommitChangesAsync(_repositoryPath, "--help", CancellationToken.None));
     }
 
+    [Fact]
+    public async Task SelectedHeadFileVerificationRejectsStagedUnstagedAndAssumeUnchangedEditsButIgnoresOthers()
+    {
+        Directory.CreateDirectory(_repositoryPath);
+        RunGit("init");
+        RunGit("config", "user.name", "Selected Reviewer");
+        RunGit("config", "user.email", "selected@example.test");
+        File.WriteAllText(Path.Combine(_repositoryPath, "selected.txt"), "committed\n");
+        File.WriteAllText(Path.Combine(_repositoryPath, "unrelated.txt"), "other\n");
+        RunGit("add", "."); RunGit("commit", "-m", "baseline");
+        var head = RunGit("rev-parse", "HEAD").Trim();
+        var service = new GitRepositoryService(new GitProcessRunner());
+        var token = TestContext.Current.CancellationToken;
+        File.WriteAllText(Path.Combine(_repositoryPath, "unrelated.txt"), "changed unrelated\n");
+        Assert.True(await service.IsSelectedHeadFileCleanAsync(_repositoryPath, head, "selected.txt", token));
+        RunGit("add", "unrelated.txt");
+        Assert.True(await service.IsSelectedHeadFileCleanAsync(_repositoryPath, head, "selected.txt", token));
+        File.WriteAllText(Path.Combine(_repositoryPath, "selected.txt"), "local edit\n");
+        Assert.False(await service.IsSelectedHeadFileCleanAsync(_repositoryPath, head, "selected.txt", token));
+        RunGit("add", "selected.txt");
+        File.WriteAllText(Path.Combine(_repositoryPath, "selected.txt"), "committed\n");
+        Assert.False(await service.IsSelectedHeadFileCleanAsync(_repositoryPath, head, "selected.txt", token));
+        RunGit("add", "selected.txt"); // index now matches the committed bytes
+        Assert.True(await service.IsSelectedHeadFileCleanAsync(_repositoryPath, head, "selected.txt", token));
+        RunGit("update-index", "--assume-unchanged", "selected.txt");
+        File.WriteAllText(Path.Combine(_repositoryPath, "selected.txt"), "hidden local edit\n");
+        Assert.False(await service.IsSelectedHeadFileCleanAsync(_repositoryPath, head, "selected.txt", token));
+        RunGit("update-index", "--no-assume-unchanged", "selected.txt");
+        File.Delete(Path.Combine(_repositoryPath, "selected.txt"));
+        Assert.False(await service.IsSelectedHeadFileCleanAsync(_repositoryPath, head, "selected.txt", token));
+    }
+
+    [Fact]
+    public async Task SelectedHeadVerificationHonorsCleanCrLfCheckoutAndTextAttributes()
+    {
+        Directory.CreateDirectory(_repositoryPath);
+        RunGit("init");
+        RunGit("config", "user.name", "CRLF Reviewer");
+        RunGit("config", "user.email", "crlf@example.test");
+        RunGit("config", "core.autocrlf", "true");
+        File.WriteAllText(Path.Combine(_repositoryPath, ".gitattributes"), "*.txt text eol=crlf\n");
+        var selected = Path.Combine(_repositoryPath, "selected.txt");
+        File.WriteAllText(selected, "first\r\nsecond\r\n");
+        RunGit("add", "."); RunGit("commit", "-m", "CRLF baseline");
+        var head = RunGit("rev-parse", "HEAD").Trim();
+        Assert.Contains("\r\n", File.ReadAllText(selected));
+        var service = new GitRepositoryService(new GitProcessRunner());
+        Assert.True(await service.IsSelectedHeadFileCleanAsync(_repositoryPath, head, "selected.txt", TestContext.Current.CancellationToken));
+        File.WriteAllText(selected, "first\r\nchanged\r\n");
+        Assert.False(await service.IsSelectedHeadFileCleanAsync(_repositoryPath, head, "selected.txt", TestContext.Current.CancellationToken));
+    }
+
     private string RunGit(params string[] arguments)
     {
         using var process = new Process

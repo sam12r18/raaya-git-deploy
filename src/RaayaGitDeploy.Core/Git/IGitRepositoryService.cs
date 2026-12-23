@@ -52,6 +52,10 @@ public interface IGitRepositoryService
     Task<bool> IsAncestorAsync(string repositoryPath, string ancestor, string descendant, CancellationToken cancellationToken) =>
         Task.FromResult(false);
 
+    /// <summary>Proves a selected working file and its index entry match the specified HEAD blob.</summary>
+    Task<bool> IsSelectedHeadFileCleanAsync(string repositoryPath, string headSha, string relativePath, CancellationToken cancellationToken) =>
+        throw new NotSupportedException("Selected-file HEAD verification is unavailable.");
+
     Task<IReadOnlyList<GitTreeEntry>> GetTreeEntriesAsync(
         string repositoryPath, string commitSha, CancellationToken cancellationToken) =>
         throw new NotSupportedException("Reading Git tree entries is unavailable.");

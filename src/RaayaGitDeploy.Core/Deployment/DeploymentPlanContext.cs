@@ -7,4 +7,5 @@ public sealed record DeploymentPlanContext(
     string ToHead,
     string ServerProfileId,
     string? ServerTargetFingerprint = null,
-    bool CoversAllGitChanges = false);
+    bool CoversAllGitChanges = false,
+    bool VerifySelectedHeadFilesOnly = false);

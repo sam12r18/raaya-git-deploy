@@ -695,11 +695,80 @@ public sealed class DeploymentWorkspaceViewModelTests
         finally { Directory.Delete(root, true); }
     }
 
+    [Fact]
+    public async Task DirectHistoryChecksOnlyMappedSelectedHeadFilesAndRechecksLockedSnapshot()
+    {
+        var root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(Path.Combine(root, "public"));
+        Directory.CreateDirectory(Path.Combine(root, "docs"));
+        try
+        {
+            var selected = Path.Combine(root, "public", "app.js");
+            File.WriteAllText(selected, "committed");
+            File.WriteAllText(Path.Combine(root, "docs", "notes.md"), "local edit");
+            var target = new ServerProfile("target", "Target", "example.test", 22, "user", "/", ServerAuthenticationMode.SshKey, "key",
+                PathMappings: [new("public", "/public_html")]);
+            var planner = new DeploymentPlanner();
+            var transport = new FakeTransport();
+            var git = new ReviewGitStub(new GitRepositoryContext(root, "main", "target"))
+            {
+                Status = [new("unrelated.cs", GitChangeKind.Modified, null, true, true), new("docs/notes.md", GitChangeKind.Modified, null, false, true)],
+                HeadClean = path => path == "public/app.js" && File.ReadAllText(selected) == "committed"
+            };
+            var servers = new ServersViewModel(new FakeStore(target), transport);
+            var sut = new DeploymentWorkspaceViewModel(new DeploymentQueueViewModel(), servers, new DeploymentDryRunViewModel(planner), planner, new DeploymentExecutor(transport), new FakeHistoryStore(), git);
+            await sut.LoadServersAsync(CancellationToken.None);
+            var selection = new HistoryDeploymentPreview(git.Context, [new("public/app.js", GitChangeKind.Modified), new("docs/notes.md", GitChangeKind.Modified)], 1, true);
+            var firstCheck = true;
+            git.HeadClean = file =>
+            {
+                if (firstCheck) { firstCheck = false; File.WriteAllText(selected, "changed during review"); return true; }
+                return File.ReadAllText(selected) == "committed";
+            };
+            await Assert.ThrowsAsync<InvalidOperationException>(() => sut.PrepareDirectUploadAsync(selection, target, CancellationToken.None));
+            Assert.Empty(transport.Uploads);
+            File.WriteAllText(selected, "committed");
+            git.HeadClean = file => file == "public/app.js" && File.ReadAllText(selected) == "committed";
+            var direct = await sut.PrepareDirectUploadAsync(selection, target, CancellationToken.None);
+            Assert.Equal(1, direct.PreviewReview!.UploadCount);
+            Assert.Equal(1, direct.PreviewReview.SkipCount);
+            Assert.True(direct.PreviewPlan!.Context!.VerifySelectedHeadFilesOnly);
+            Assert.False(direct.PreviewPlan.Context.CoversAllGitChanges);
+            sut.AdoptDirectUpload(direct, false);
+            var result = await sut.ExecuteAsync(root, CancellationToken.None);
+            Assert.Equal(1, result.UploadedCount);
+            Assert.Single(transport.Uploads);
+            Assert.False(sut.LastBaselineAdvanced);
+            sut.Queue.Clear();
+            git.Status = [new("public/app.js", GitChangeKind.Modified, null, true, false)];
+            var staged = await Assert.ThrowsAsync<InvalidOperationException>(() => sut.PrepareDirectUploadAsync(selection, target, CancellationToken.None));
+            Assert.Contains("public/app.js", staged.Message);
+            git.Status = [new("other.js", GitChangeKind.Renamed, "public/app.js", false, true)];
+            await Assert.ThrowsAsync<InvalidOperationException>(() => sut.PrepareDirectUploadAsync(selection, target, CancellationToken.None));
+            git.Status = [];
+            direct = await sut.PrepareDirectUploadAsync(selection, target, CancellationToken.None);
+            sut.AdoptDirectUpload(direct, false);
+            File.WriteAllText(selected, "changed after review");
+            await Assert.ThrowsAsync<InvalidOperationException>(() => sut.ExecuteAsync(root, CancellationToken.None));
+            Assert.Single(transport.Uploads);
+            // Ordinary queue review remains strict when it includes unrelated dirty tracked files.
+            File.WriteAllText(selected, "committed");
+            git.Status = [new("unrelated.cs", GitChangeKind.Modified, null, false, true)];
+            var pin = sut.Queue.HistoryContext!;
+            await Assert.ThrowsAsync<InvalidOperationException>(() => sut.RefreshPendingDryRunAsync(root, pin.Range, pin.TargetFingerprint, CancellationToken.None));
+            Assert.Single(transport.Uploads);
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
     private sealed class ReviewGitStub(GitRepositoryContext context) : IGitRepositoryService
     {
         public GitRepositoryContext Context {get;set;}=context;
+        public IReadOnlyList<GitWorkingTreeChange> Status { get; set; } = [];
+        public Func<string, bool> HeadClean { get; set; } = _ => true;
+        public Task<bool> IsSelectedHeadFileCleanAsync(string path,string sha,string file,CancellationToken token)=>Task.FromResult(HeadClean(file));
         public Task<GitRepositoryContext> GetContextAsync(string path,CancellationToken token)=>Task.FromResult(Context);
-        public Task<IReadOnlyList<GitWorkingTreeChange>> GetWorkingTreeChangesAsync(string path,CancellationToken token)=>Task.FromResult<IReadOnlyList<GitWorkingTreeChange>>([]);
+        public Task<IReadOnlyList<GitWorkingTreeChange>> GetWorkingTreeChangesAsync(string path,CancellationToken token)=>Task.FromResult(Status);
         public Task<IReadOnlyList<GitChange>> GetChangesSinceAsync(string path,GitComparisonRequest request,CancellationToken token)=>Task.FromResult<IReadOnlyList<GitChange>>([]);
         public Task<string> GetDiffAsync(string path,string file,string? baseRef,CancellationToken token)=>Task.FromResult(string.Empty);
         public Task<string> GetDiffAsync(string path,string file,string? baseRef,long max,CancellationToken token)=>Task.FromResult(string.Empty);

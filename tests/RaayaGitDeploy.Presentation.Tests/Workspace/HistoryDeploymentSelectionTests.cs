@@ -89,6 +89,19 @@ public sealed class HistoryDeploymentSelectionTests
         await Assert.ThrowsAsync<InvalidOperationException>(() => service.ReviewAsync(Current, [new(A)], Token));
     }
 
+    [Fact]
+    public async Task DirectHistorySelectionDefersPathCleanlinessUntilExactTargetReview()
+    {
+        var git = new GitStub { Entries = [Regular("selected.txt")],
+            Status = [new("unrelated.txt", GitChangeKind.Modified, null, true, true)] };
+        git.Changes[A] = [new("selected.txt", GitChangeKind.Modified)];
+        var service = new HistoryDeploymentSelection(git);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.ReviewAsync(Current, [new(A)], Token));
+        var direct = await service.ReviewAsync(Current, [new(A)], Token, directUpload: true);
+        Assert.True(direct.VerifySelectedHeadFilesOnly);
+        Assert.Equal("selected.txt", Assert.Single(direct.Changes).Path);
+    }
+
     private sealed class GitStub : IGitRepositoryService
     {
         public GitRepositoryContext Context { get; set; } = Current;
