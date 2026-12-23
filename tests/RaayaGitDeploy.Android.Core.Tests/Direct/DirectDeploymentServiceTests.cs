@@ -95,6 +95,66 @@ public sealed class DirectDeploymentServiceTests
         Assert.Empty(fixture.Transport.Uploads);
     }
 
+    [Fact]
+    public async Task Noncontiguous_selection_uses_newest_selected_blob_not_unselected_head()
+    {
+        using var fixture = new Fixture();
+        var ct = TestContext.Current.CancellationToken;
+        fixture.Git.Selective = true;
+        var older = new string('c',40);
+        var middle = new string('d',40);
+        var preview = await fixture.Service.PreviewCommitsAsync("owner/repo","main",HeadSha,[older,middle],"prod",ct);
+        Assert.False(preview.CanAdvanceBaseline);
+        Assert.Equal(Blob, preview.Rows.Single(x=>x.Path=="public/index.php").BlobSha);
+        Assert.DoesNotContain(preview.Rows,x=>x.Path=="public/unselected.php");
+        Assert.NotNull(preview.Rows.Single(x=>x.Path=="docs/skip.md").SkipReason);
+        Assert.NotNull(preview.Rows.Single(x=>x.Path==".env").SkipReason);
+        var result = await fixture.Service.ExecuteAsync(preview,["public/index.php"],true,ct);
+        Assert.Equal(1,result.UploadedCount);
+        Assert.Equal("data",Assert.Single(fixture.Transport.Uploads).Content);
+        Assert.False(Assert.Single(fixture.History.Entries).BaselineAdvanced);
+    }
+
+    [Fact]
+    public async Task Rejects_commit_outside_pulled_history()
+    {
+        using var fixture = new Fixture();
+        fixture.Git.Selective = true;
+        await Assert.ThrowsAsync<InvalidOperationException>(()=>fixture.Service.PreviewCommitsAsync("owner/repo","main",HeadSha,[new string('f',40)],"prod",TestContext.Current.CancellationToken));
+        Assert.Empty(fixture.Transport.Uploads);
+    }
+
+    [Theory]
+    [InlineData(RemoteBlobReadKind.Content, "data", DirectPublicationState.Published)]
+    [InlineData(RemoteBlobReadKind.Content, "evil", DirectPublicationState.NotPublished)]
+    [InlineData(RemoteBlobReadKind.Missing, "", DirectPublicationState.NotPublished)]
+    [InlineData(RemoteBlobReadKind.Unknown, "", DirectPublicationState.Unknown)]
+    public async Task Remote_comparison_does_not_infer_publication_from_transfer_history(RemoteBlobReadKind kind,string data,DirectPublicationState expected)
+    {
+        using var fixture = new Fixture();
+        fixture.Git.Selective=true;
+        fixture.Transport.RemoteRead=new(kind,System.Text.Encoding.UTF8.GetBytes(data));
+        var result=await fixture.Service.CompareCommitAsync("owner/repo","main",HeadSha,new string('d',40),"prod",TestContext.Current.CancellationToken);
+        Assert.Equal(expected,result.State);
+        Assert.Equal(1,result.Skipped);
+        Assert.Empty(fixture.Transport.Uploads);
+    }
+
+    [Fact]
+    public async Task AllUnmappedSelectionRecordsSkipHistoryWithoutConnecting()
+    {
+        using var fixture=new Fixture();
+        fixture.Git.Selective=true;
+        fixture.Profiles.Profile=fixture.Profiles.Profile with {PathMappings=[new("assets","/public_html/assets")]};
+        var ct=TestContext.Current.CancellationToken;
+        var preview=await fixture.Service.PreviewCommitsAsync("owner/repo","main",HeadSha,[new string('d',40)],"prod",ct);
+        var result=await fixture.Service.ExecuteAsync(preview,[],true,ct);
+        Assert.Equal(0,result.UploadedCount);
+        Assert.Equal(2,result.SkippedCount);
+        Assert.Empty(fixture.Transport.Uploads);
+        Assert.Equal(new string('d',40),Assert.Single(Assert.Single(fixture.History.Entries).SelectedCommitShas!));
+    }
+
     private sealed class Fixture : IDisposable
     {
         public string Folder { get; } = Path.Combine(Path.GetTempPath(), "rgd-direct-test-" + Guid.NewGuid().ToString("N"));
@@ -107,18 +167,26 @@ public sealed class DirectDeploymentServiceTests
         public void Dispose() => Directory.Delete(Folder, true);
     }
 
-    private sealed class FakeGit : IDirectGitSource
+    private sealed class FakeGit : IDirectCommitSource
     {
         public string Head { get; set; } = HeadSha;
         public bool FailRead { get; set; }
         public bool Clean { get; set; }
         public bool WrongBytes { get; set; }
+        public bool Selective { get; set; }
+        public Task<IReadOnlyList<DirectGitHubCommit>> GetCommitsAsync(string repository, string head, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<DirectGitHubCommit>>([new(HeadSha,"unselected","",null),new(new string('d',40),"middle","",null),new(new string('c',40),"older","",null)]);
+        public Task<DirectGitHubCommitFiles> GetCommitFilesAsync(string repository,string sha,CancellationToken ct) =>
+            Task.FromResult(new DirectGitHubCommitFiles(sha,sha==new string('d',40)
+                ? [new("public/index.php","modified",null,1,1,null),new("docs/skip.md","added",null,1,0,null)]
+                : [new("public/index.php","added",null,1,0,null),new(".env","added",null,1,0,null)],true));
         public List<string> Downloaded { get; } = [];
         public Task<IReadOnlyList<DirectGitHubBranch>> GetBranchesAsync(string repo, CancellationToken ct) =>
             Task.FromResult<IReadOnlyList<DirectGitHubBranch>>([new("main", Head)]);
         public Task<bool> IsAncestorAsync(string repository, string baseSha, string headSha, CancellationToken ct) => Task.FromResult(true);
         public Task<IReadOnlyList<DirectGitEntry>> GetTreeAsync(string repository, string sha, CancellationToken ct) =>
-            Task.FromResult<IReadOnlyList<DirectGitEntry>>(Clean ? (sha == BaseSha ? [] : [new("public/index.php", "100644", Blob, 4)]) : sha == BaseSha
+            Task.FromResult<IReadOnlyList<DirectGitEntry>>(Selective ?
+                [new("public/index.php","100644",sha==new string('d',40)?Blob:new string('e',40),4),new("docs/skip.md","100644",Blob,4),new(".env","100644",Blob,4),new("public/unselected.php","100644",Blob,4)] : Clean ? (sha == BaseSha ? [] : [new("public/index.php", "100644", Blob, 4)]) : sha == BaseSha
                 ? [new("public/old.php", "100644", Blob, 4)]
                 : [new("public/index.php", "100644", Blob, 4), new(".env", "100644", Blob, 4), new("public/link", "120000", Blob, 4)]);
         public Task<byte[]> ReadBlobAsync(string repository, string sha, long size, CancellationToken ct) {
@@ -135,10 +203,12 @@ public sealed class DirectDeploymentServiceTests
         public Task DeleteAsync(string id, CancellationToken ct) => throw new NotSupportedException();
     }
 
-    private sealed class FakeTransport : IRemoteTransport
+    private sealed class FakeTransport : IRemoteTransport, IRemoteBlobReader
     {
         public List<(string Remote, string Content)> Uploads { get; } = [];
         public int Deletes { get; private set; }
+        public RemoteBlobRead RemoteRead { get; set; } = new(RemoteBlobReadKind.Unknown,null);
+        public Task<RemoteBlobRead> ReadBlobAsync(ServerProfile profile,string path,long expectedSize,CancellationToken ct)=>Task.FromResult(RemoteRead);
         public Task UploadAsync(ServerProfile profile, string path, string remote, CancellationToken ct) {
             Uploads.Add((remote, File.ReadAllText(path))); return Task.CompletedTask;
         }

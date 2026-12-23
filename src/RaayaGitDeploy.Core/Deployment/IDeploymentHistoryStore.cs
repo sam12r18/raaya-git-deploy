@@ -20,7 +20,7 @@ public sealed record DeploymentHistoryEntry(
     DateTimeOffset? FinishedAt = null,
     DeploymentHistoryEventKind EventKind = DeploymentHistoryEventKind.Deployment,
     string? ServerTargetFingerprint = null,
-    bool BaselineAdvanced = false)
+    bool BaselineAdvanced = false, IReadOnlyList<string>? SelectedCommitShas = null)
 {
     public int UploadedCount => Items.Count(item => item.Operation.Kind == DeploymentOperationKind.Upload && item.Status == DeploymentItemStatus.Succeeded);
     public int SkippedCount => Items.Count(item => item.Status == DeploymentItemStatus.Skipped);

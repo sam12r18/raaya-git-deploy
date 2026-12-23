@@ -112,6 +112,22 @@ public sealed class FluentFtpClientAdapter(string? verifiedCertificateSha256 = n
         }
     }
 
+    public async Task<RemoteBlobRead> ReadBlobAsync(string path,long expectedSize,CancellationToken ct)
+    {
+        if (expectedSize<0 || expectedSize>BoundedRemoteBlob.MaxBytes) return new(RemoteBlobReadKind.Unknown,null);
+        var client=GetConnectedClient();
+        var parent=path[..Math.Max(1,path.LastIndexOf('/'))];
+        var listing=await WithCertificateDiagnosticsAsync(()=>client.GetListing(parent,ct)).ConfigureAwait(false);
+        var item=listing.SingleOrDefault(x=>string.Equals(x.FullName,path,StringComparison.Ordinal));
+        if(item is null) return new(listing.Length==0?RemoteBlobReadKind.Unknown:RemoteBlobReadKind.Missing,null);
+        if(item.Type!=FtpObjectType.File) return new(RemoteBlobReadKind.Unknown,null);
+        if(item.Size>=0 && item.Size!=expectedSize) return new(RemoteBlobReadKind.DifferentSize,null);
+        return await WithCertificateDiagnosticsAsync(async()=>{
+            await using var stream=await client.OpenRead(path,FtpDataType.Binary,0,false,ct).ConfigureAwait(false);
+            return await BoundedRemoteBlob.ReadAsync(stream,expectedSize,ct).ConfigureAwait(false);
+        }).ConfigureAwait(false);
+    }
+
     public Task DeleteAsync(string remotePath, CancellationToken cancellationToken)
     {
         return WithCertificateDiagnosticsAsync(async () =>

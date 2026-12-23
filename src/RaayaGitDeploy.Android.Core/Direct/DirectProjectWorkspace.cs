@@ -1,0 +1,93 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
+
+namespace RaayaGitDeploy.Android.Core.Direct;
+
+/// <summary>Non-secret project metadata; per-project access credentials live in platform keystore stores.</summary>
+public sealed record DirectProject(string Id, string Name, string Repository, string Branch, string ProfileId,
+    string GitHubUser, string? FetchedHead = null, string? PulledHead = null, bool PreviewBeforeUpload = false, int? FetchedAheadCount = null, IReadOnlyList<DirectPublicationEvidence>? Publications = null)
+{
+    public static DirectProject Create(string name, string repository, string branch, string profileId, string githubUser) =>
+        new DirectProject(Guid.NewGuid().ToString("N"),name.Trim(),repository.Trim(),branch.Trim(),profileId.Trim(),githubUser.Trim()).Validate();
+
+    public DirectProject WithFetched(string sha,int? aheadCount=null) => (this with { FetchedHead = ValidateSha(sha),FetchedAheadCount=aheadCount }).Validate();
+    public DirectProject WithPulled() => FetchedHead is null
+        ? throw new InvalidOperationException("Fetch the remote branch first.")
+        : this with { PulledHead = FetchedHead,FetchedAheadCount=0 };
+    public DirectProject SwitchBranch(string branch) => branch == Branch ? this
+        : (this with { Branch = branch.Trim(), FetchedHead = null, PulledHead = null,FetchedAheadCount=null,Publications=null }).Validate();
+    public DirectProject WithPublication(string commit,DirectPublicationResult result)
+    {
+        ValidateSha(commit);
+        var evidence=(Publications??[]).Where(x=>x.CommitSha!=commit||x.Result.TargetFingerprint!=result.TargetFingerprint)
+            .Append(new DirectPublicationEvidence(commit,result)).OrderByDescending(x=>x.Result.CheckedAt).Take(300).ToArray();
+        return this with { Publications=evidence };
+    }
+
+    public DirectPublicationResult? PublicationFor(string commit,string targetFingerprint) =>
+        Publications?.FirstOrDefault(x=>x.CommitSha==commit&&x.Result.TargetFingerprint==targetFingerprint)?.Result;
+
+    public DirectProject Validate()
+    {
+        if (!Guid.TryParseExact(Id,"N",out _) || !ValidText(Name,120) ||
+            !Regex.IsMatch(Repository ?? "", @"\A[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_.-]{1,100}\z") ||
+            Repository!.Split('/')[1] is "." or ".." || !ValidText(Branch,256) || !ValidText(ProfileId,160) ||
+            !Regex.IsMatch(GitHubUser ?? "", @"\A[A-Za-z0-9][A-Za-z0-9-]{0,38}\z"))
+            throw new ArgumentException("Invalid project metadata.");
+        if (FetchedHead is not null) ValidateSha(FetchedHead);
+        if (PulledHead is not null) ValidateSha(PulledHead);
+        return this;
+    }
+    private static bool ValidText(string? value,int max) => !string.IsNullOrWhiteSpace(value) && value.Length <= max && !value.Any(char.IsControl);
+    private static string ValidateSha(string value) => Regex.IsMatch(value ?? "", @"\A[0-9a-fA-F]{40}\z")
+        ? value!.ToLowerInvariant() : throw new ArgumentException("Invalid Git object identifier.");
+}
+
+public sealed record DirectPublicationEvidence(string CommitSha,DirectPublicationResult Result);
+
+[JsonSerializable(typeof(DirectProject[]))]
+internal partial class DirectProjectJsonContext : JsonSerializerContext { }
+
+public sealed class DirectProjectWorkspace(string filePath)
+{
+    private readonly SemaphoreSlim _gate = new(1,1);
+    public async Task<IReadOnlyList<DirectProject>> LoadAsync(CancellationToken ct)
+    {
+        await _gate.WaitAsync(ct).ConfigureAwait(false);
+        try { return await ReadAsync(ct).ConfigureAwait(false); }
+        finally { _gate.Release(); }
+    }
+
+    public async Task SaveAsync(DirectProject project,CancellationToken ct)
+    {
+        project.Validate();
+        await _gate.WaitAsync(ct).ConfigureAwait(false);
+        try {
+            var entries = (await ReadAsync(ct).ConfigureAwait(false)).ToList();
+            var index = entries.FindIndex(item => item.Id == project.Id);
+            if (index < 0) entries.Add(project); else entries[index] = project;
+            if (entries.Count > 500) throw new InvalidOperationException("Too many projects.");
+            var folder = Path.GetDirectoryName(Path.GetFullPath(filePath))!;
+            Directory.CreateDirectory(folder);
+            var temp = Path.Combine(folder,Guid.NewGuid().ToString("N")+".tmp");
+            try {
+                await using (var stream = new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None))
+                    await JsonSerializer.SerializeAsync(stream,entries.ToArray(),DirectProjectJsonContext.Default.DirectProjectArray,ct).ConfigureAwait(false);
+                ct.ThrowIfCancellationRequested();
+                File.Move(temp,filePath,true);
+            } finally { if (File.Exists(temp)) File.Delete(temp); }
+        } finally { _gate.Release(); }
+    }
+    private async Task<DirectProject[]> ReadAsync(CancellationToken ct)
+    {
+        if (!File.Exists(filePath)) return [];
+        await using var stream = File.OpenRead(filePath);
+        var entries = await JsonSerializer.DeserializeAsync(stream,DirectProjectJsonContext.Default.DirectProjectArray,ct).ConfigureAwait(false)
+            ?? throw new InvalidDataException("Invalid project file.");
+        if (entries.Length > 500 || entries.Select(x=>x.Id).Distinct(StringComparer.Ordinal).Count()!=entries.Length)
+            throw new InvalidDataException("Invalid project IDs.");
+        foreach (var project in entries) project.Validate();
+        return entries;
+    }
+}

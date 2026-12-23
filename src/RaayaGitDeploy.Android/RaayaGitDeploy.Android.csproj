@@ -7,6 +7,11 @@
     <ApplicationId>ir.raaya.gitdeploy</ApplicationId>
     <ApplicationTitle>Raaya Git Deploy</ApplicationTitle>
     <SupportedOSPlatformVersion>23</SupportedOSPlatformVersion>
+    <!-- Existing JSON profile/history records and SSH providers use reflection. Keep the
+         standalone build untrimmed until Android-device trimming coverage is available. -->
+    <PublishTrimmed>false</PublishTrimmed>
+    <RunAOTCompilation>false</RunAOTCompilation>
+    <JsonSerializerIsReflectionEnabledByDefault>true</JsonSerializerIsReflectionEnabledByDefault>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\RaayaGitDeploy.Android.Core\RaayaGitDeploy.Android.Core.csproj" />

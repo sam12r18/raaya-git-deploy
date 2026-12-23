@@ -28,13 +28,15 @@ public interface IFtpClientAdapter : IAsyncDisposable
     Task UploadAsync(string localPath, string remotePath, CancellationToken cancellationToken);
     Task UploadWithProgressAsync(string localPath, string remotePath, IProgress<TransferByteProgress> progress, CancellationToken cancellationToken) =>
         UploadAsync(localPath, remotePath, cancellationToken);
+    Task<RemoteBlobRead> ReadBlobAsync(string remotePath,long expectedSize,CancellationToken ct) =>
+        Task.FromResult(new RemoteBlobRead(RemoteBlobReadKind.Unknown,null));
     Task DeleteAsync(string remotePath, CancellationToken cancellationToken);
 }
 
 /// <summary>
 /// FTP/FTPS transport kept entirely at the Desktop/agent infrastructure boundary.
 /// </summary>
-public sealed class FtpRemoteTransport : IRemoteTransport
+public sealed class FtpRemoteTransport : IRemoteTransport, IRemoteBlobReader
 {
     private readonly Func<ServerProfile, IFtpClientAdapter> _clientFactory;
     private readonly IFtpCredentialResolver _credentialResolver;
@@ -92,6 +94,12 @@ public sealed class FtpRemoteTransport : IRemoteTransport
     {
         await using var client = await ConnectForSavedProfileAsync(profile, cancellationToken).ConfigureAwait(false);
         await client.UploadWithProgressAsync(localPath, remotePath, progress, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<RemoteBlobRead> ReadBlobAsync(ServerProfile profile,string path,long expectedSize,CancellationToken ct)
+    {
+        await using var client=await ConnectForSavedProfileAsync(profile,ct).ConfigureAwait(false);
+        return await client.ReadBlobAsync(path,expectedSize,ct).ConfigureAwait(false);
     }
 
     public async Task DeleteAsync(

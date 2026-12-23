@@ -6,7 +6,7 @@ namespace RaayaGitDeploy.Infrastructure.Deployment;
 /// Keeps transport selection at the Desktop/agent infrastructure boundary.
 /// Deployment planning and history remain transport-neutral.
 /// </summary>
-public sealed class RemoteTransportRouter : IRemoteTransport
+public sealed class RemoteTransportRouter : IRemoteTransport, IRemoteBlobReader
 {
     private readonly IReadOnlyDictionary<ServerTransportKind, IRemoteTransport> _transports;
 
@@ -31,6 +31,10 @@ public sealed class RemoteTransportRouter : IRemoteTransport
 
     public Task DeleteAsync(ServerProfile profile, string remotePath, CancellationToken cancellationToken) =>
         Resolve(profile).DeleteAsync(profile, remotePath, cancellationToken);
+
+    public Task<RemoteBlobRead> ReadBlobAsync(ServerProfile profile,string path,long expectedSize,CancellationToken ct) =>
+        Resolve(profile) is IRemoteBlobReader reader ? reader.ReadBlobAsync(profile,path,expectedSize,ct)
+        : Task.FromResult(new RemoteBlobRead(RemoteBlobReadKind.Unknown,null));
 
     private IRemoteTransport Resolve(ServerProfile profile)
     {

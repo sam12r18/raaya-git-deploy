@@ -13,6 +13,12 @@ public interface IDirectGitSource
     Task<byte[]> ReadBlobAsync(string repository, string sha, long size, CancellationToken ct);
 }
 
+public interface IDirectCommitSource : IDirectGitSource
+{
+    Task<IReadOnlyList<DirectGitHubCommit>> GetCommitsAsync(string repository, string headSha, CancellationToken ct);
+    Task<DirectGitHubCommitFiles> GetCommitFilesAsync(string repository, string commitSha, CancellationToken ct);
+}
+
 public static class DirectGitBlob
 {
     public static bool Verify(string expectedSha, byte[] bytes)

@@ -11,11 +11,11 @@ namespace RaayaGitDeploy.Android.Core.Direct;
 public sealed record DirectGitHubRepository(string FullName, bool IsPrivate, string DefaultBranch);
 public sealed record DirectGitHubBranch(string Name, string HeadSha);
 public sealed record DirectGitHubCommit(string Sha, string Subject, string Author, DateTimeOffset? AuthoredAt);
-public sealed record DirectGitHubFile(string Path, string Status, string? PreviousPath, int Additions, int Deletions, string? Patch);
+public sealed record DirectGitHubFile(string Path, string Status, string? PreviousPath, int Additions, int Deletions, string? Patch, string? BlobSha = null);
 public sealed record DirectGitHubCommitFiles(string CommitSha, IReadOnlyList<DirectGitHubFile> Files, bool IsComplete);
 
 /// <summary>Read-only, direct HTTPS GitHub metadata access; no credentials or requests to deployment hosts.</summary>
-public sealed class DirectGitHubClient(HttpClient http, IAccessTokenStore tokens) : IDirectGitSource
+public sealed class DirectGitHubClient(HttpClient http, IAccessTokenStore tokens) : IDirectCommitSource
 {
     private static readonly Uri Origin = new("https://api.github.com/");
     private const int PageSize = 100;
@@ -62,7 +62,7 @@ public sealed class DirectGitHubClient(HttpClient http, IAccessTokenStore tokens
             {
                 result.Add(new DirectGitHubFile(RequiredString(item, "filename"), RequiredString(item, "status"),
                     OptionalString(item, "previous_filename"), item.GetProperty("additions").GetInt32(),
-                    item.GetProperty("deletions").GetInt32(), OptionalString(item, "patch")));
+                    item.GetProperty("deletions").GetInt32(), OptionalString(item, "patch"), OptionalString(item,"sha")));
             }
             if (files.GetArrayLength() < PageSize)
                 return new(commitSha, result, true);

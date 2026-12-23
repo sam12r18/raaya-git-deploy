@@ -9,7 +9,7 @@ using RaayaGitDeploy.Android.Security;
 namespace RaayaGitDeploy.Android;
 
 /// <summary>Standalone Android launcher. GitHub history opens a distinct, explicitly reviewed deployment flow.</summary>
-[Activity(Label = "Raaya Git Deploy", MainLauncher = true, Exported = true)]
+[Activity(Label = "Raaya Git Deploy", MainLauncher = false, Exported = false)]
 public sealed class DirectGitHubActivity : Activity
 {
     private enum Screen { Repositories, Branches, Commits, Files, Patch }
