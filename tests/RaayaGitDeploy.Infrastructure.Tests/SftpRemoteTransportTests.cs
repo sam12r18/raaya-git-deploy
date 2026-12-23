@@ -57,6 +57,24 @@ public sealed class SftpRemoteTransportTests
         }
     }
 
+    [Fact]
+    public async Task RemoteReadRequiresVerifiedHostAndDoesNotMutate()
+    {
+        var client=new FakeSftpClient {PresentedHostKey="SHA256:trusted-key"};
+        var transport=new SftpRemoteTransport(_=>client,new FixedHostKeyVerifier("SHA256:trusted-key"));
+        var result=await transport.ReadBlobAsync(Profile(),"/srv/app/file.txt",3,CancellationToken.None);
+        Assert.Equal(RemoteBlobReadKind.Content,result.Kind);
+        Assert.Equal(new byte[]{1,2,3},result.Bytes);
+        Assert.True(client.ConnectionAccepted);
+        Assert.True(client.Disposed);
+        Assert.Null(client.Uploaded);
+        Assert.Null(client.DeletedPath);
+        var wrong=new FakeSftpClient {PresentedHostKey="SHA256:changed-key"};
+        await Assert.ThrowsAsync<InvalidOperationException>(()=>new SftpRemoteTransport(_=>wrong,new FixedHostKeyVerifier("SHA256:trusted-key"))
+            .ReadBlobAsync(Profile(),"/srv/app/file.txt",3,CancellationToken.None));
+        Assert.False(wrong.Read);
+    }
+
     private static ServerProfile Profile() => new(
         "prod", "Production", "example.test", 22, "deploy", "/srv/app",
         ServerAuthenticationMode.SshKey, "keys/prod");
@@ -74,6 +92,13 @@ public sealed class SftpRemoteTransportTests
         public bool Disposed { get; private set; }
         public (string Local, string Remote)? Uploaded { get; private set; }
         public string? DeletedPath { get; private set; }
+        public bool Read {get;private set;}
+        public Task<RemoteBlobRead> ReadBlobAsync(string remotePath,long expectedSize,CancellationToken ct)
+        {
+            Assert.True(ConnectionAccepted);
+            Read=true;
+            return Task.FromResult(new RemoteBlobRead(RemoteBlobReadKind.Content,[1,2,3]));
+        }
 
         public Task ConnectAsync(Func<string, bool> verifyHostKey, CancellationToken cancellationToken)
         {

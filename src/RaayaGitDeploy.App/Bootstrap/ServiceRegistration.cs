@@ -51,6 +51,8 @@ public static class ServiceRegistration
                 [ServerTransportKind.Ftps] = ftp
             });
         });
+        services.AddSingleton<IRemoteBlobReader>(provider=>(IRemoteBlobReader)provider.GetRequiredService<IRemoteTransport>());
+        services.AddTransient<DesktopCommitPublicationService>();
         services.AddTransient<DeploymentQueueViewModel>();
         services.AddTransient<ServersViewModel>();
         services.AddTransient<DeploymentPlanner>();

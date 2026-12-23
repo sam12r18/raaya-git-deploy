@@ -60,6 +60,10 @@ public interface IGitRepositoryService
         string repositoryPath, string commitSha, CancellationToken cancellationToken) =>
         throw new NotSupportedException("Reading Git tree entries is unavailable.");
 
+    Task<IReadOnlyList<GitCommitBlobEntry>> GetCommitBlobEntriesAsync(
+        string repositoryPath, string commitSha, IReadOnlyList<string> paths, CancellationToken cancellationToken) =>
+        throw new NotSupportedException("Reading exact commit blobs is unavailable.");
+
     Task<string> GetCommitFileDiffAsync(
         string repositoryPath,
         string commitSha,

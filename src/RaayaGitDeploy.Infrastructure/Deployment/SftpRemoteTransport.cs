@@ -13,9 +13,11 @@ public interface ISftpClientAdapter : IAsyncDisposable
     Task<IReadOnlyList<string>> ListAsync(string remotePath, CancellationToken cancellationToken);
     Task UploadAsync(string localPath, string remotePath, CancellationToken cancellationToken);
     Task DeleteAsync(string remotePath, CancellationToken cancellationToken);
+    Task<RemoteBlobRead> ReadBlobAsync(string remotePath,long expectedSize,CancellationToken ct)=>
+        Task.FromResult(new RemoteBlobRead(RemoteBlobReadKind.Unknown,null));
 }
 
-public sealed class SftpRemoteTransport : IRemoteTransport
+public sealed class SftpRemoteTransport : IRemoteTransport, IRemoteBlobReader
 {
     private readonly Func<ServerProfile, ISftpClientAdapter> _clientFactory;
     private readonly IHostKeyVerifier _hostKeyVerifier;
@@ -59,6 +61,13 @@ public sealed class SftpRemoteTransport : IRemoteTransport
     {
         await using var client = await ConnectVerifiedAsync(profile, cancellationToken).ConfigureAwait(false);
         await client.DeleteAsync(remotePath, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<RemoteBlobRead> ReadBlobAsync(ServerProfile profile,string path,long expectedSize,CancellationToken ct)
+    {
+        if(expectedSize<0||expectedSize>BoundedRemoteBlob.MaxBytes)return new(RemoteBlobReadKind.Unknown,null);
+        await using var client=await ConnectVerifiedAsync(profile,ct).ConfigureAwait(false);
+        return await client.ReadBlobAsync(path,expectedSize,ct).ConfigureAwait(false);
     }
 
     private async Task<ISftpClientAdapter> ConnectVerifiedAsync(

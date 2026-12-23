@@ -221,7 +221,7 @@
       <Border Grid.Row="1" Background="{ThemeResource WorkbenchSoftFillBrush}" CornerRadius="4" Padding="6,5">
         <Grid ColumnSpacing="8">
           <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="100"/><ColumnDefinition Width="112"/><ColumnDefinition Width="70"/></Grid.ColumnDefinitions>
-          <TextBlock Text="Subject" FontSize="12" FontWeight="SemiBold"/>
+          <TextBlock Text="Subject / host status" FontSize="12" FontWeight="SemiBold"/>
           <TextBlock Grid.Column="1" Text="Author" FontSize="12" FontWeight="SemiBold"/>
           <TextBlock Grid.Column="2" Text="Date" FontSize="12" FontWeight="SemiBold"/>
           <TextBlock Grid.Column="3" Text="SHA" FontSize="12" FontWeight="SemiBold"/>
@@ -230,12 +230,16 @@
       <ListView Grid.Row="2" x:Name="CommitsList" ItemsSource="{x:Bind ViewModel.Commits}" SelectionMode="Multiple" SelectionChanged="CommitsList_SelectionChanged">
         <ListView.ItemContainerStyle><Style TargetType="ListViewItem"><Setter Property="HorizontalContentAlignment" Value="Stretch"/><Setter Property="MinHeight" Value="30"/><Setter Property="Padding" Value="0"/></Style></ListView.ItemContainerStyle>
         <ListView.ItemTemplate><DataTemplate>
-          <Grid Padding="6,3" ColumnSpacing="8">
+          <Grid Padding="6,3" ColumnSpacing="8" RowSpacing="2">
+            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
             <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="100"/><ColumnDefinition Width="112"/><ColumnDefinition Width="70"/></Grid.ColumnDefinitions>
             <TextBlock Text="{Binding Subject}" FontSize="13" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding Subject}" VerticalAlignment="Center"/>
             <TextBlock Grid.Column="1" Text="{Binding AuthorName}" FontSize="12" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding AuthorName}" VerticalAlignment="Center"/>
             <TextBlock Grid.Column="2" Text="{Binding AuthorDateDisplay}" FontSize="12" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding AuthorDateTooltip}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center"/>
             <TextBlock Grid.Column="3" Text="{Binding ShortSha}" FontFamily="Consolas" FontSize="12" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding Sha}" VerticalAlignment="Center"/>
+            <Button Grid.Row="1" Grid.ColumnSpan="4" Tag="CommitPublicationBadge" Content="Unknown" FontSize="11" Padding="5,2"
+                    HorizontalAlignment="Left" VerticalAlignment="Center" Loaded="CommitPublicationBadge_Loaded"
+                    DataContextChanged="CommitPublicationBadge_DataContextChanged" Click="CompareCommitPublication_Click"/>
           </Grid>
         </DataTemplate></ListView.ItemTemplate>
       </ListView>

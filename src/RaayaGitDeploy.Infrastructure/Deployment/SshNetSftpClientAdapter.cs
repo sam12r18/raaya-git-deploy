@@ -1,4 +1,5 @@
 using Renci.SshNet;
+using Renci.SshNet.Common;
 using RaayaGitDeploy.Core.Deployment;
 
 namespace RaayaGitDeploy.Infrastructure.Deployment;
@@ -53,6 +54,20 @@ public sealed class SshNetSftpClientAdapter : ISftpClientAdapter
 
     public Task DeleteAsync(string remotePath, CancellationToken cancellationToken) =>
         Task.Run(() => _client.DeleteFile(remotePath), cancellationToken);
+
+    public async Task<RemoteBlobRead> ReadBlobAsync(string path,long expectedSize,CancellationToken ct)
+    {
+        if(expectedSize<0||expectedSize>BoundedRemoteBlob.MaxBytes)return new(RemoteBlobReadKind.Unknown,null);
+        try
+        {
+            var attrs=await _client.GetAttributesAsync(path,ct).ConfigureAwait(false);
+            if(!attrs.IsRegularFile||attrs.IsSymbolicLink)return new(RemoteBlobReadKind.Unknown,null);
+            if(attrs.Size!=expectedSize)return new(RemoteBlobReadKind.DifferentSize,null);
+            await using var stream=await _client.OpenAsync(path,FileMode.Open,FileAccess.Read,ct).ConfigureAwait(false);
+            return await BoundedRemoteBlob.ReadAsync(stream,expectedSize,ct).ConfigureAwait(false);
+        }
+        catch(SftpPathNotFoundException){return new(RemoteBlobReadKind.Missing,null);}
+    }
 
     public ValueTask DisposeAsync()
     {

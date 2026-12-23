@@ -4,8 +4,10 @@ using RaayaGitDeploy.Core.Deployment;
 namespace RaayaGitDeploy.Infrastructure.GitCli;
 
 /// <summary>Local path and explicit destination binding only; never credentials.</summary>
-public sealed record DesktopProjectEntry(string RepositoryPath,string? TargetId=null,string? TargetFingerprint=null,bool PreviewBeforeUpload=false,string? TargetLabel=null,string? BranchName=null,int? Ahead=null,int? Behind=null)
+public sealed record DesktopProjectEntry(string RepositoryPath,string? TargetId=null,string? TargetFingerprint=null,bool PreviewBeforeUpload=false,string? TargetLabel=null,string? BranchName=null,int? Ahead=null,int? Behind=null,IReadOnlyList<DesktopCommitPublication>? Publications=null)
 {
+    public CommitPublicationResult? PublicationFor(string commit,ServerProfile profile) =>
+        Publications?.FirstOrDefault(p=>p.CommitSha==commit&&p.Result.TargetFingerprint==ServerTargetIdentity.Fingerprint(profile))?.Result;
     public string Name => Path.GetFileName(Path.TrimEndingDirectorySeparator(RepositoryPath));
     public string Destination => TargetLabel ?? "No target bound";
     public string GitSummary => $"{BranchName??"Branch not read"} • {(Behind.HasValue?$"{Behind} incoming / {Ahead} ahead":"incoming unknown")}";
@@ -13,6 +15,8 @@ public sealed record DesktopProjectEntry(string RepositoryPath,string? TargetId=
         TargetId is null || TargetFingerprint is null ? null : profiles.SingleOrDefault(p=>p.Id==TargetId&&
             string.Equals(ServerTargetIdentity.Fingerprint(p),TargetFingerprint,StringComparison.Ordinal));
 }
+
+public sealed record DesktopCommitPublication(string CommitSha,CommitPublicationResult Result);
 
 public sealed class JsonDesktopProjectCatalog(string storagePath)
 {
@@ -41,6 +45,20 @@ public sealed class JsonDesktopProjectCatalog(string storagePath)
     public Task RecordBranchAsync(string path,string? branch,int? ahead,int? behind,CancellationToken ct) =>
         UpdateAsync(path,existing=>(existing??throw new InvalidOperationException("Open the project first.")) with
         {BranchName=branch,Ahead=ahead,Behind=behind},ct);
+
+    public Task RecordPublicationAsync(string path,string commit,CommitPublicationResult result,CancellationToken ct) =>
+        UpdateAsync(path,existing=>{
+            if(existing is null||existing.TargetFingerprint!=result.TargetFingerprint)
+                throw new InvalidOperationException("The saved project destination changed during comparison.");
+            if(commit.Length is not (40 or 64)||!commit.All(Uri.IsHexDigit))throw new ArgumentException("Expected an exact commit SHA.");
+            return existing with{Publications=new[]{new DesktopCommitPublication(commit,result)}
+                .Concat((existing.Publications??[]).Where(p=>p.CommitSha!=commit||p.Result.TargetFingerprint!=result.TargetFingerprint))
+                .Take(100).ToArray()};
+        },ct);
+
+    public Task InvalidatePublicationsAsync(string path,string fingerprint,CancellationToken ct) =>
+        UpdateAsync(path,existing=>(existing??throw new InvalidOperationException("Open the project first.")) with
+        {Publications=(existing.Publications??[]).Where(p=>p.Result.TargetFingerprint!=fingerprint).ToArray()},ct);
 
     private static string Normalize(string path)
     {

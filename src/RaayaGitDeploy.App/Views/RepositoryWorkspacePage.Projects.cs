@@ -92,6 +92,7 @@ public sealed partial class RepositoryWorkspacePage
         var git=_currentProject?.GitSummary??"Git status not yet checked.";
         QuickGitStatus.Text=$"{git} • {ViewModel.LocalChangeCount} local path(s) • counts from last local Git refs";
         QuickUploadButton.IsEnabled=target is not null&&ViewModel.RepositoryPath is not null&&!HistorySelectionBusy&&CommitsList.SelectedItems.Count>0;
+        RefreshPublicationBadges();
     }
 
     private async Task ReadQuickGitStatusAsync()

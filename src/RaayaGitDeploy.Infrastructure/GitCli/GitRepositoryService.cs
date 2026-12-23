@@ -176,6 +176,45 @@ public sealed class GitRepositoryService : IGitRepositoryService
         return entries;
     }
 
+    public async Task<IReadOnlyList<GitCommitBlobEntry>> GetCommitBlobEntriesAsync(
+        string repositoryPath, string commitSha, IReadOnlyList<string> paths, CancellationToken cancellationToken)
+    {
+        if (commitSha.Length is not (40 or 64) || !commitSha.All(Uri.IsHexDigit))
+            throw new ArgumentException("Expected an exact commit SHA.", nameof(commitSha));
+        var root = await RunRequiredAsync(repositoryPath, ["rev-parse", "--show-toplevel"], cancellationToken);
+        var commit = await ResolveCommitAsync(root, commitSha, cancellationToken);
+        if (!string.Equals(commit,commitSha,StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("The selected commit could not be resolved exactly.");
+        if(paths.Count>1000)throw new InvalidOperationException("Too many comparison paths.");
+        var selected=paths.ToHashSet(StringComparer.Ordinal);
+        var entries=new List<GitCommitBlobEntry>();
+        foreach(var batch in selected.Chunk(4))
+        {
+            foreach(var path in batch)
+            {
+                if(path.Contains('\\') || path.Length>4096)throw new ArgumentException("Unsupported Git path.");
+                ValidateRepositoryRelativePath(root,path);
+            }
+            // Literal pathspecs and exact commit keep the working tree out of this comparison.
+            string[] args=["--literal-pathspecs","ls-tree","-r","-l","-z","--full-tree",commit,"--", ..batch];
+            var result=await _runner.RunAsync(root,args,cancellationToken);
+            if(result.ExitCode!=0)throw new InvalidOperationException(BuildGitFailureMessage(args,result));
+            foreach(var record in result.StandardOutput.Split('\0',StringSplitOptions.RemoveEmptyEntries))
+            {
+                var tab=record.IndexOf('\t');
+                if(tab<0)throw new InvalidOperationException("Invalid Git tree entry.");
+                var fields=record[..tab].Split(' ',StringSplitOptions.RemoveEmptyEntries);
+                var path=record[(tab+1)..];
+                if(fields.Length!=4)throw new InvalidOperationException("Invalid Git blob metadata.");
+                if(!selected.Contains(path)||fields[0] is not ("100644" or "100755")||fields[1]!="blob")continue;
+                if(!long.TryParse(fields[3],NumberStyles.None,CultureInfo.InvariantCulture,out var size)||size<0)
+                    throw new InvalidOperationException("Invalid Git blob size.");
+                entries.Add(new(path,fields[2],size));
+            }
+        }
+        return entries;
+    }
+
     public async Task<string> GetDiffBetweenAsync(string repositoryPath, string baseRef, string targetRef, string path, CancellationToken cancellationToken)
     {
         var root = await RunRequiredAsync(repositoryPath, ["rev-parse", "--show-toplevel"], cancellationToken);
