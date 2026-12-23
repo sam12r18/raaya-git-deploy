@@ -10,5 +10,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\RaayaGitDeploy.Android.Core\RaayaGitDeploy.Android.Core.csproj" />
+    <ProjectReference Include="..\RaayaGitDeploy.Infrastructure\RaayaGitDeploy.Infrastructure.csproj" />
   </ItemGroup>
 </Project>

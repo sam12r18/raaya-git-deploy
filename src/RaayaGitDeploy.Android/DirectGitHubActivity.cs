@@ -78,6 +78,9 @@ public sealed class DirectGitHubActivity : Activity
             _status.Text = "اتصال قطع شد.";
         });
         root.AddView(_disconnect);
+        var servers = new Button(this) { Text = "مدیریت سرورها | FTP/FTPS" };
+        servers.Click += (_, _) => { if (!_busy) StartActivity(new global::Android.Content.Intent(this, typeof(DirectServersActivity))); };
+        root.AddView(servers);
         var nav = new LinearLayout(this) { Orientation = Orientation.Horizontal };
         _back = new Button(this) { Text = "بازگشت" };
         _back.Click += (_, _) => Back();

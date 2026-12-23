@@ -36,7 +36,8 @@ Android now targets independent GitHub → FTP/FTPS deployment, even when the de
 
 - Direct GitHub HTTPS read-only repository, branch, pinned commit history and changed-file review; no mandatory companion service.
 - Store GitHub tokens and FTP/FTPS secrets in separate Android Keystore-protected stores.
-- Next: profile and connection-test screens, immutable deployment range and file staging, review of exact remote mappings, explicit confirmation, transfer result and history. No automatic deletes or premature advancement of the successful baseline.
+- Added server profile management, separate protected FTP/FTPS passwords, folder mappings and read-only connection test using the shared transport and FTPS validation. Native/device acceptance pending.
+- Next: immutable deployment range and file staging, review of exact remote mappings, explicit confirmation, transfer result and history. No automatic deletes or premature advancement of the successful baseline.
 - Existing experimental Mobile Companion remains separate and unchanged in its underlying authorization contracts.
 
 ---

@@ -32,7 +32,7 @@ Deployment History
 
 ## Standalone Android
 
-The owner selected autonomous Android operation on 2026-12-23. The first direct slice browses GitHub repositories, branches, pinned commit history and changed files using a Keystore-protected, read-only token. FTP/FTPS target profiles, file staging and reviewed deployment are subsequent work; this slice does not yet upload files to a host. See [ADR 0006](docs/adr/0006-standalone-android-deployment.md).
+The owner selected autonomous Android operation on 2026-12-23. The first direct slice browses GitHub repositories, branches, pinned commit history and changed files using a Keystore-protected, read-only token. Standalone Android also saves FTP/FTPS target profiles with independent encrypted passwords, folder mappings and a read-only connection test. File staging and reviewed deployment are subsequent work; this slice does not yet upload files to a host. See [ADR 0006](docs/adr/0006-standalone-android-deployment.md).
 
 ## Product Principles
 
