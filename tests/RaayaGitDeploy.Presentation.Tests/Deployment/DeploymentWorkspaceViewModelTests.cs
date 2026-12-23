@@ -550,8 +550,12 @@ public sealed class DeploymentWorkspaceViewModelTests
             await sut.LoadServersAsync(CancellationToken.None);
             queue.AddGitChanges(root, [new("existing.cs", GitChangeKind.Modified)]);
             var version = queue.Version;
-            var blocked = await Assert.ThrowsAsync<InvalidOperationException>(() => sut.PrepareProjectFilesUploadAsync(root, [".env"], target, CancellationToken.None));
-            Assert.Contains("Protected local path", blocked.Message);
+            var blocked = await sut.PrepareProjectFilesUploadAsync(root, [".env"], target, CancellationToken.None);
+            Assert.Equal(0, blocked.PreviewReview!.UploadCount);
+            Assert.Contains("Protected local path", Assert.Single(blocked.PreviewReview.SkippedOperations).SkipReason!);
+            var skippedOnly = await sut.ExecuteProjectFilesUploadAsync(blocked, root, false, CancellationToken.None);
+            Assert.Equal(1, skippedOnly.SkippedCount);
+            Assert.Empty(transport.Uploads);
             var reviewed = await sut.PrepareProjectFilesUploadAsync(root, [".htaccess", "web/dist/app.js", "private.pem"], target, CancellationToken.None);
             Assert.All(reviewed.Queue.Items, item => Assert.Equal(DeploymentQueueSource.ManualFile, item.Source));
             Assert.Equal(new[] { "/core/.htaccess", "/public_html/app/app.js", "/core/private.pem" }, reviewed.PreviewReview!.Operations.Select(operation => operation.RemotePath));
@@ -759,6 +763,48 @@ public sealed class DeploymentWorkspaceViewModelTests
             Assert.Single(transport.Uploads);
         }
         finally { Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public async Task DirectHistoryUploadsMappedFilesAndReportsProtectedEnvWithoutReadingOrTransferringIt()
+    {
+        var root=Path.Combine(Path.GetTempPath(),Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            File.WriteAllText(Path.Combine(root,"app.php"),"committed");
+            File.WriteAllText(Path.Combine(root,".env.example"),"SAMPLE=value");
+            File.WriteAllText(Path.Combine(root,".env"),"PRIVATE=test");
+            var target=new ServerProfile("target","Target","example.test",22,"user","/",ServerAuthenticationMode.SshKey,"key",
+                PathMappings:[new(".","/core")]);
+            var planner=new DeploymentPlanner();
+            var transport=new FakeTransport();
+            var git=new ReviewGitStub(new GitRepositoryContext(root,"master","target"))
+            {
+                Status=[new(".env.example",GitChangeKind.Modified,null,false,true)],
+                HeadClean=file=>file=="app.php"
+            };
+            var servers=new ServersViewModel(new FakeStore(target),transport);
+            var history=new FakeHistoryStore();
+            var sut=new DeploymentWorkspaceViewModel(new DeploymentQueueViewModel(),servers,new DeploymentDryRunViewModel(planner),planner,new DeploymentExecutor(transport),history,git);
+            await sut.LoadServersAsync(CancellationToken.None);
+            var direct=await sut.PrepareDirectUploadAsync(new HistoryDeploymentPreview(git.Context,[new("app.php",GitChangeKind.Modified),new(".env.example",GitChangeKind.Modified),new(".env",GitChangeKind.Modified)],1,true),target,CancellationToken.None);
+            Assert.True(direct.CanDeploy);
+            Assert.Equal(1,direct.PreviewReview!.UploadCount);
+            Assert.Equal(2,direct.PreviewReview.SkipCount);
+            Assert.All(direct.PreviewReview.SkippedOperations, op=>Assert.Contains("Protected local path",op.SkipReason!));
+            sut.AdoptDirectUpload(direct,false);
+            var result=await sut.ExecuteAsync(root,CancellationToken.None);
+            Assert.Equal(1,result.UploadedCount);
+            Assert.Equal(2,result.SkippedCount);
+            Assert.Equal("/core/app.php",Assert.Single(transport.Uploads).RemotePath);
+            Assert.False(sut.LastBaselineAdvanced);
+            var entry=Assert.Single(await history.LoadAsync(CancellationToken.None));
+            Assert.Equal(2,entry.SkippedCount);
+            Assert.False(entry.BaselineAdvanced);
+            Assert.Contains(entry.Items,x=>x.Status==DeploymentItemStatus.Skipped&&x.Error!.Contains(".env.example"));
+        }
+        finally { Directory.Delete(root,true); }
     }
 
     private sealed class ReviewGitStub(GitRepositoryContext context) : IGitRepositoryService

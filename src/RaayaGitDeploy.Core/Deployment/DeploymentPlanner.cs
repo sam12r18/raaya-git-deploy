@@ -83,7 +83,15 @@ public sealed class DeploymentPlanner
         for (var i=0;i<queued.Length;i++)
         {
             var relative = Path.GetRelativePath(root, unmapped.Operations[i].LocalPath);
-            var destination = DeploymentPathMappings.TryResolve(rules, relative);
+            var (destination, protectedReason) = DeploymentPathMappings.ResolveForPlan(rules, relative);
+            if (protectedReason is not null)
+            {
+                // A protected path is never assigned a destination or transferred. Preserve its
+                // exact reason in the same partial-deployment report as an unmapped file.
+                mapped.Add(new DeploymentOperation(DeploymentOperationKind.Skip, unmapped.Operations[i].LocalPath,
+                    string.Empty, protectedReason));
+                continue;
+            }
             if (!string.IsNullOrWhiteSpace(queued[i].RemotePath) &&
                 !string.Equals(queued[i].RemotePath, destination, StringComparison.Ordinal))
                 throw new InvalidOperationException("Explicit remote path conflicts with the configured folder mapping.");

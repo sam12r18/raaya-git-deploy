@@ -120,7 +120,7 @@ public sealed class DeploymentPlannerTests
     }
 
     [Fact]
-    public void Mapping_rejects_remote_root_escape_duplicate_destination_and_private_paths()
+    public void Mapping_rejects_remote_root_escape_duplicate_destination_and_invalid_paths()
     {
         var repo=Path.Combine(Path.GetTempPath(),"raayacore");
         Assert.Throws<ArgumentException>(()=>DeploymentPathMappings.Parse("public => /other","/account"));
@@ -128,8 +128,32 @@ public sealed class DeploymentPlannerTests
         var planner=new DeploymentPlanner();
         var profile=Mapped(new("one","/public_html"),new("two","/public_html"));
         Assert.Throws<InvalidOperationException>(()=>planner.Plan(repo,profile,[new("one/app.js",DeploymentQueueSource.GitDetected),new("unmapped/docs.md",DeploymentQueueSource.GitDetected),new("two/app.js",DeploymentQueueSource.GitDetected)],true));
-        Assert.Throws<InvalidOperationException>(()=>planner.Plan(repo,Mapped(new DeploymentPathMapping(".","/raaya_core")),[new(".env",DeploymentQueueSource.GitDetected)],true));
         Assert.Throws<InvalidOperationException>(()=>planner.Plan(repo,profile,[new("unmapped/docs.md",DeploymentQueueSource.GitDetected,"/public_html/docs.md")],true));
         Assert.Throws<InvalidOperationException>(()=>planner.Plan(repo,profile,[new("../outside.md",DeploymentQueueSource.GitDetected)],true));
+    }
+
+    [Fact]
+    public void Mapped_protected_paths_are_reviewable_skips_and_never_receive_a_destination()
+    {
+        var repo=Path.Combine(Path.GetTempPath(),"raayacore");
+        var profile=Mapped(new(".", "/raaya_core"), new("public", "/public_html"));
+        var planner=new DeploymentPlanner();
+        var paths=new[] {"app/Service.php",".env.example",".env","config/.ENV.production","nested/.git/config","public/app.js"};
+        var items=paths.Select(path=>new DeploymentQueueItem(path,DeploymentQueueSource.GitDetected)).ToArray();
+        var plan=planner.Plan(repo,profile,items,true);
+        Assert.Equal(2,plan.Operations.Count(x=>x.Kind==DeploymentOperationKind.Upload));
+        Assert.Equal(new[]{"/raaya_core/app/Service.php","/public_html/app.js"},plan.Operations.Where(x=>x.Kind==DeploymentOperationKind.Upload).Select(x=>x.RemotePath));
+        var skipped=plan.Operations.Where(x=>x.Kind==DeploymentOperationKind.Skip).ToArray();
+        Assert.Equal(4,skipped.Length);
+        Assert.All(skipped, operation=>{
+            Assert.Empty(operation.RemotePath);
+            Assert.Contains("Protected local path",operation.SkipReason!);
+        });
+        Assert.Contains(skipped, x=>x.SkipReason!.Contains(".env.example"));
+        Assert.Equal(plan.Operations,planner.Plan(repo,profile,items,false).Operations);
+        Assert.Throws<InvalidOperationException>(()=>DeploymentPathMappings.TryResolve(profile.PathMappings!, ".env"));
+        var deletion=Assert.Single(planner.Plan(repo,profile,[new(".env",DeploymentQueueSource.GitDetected,Action:DeploymentQueueAction.Delete)],true).Operations);
+        Assert.Equal(DeploymentOperationKind.Skip,deletion.Kind);
+        Assert.Empty(deletion.RemotePath);
     }
 }

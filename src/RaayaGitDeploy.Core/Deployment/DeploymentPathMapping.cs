@@ -44,20 +44,30 @@ public static class DeploymentPathMappings
     /// <summary>Only a valid path without a matching rule returns null. Protected paths and invalid rules remain errors.</summary>
     public static string? TryResolve(IReadOnlyList<DeploymentPathMapping> rules, string relativePath)
     {
+        var (destination, protectedReason) = ResolveForPlan(rules, relativePath);
+        if (protectedReason is not null) throw new InvalidOperationException(protectedReason);
+        return destination;
+    }
+
+    /// <summary>Classify protected files for a reviewable skip without assigning a remote destination.
+    /// Malformed paths are still errors; the strict resolver above still rejects protected files.</summary>
+    internal static (string? Destination, string? ProtectedReason) ResolveForPlan(
+        IReadOnlyList<DeploymentPathMapping> rules, string relativePath)
+    {
         var path = relativePath.Replace('\\','/');
         if (path.StartsWith('/') || path.Contains(':') || path.Split('/').Any(part => part is "" or "." or ".." || part.Any(char.IsControl)))
             throw new InvalidOperationException($"Invalid repository-relative mapping path: {path}");
         if (path.Split('/').Any(part => part.Equals(".git",StringComparison.OrdinalIgnoreCase) ||
             part.Equals(".env",StringComparison.OrdinalIgnoreCase) || part.StartsWith(".env.",StringComparison.OrdinalIgnoreCase)))
-            throw new InvalidOperationException($"Protected local path cannot be deployed through a folder mapping: {path}");
+            return (null, $"Protected local path cannot be deployed through a folder mapping: {path}");
         foreach(var rule in rules)
         {
             string? remainder = rule.LocalPrefix == "." ? path :
                 path.StartsWith(rule.LocalPrefix + "/",StringComparison.OrdinalIgnoreCase) ? path[(rule.LocalPrefix.Length+1)..] : null;
             if (string.IsNullOrEmpty(remainder)) continue;
-            return rule.RemoteDirectory.TrimEnd('/') + "/" + remainder;
+            return (rule.RemoteDirectory.TrimEnd('/') + "/" + remainder, null);
         }
-        return null;
+        return (null, null);
     }
 
     public static string RemoteDirectory(string input)
