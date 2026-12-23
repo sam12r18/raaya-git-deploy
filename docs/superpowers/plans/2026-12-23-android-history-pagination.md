@@ -1,0 +1,5 @@
+# Extend Android immutable commit history
+
+Approved existing project workflow; expand from recent 30 to bounded pages (30 per page, 20 pages maximum), keep 30 selected commits per upload. Read pages only from the saved pulled SHA; changing Fetch alone does not change it. Validate page numbering, uniqueness, first commit and cap. The planner independently walks the same pinned history before any transport operation; older selections cannot introduce unselected commit paths. Get exact incoming count from GitHub comparison if a matching common ancestor exists; otherwise unknown. Preserve selection and scroll on «کامیت‌های قدیمی‌تر». No new credentials, branch, remote or host operation. Test HTTP fixture, multi-page selected preview, duplicate/exhaustion, comparison counts, Android core and native build.
+
+Implementation: 107 Android core tests passed, including second history page, duplicate page rejection, exact 78 incoming commits, divergence and pruned compare. Native local restore/build encountered an Android arm64 project-reference object-output issue; platform CI verification is required. No package release or live host transfer.

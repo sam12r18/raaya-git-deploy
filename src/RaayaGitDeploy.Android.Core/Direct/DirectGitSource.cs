@@ -16,6 +16,11 @@ public interface IDirectGitSource
 public interface IDirectCommitSource : IDirectGitSource
 {
     Task<IReadOnlyList<DirectGitHubCommit>> GetCommitsAsync(string repository, string headSha, CancellationToken ct);
+    async Task<DirectCommitHistoryPage> GetCommitPageAsync(string repository,string headSha,int page,CancellationToken ct)
+    {
+        if(page!=1)throw new ArgumentOutOfRangeException(nameof(page));
+        return new(page,await GetCommitsAsync(repository,headSha,ct).ConfigureAwait(false),false);
+    }
     Task<DirectGitHubCommitFiles> GetCommitFilesAsync(string repository, string commitSha, CancellationToken ct);
 }
 

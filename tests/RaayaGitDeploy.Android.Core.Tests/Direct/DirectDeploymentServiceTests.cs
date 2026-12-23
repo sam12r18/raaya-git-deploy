@@ -116,6 +116,29 @@ public sealed class DirectDeploymentServiceTests
     }
 
     [Fact]
+    public async Task Selected_older_commit_is_verified_on_second_pinned_history_page()
+    {
+        using var fixture=new Fixture();
+        fixture.Git.Selective=true;fixture.Git.Paged=true;
+        var ct=TestContext.Current.CancellationToken;
+        var older=new string('d',40);
+        var preview=await fixture.Service.PreviewCommitsAsync("owner/repo","main",HeadSha,[older],"prod",ct);
+        Assert.Equal([1,2],fixture.Git.RequestedPages);
+        Assert.Equal(older,Assert.Single(preview.SelectedCommitShas!));
+        Assert.Equal(Blob,preview.Rows.Single(x=>x.Path=="public/index.php").BlobSha);
+        Assert.DoesNotContain(preview.Rows,r=>r.Path=="public/unselected.php");
+        Assert.Empty(fixture.Transport.Uploads);
+    }
+
+    [Fact]
+    public async Task Duplicated_history_page_never_authorizes_a_selection()
+    {
+        using var fixture=new Fixture();fixture.Git.Selective=true;fixture.Git.Paged=true;fixture.Git.DuplicatePage=true;
+        await Assert.ThrowsAsync<InvalidOperationException>(()=>fixture.Service.PreviewCommitsAsync("owner/repo","main",HeadSha,[new string('d',40)],"prod",TestContext.Current.CancellationToken));
+        Assert.Empty(fixture.Transport.Uploads);
+    }
+
+    [Fact]
     public async Task Rejects_commit_outside_pulled_history()
     {
         using var fixture = new Fixture();
@@ -174,6 +197,18 @@ public sealed class DirectDeploymentServiceTests
         public bool Clean { get; set; }
         public bool WrongBytes { get; set; }
         public bool Selective { get; set; }
+        public bool Paged { get; set; }
+        public bool DuplicatePage { get; set; }
+        public List<int> RequestedPages { get; }=[];
+        public async Task<DirectCommitHistoryPage> GetCommitPageAsync(string repository,string head,int page,CancellationToken ct)
+        {
+            RequestedPages.Add(page);
+            if(!Paged)return new(page,await GetCommitsAsync(repository,head,ct),false);
+            if(page==1)return new(page,[new(HeadSha,"unselected","",null),..Enumerable.Range(1,29).Select(i=>new DirectGitHubCommit(i.ToString("x40"),"unselected","",null))],true);
+            if(page==2)return new(page,DuplicatePage?[new(HeadSha,"duplicate","",null),new(new string('d',40),"older","",null)]:[new(new string('d',40),"older","",null)],false);
+            return new(page,[],false);
+        }
+
         public Task<IReadOnlyList<DirectGitHubCommit>> GetCommitsAsync(string repository, string head, CancellationToken ct) =>
             Task.FromResult<IReadOnlyList<DirectGitHubCommit>>([new(HeadSha,"unselected","",null),new(new string('d',40),"middle","",null),new(new string('c',40),"older","",null)]);
         public Task<DirectGitHubCommitFiles> GetCommitFilesAsync(string repository,string sha,CancellationToken ct) =>

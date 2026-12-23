@@ -30,9 +30,15 @@ public sealed class DirectGitHubClient(HttpClient http, IAccessTokenStore tokens
         ReadPagesAsync(RepoPath(repository) + "/branches", "", item => new DirectGitHubBranch(
             RequiredString(item, "name"), RequireSha(RequiredString(item.GetProperty("commit"), "sha"))), ct);
 
-    public async Task<IReadOnlyList<DirectGitHubCommit>> GetCommitsAsync(string repository, string headSha, CancellationToken ct)
+    public async Task<IReadOnlyList<DirectGitHubCommit>> GetCommitsAsync(string repository, string headSha, CancellationToken ct) =>
+        (await GetCommitPageAsync(repository,headSha,1,ct).ConfigureAwait(false)).Commits;
+
+    public async Task<DirectCommitHistoryPage> GetCommitPageAsync(string repository,string headSha,int page,CancellationToken ct)
     {
-        using var document = await GetAsync(RepoPath(repository) + "/commits?sha=" + RequireSha(headSha) + "&per_page=30", ct).ConfigureAwait(false);
+        if(page<1||page>DirectCommitHistory.MaxPages)throw new ArgumentOutOfRangeException(nameof(page));
+        var sha=RequireSha(headSha);
+        var path=RepoPath(repository)+"/commits?sha="+sha+"&per_page="+DirectCommitHistory.PageSize+(page==1?"":"&page="+page);
+        using var document=await GetAsync(path,ct).ConfigureAwait(false);
         var commits = new List<DirectGitHubCommit>();
         foreach (var item in document.RootElement.EnumerateArray())
         {
@@ -44,7 +50,10 @@ public sealed class DirectGitHubClient(HttpClient http, IAccessTokenStore tokens
                 message.Split('\n', 2)[0].TrimEnd('\r'), OptionalString(author, "name") ?? "",
                 DateTimeOffset.TryParse(date, out var authoredAt) ? authoredAt : null));
         }
-        return commits;
+        if(commits.Count>DirectCommitHistory.PageSize||commits.Select(c=>c.Sha).Distinct(StringComparer.OrdinalIgnoreCase).Count()!=commits.Count||
+            (page==1&&(commits.Count==0||!string.Equals(commits[0].Sha,sha,StringComparison.OrdinalIgnoreCase))))
+            throw new InvalidOperationException("GitHub returned an inconsistent pinned commit history page.");
+        return new(page,commits,commits.Count==DirectCommitHistory.PageSize&&page<DirectCommitHistory.MaxPages);
     }
 
     public async Task<DirectGitHubCommitFiles> GetCommitFilesAsync(string repository, string commitSha, CancellationToken ct)
@@ -69,6 +78,28 @@ public sealed class DirectGitHubClient(HttpClient http, IAccessTokenStore tokens
         }
         // GitHub caps changed files at 3000. At the limit we cannot establish completeness.
         return new(commitSha, result, false);
+    }
+
+    public async Task<int?> GetAheadCountAsync(string repository,string baseSha,string headSha,CancellationToken ct)
+    {
+        var before=RequireSha(baseSha);var after=RequireSha(headSha);
+        if(string.Equals(before,after,StringComparison.OrdinalIgnoreCase))return 0;
+        try
+        {
+            using var document=await GetAsync(RepoPath(repository)+"/compare/"+before+"..."+after+"?per_page=1",ct).ConfigureAwait(false);
+            var root=document.RootElement;
+            if(RequiredString(root,"status")!="ahead"||
+               !string.Equals(RequiredString(root.GetProperty("merge_base_commit"),"sha"),before,StringComparison.OrdinalIgnoreCase))
+                return null;
+            if(!root.TryGetProperty("ahead_by",out var count)||!count.TryGetInt32(out var ahead)||ahead<1)return null;
+            return ahead;
+        }
+        catch(HttpRequestException error) when(error.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Conflict or HttpStatusCode.UnprocessableEntity)
+        {
+            // A rewritten/pruned branch can make the old commit unavailable to compare.
+            // Fetch of the new branch can still succeed, but incoming count is unknown.
+            return null;
+        }
     }
 
     public async Task<bool> IsAncestorAsync(string repository, string baseSha, string headSha, CancellationToken ct)

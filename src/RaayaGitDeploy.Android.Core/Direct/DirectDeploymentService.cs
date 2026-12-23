@@ -69,14 +69,11 @@ public sealed class DirectDeploymentService(IDirectGitSource git, IServerProfile
         if (git is not IDirectCommitSource commitSource)
             throw new InvalidOperationException("Commit metadata is unavailable.");
         var selected = selectedCommits.ToHashSet(StringComparer.OrdinalIgnoreCase);
-        if (selected.Count == 0 || selected.Count != selectedCommits.Count || selected.Count > 30)
+        if (selected.Count == 0 || selected.Count != selectedCommits.Count || selected.Count > DirectCommitHistory.MaxSelected)
             throw new InvalidOperationException("Select between one and thirty unique commits.");
         var profile = await ProfileAsync(profileId, ct).ConfigureAwait(false);
         await RequireHeadAsync(repository,branch,pulledHead,ct).ConfigureAwait(false);
-        var historyRows = await commitSource.GetCommitsAsync(repository,pulledHead,ct).ConfigureAwait(false);
-        var ordered = historyRows.Where(commit => selected.Contains(commit.Sha)).ToArray();
-        if (ordered.Length != selected.Count)
-            throw new InvalidOperationException("A selected commit is not in the pulled history.");
+        var ordered = await DirectCommitHistory.FindSelectedAsync(commitSource,repository,pulledHead,selected,ct).ConfigureAwait(false);
         var mappings = DeploymentPathMappings.Normalize(profile.PathMappings ?? [new(".",profile.RemoteRoot)],profile.RemoteRoot);
         if (mappings.Count == 0) mappings = DeploymentPathMappings.Normalize([new(".",profile.RemoteRoot)],profile.RemoteRoot);
         var rows = new Dictionary<string,DirectDeploymentRow>(StringComparer.Ordinal);

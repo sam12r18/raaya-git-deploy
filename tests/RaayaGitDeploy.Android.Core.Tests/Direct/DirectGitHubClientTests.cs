@@ -39,6 +39,52 @@ public sealed class DirectGitHubClientTests
     }
 
     [Fact]
+    public async Task Commit_history_pages_use_pinned_sha_and_bounded_size()
+    {
+        var rows=System.Text.Json.JsonSerializer.Serialize(Enumerable.Range(0,30).Select(i=>new
+        {
+            sha=i==0?Sha:i.ToString("x40"),commit=new {message=$"row {i}",author=new {name="Fixture",date="2026-10-01T10:00:00Z"}}
+        }));
+        var second="""[{"sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","commit":{"message":"Older","author":{"name":"Fixture"}}}]""";
+        var handler=new QueueHandler(rows,second);
+        using var http=new HttpClient(handler);
+        var client=new DirectGitHubClient(http,new TokenStore("test-token"));
+        var first=await client.GetCommitPageAsync("owner/repo",Sha,1,CancellationToken.None);
+        var next=await client.GetCommitPageAsync("owner/repo",Sha,2,CancellationToken.None);
+        Assert.True(first.HasMore);Assert.Equal(30,first.Commits.Count);
+        Assert.False(next.HasMore);Assert.Equal("Older",Assert.Single(next.Commits).Subject);
+        Assert.Contains("sha="+Sha+"&per_page=30&page=2",handler.Urls[1]);
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(()=>client.GetCommitPageAsync("owner/repo",Sha,21,CancellationToken.None));
+        Assert.Equal(2,handler.Urls.Count);
+    }
+
+    [Fact]
+    public async Task Incoming_count_is_exact_beyond_first_page_and_divergence_is_unknown()
+    {
+        var head=new string('b',40);
+        var handler=new QueueHandler(
+            """{"status":"ahead","ahead_by":78,"merge_base_commit":{"sha":"REPLACE"}}""".Replace("REPLACE",Sha),
+            """{"status":"diverged","ahead_by":7,"merge_base_commit":{"sha":"cccccccccccccccccccccccccccccccccccccccc"}}""");
+        using var http=new HttpClient(handler);
+        var client=new DirectGitHubClient(http,new TokenStore("test-token"));
+        Assert.Equal(78,await client.GetAheadCountAsync("owner/repo",Sha,head,CancellationToken.None));
+        Assert.Null(await client.GetAheadCountAsync("owner/repo",Sha,head,CancellationToken.None));
+        Assert.Equal(0,await client.GetAheadCountAsync("owner/repo",Sha,Sha,CancellationToken.None));
+        Assert.Equal(2,handler.Urls.Count);
+    }
+
+    [Fact]
+    public async Task Pruned_comparison_leaves_ahead_unknown_without_clearing_token()
+    {
+        var handler=new QueueHandler { StatusCode=HttpStatusCode.NotFound };
+        using var http=new HttpClient(handler);
+        var tokens=new TokenStore("test-token");
+        var client=new DirectGitHubClient(http,tokens);
+        Assert.Null(await client.GetAheadCountAsync("owner/repo",Sha,new string('b',40),CancellationToken.None));
+        Assert.Equal("test-token",await tokens.GetAccessTokenAsync(CancellationToken.None));
+    }
+
+    [Fact]
     public async Task Commit_files_preserve_rename_and_missing_patch()
     {
         var handler = new QueueHandler(

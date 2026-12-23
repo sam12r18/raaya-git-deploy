@@ -29,6 +29,9 @@ public sealed class DirectProjectsActivity:Activity
     private IReadOnlyList<ServerProfile> _servers=[];
     private IReadOnlyList<DirectGitHubBranch> _branches=[];
     private IReadOnlyList<DirectGitHubCommit> _commits=[];
+    private int _historyPage;
+    private bool _historyHasMore;
+    private int? _restoreScrollY;
     private readonly HashSet<string> _selected=new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string,DirectGitHubCommitFiles> _files=new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string,DirectPublicationResult> _checks=new(StringComparer.OrdinalIgnoreCase);
@@ -117,6 +120,7 @@ public sealed class DirectProjectsActivity:Activity
         _bottom=Column();_bottom.SetPadding(Dp(15),Dp(5),Dp(15),Dp(10));_root.AddView(_bottom);
         SetContentView(_root);
         if(_page=="home")Home();else if(_page=="project")Project();else if(_page=="settings")Settings();else _body.AddView(Text("در حال خواندن تاریخچه…",14,true));
+        if(_restoreScrollY is int position){_restoreScrollY=null;var scroll=_scroll;scroll.Post(()=>scroll.ScrollTo(0,position));}
     }
     private void Show(string page){_page=page;if(page=="home")_project=null;Render();}
     private void Back(){if(_busy)return;if(_pendingKey is not null){Array.Clear(_pendingKey);_pendingKey=null;} Show(_page=="settings"&&_project is not null?"project":"home");}
@@ -194,8 +198,8 @@ public sealed class DirectProjectsActivity:Activity
     private DirectDeploymentService Deploy()=>new(Git(),_profiles,_transport,_history,Path.Combine(CachePath,"direct-deploy-stage"));
     private void Open(DirectProject project)
     {
-        _project=project;_branches=[];_commits=[];_selected.Clear();_files.Clear();_checks.Clear();_aheadCount=project.FetchedAheadCount;Show("project");
-        if(project.PulledHead is not null)_=RunAsync("خواندن تاریخچه گیت",async ct=>{_commits=await Git().GetCommitsAsync(project.Repository,project.PulledHead,ct);await LoadFileCountsAsync(ct);});
+        _project=project;_branches=[];ResetCommitHistory();_selected.Clear();_files.Clear();_checks.Clear();_aheadCount=project.FetchedAheadCount;Show("project");
+        if(project.PulledHead is not null)_=RunAsync("خواندن تاریخچه گیت",async ct=>{await LoadFirstHistoryAsync(project,ct);await LoadFileCountsAsync(ct);});
     }
     private void Project()
     {
@@ -209,12 +213,16 @@ public sealed class DirectProjectsActivity:Activity
         _body.AddView(Text(_aheadCount is int count?$"تاریخچه کامیت‌ها · {count} کامیت جدید":"تاریخچه کامیت‌ها",20));
         if(p.FetchedHead is not null&&p.FetchedHead!=p.PulledHead)_body.AddView(Text("نسخه جدید دریافت شده؛ Pull را بزنید.",12,true));
         if(_commits.Count==0)_body.AddView(Text("برای مشاهده کامیت‌ها Fetch و سپس Pull را بزنید.",14,true));
-        else AddButton(_body,"انتخاب همه / لغو انتخاب",()=>{if(_selected.Count==_commits.Count)_selected.Clear();else foreach(var c in _commits)_selected.Add(c.Sha);Render();});
+        else AddButton(_body,_selected.Count>0?"لغو انتخاب کامیت‌ها":_commits.Count<=DirectCommitHistory.MaxSelected?"انتخاب همه کامیت‌های نمایش‌داده‌شده":"انتخاب ۳۰ کامیت آخر",()=>{
+            if(_selected.Count>0)_selected.Clear();else foreach(var c in _commits.Take(DirectCommitHistory.MaxSelected))_selected.Add(c.Sha);Render();});
         foreach(var c in _commits)
         {
             var card=Box(_body);var top=Row();card.AddView(top);var check=new CheckBox(this){Checked=_selected.Contains(c.Sha)};check.ButtonTintList=global::Android.Content.Res.ColorStateList.ValueOf(Accent);
             top.AddView(check);var caption=Text("●  "+c.Subject,15);top.AddView(caption,new LinearLayout.LayoutParams(0,-2,1));
-            check.CheckedChange+=(_,_)=>{if(check.Checked)_selected.Add(c.Sha);else _selected.Remove(c.Sha);ProjectFooter();};
+            check.CheckedChange+=(_,_)=>{
+                if(check.Checked&&_selected.Count>=DirectCommitHistory.MaxSelected&&!_selected.Contains(c.Sha))
+                {check.Checked=false;Notice("در هر آپلود حداکثر ۳۰ کامیت قابل انتخاب است.",true);return;}
+                if(check.Checked)_selected.Add(c.Sha);else _selected.Remove(c.Sha);ProjectFooter();};
             card.AddView(Text($"{Short(c.Sha)}  ·  {c.Author}  ·  {c.AuthoredAt?.ToLocalTime():MM/dd HH:mm}",11,true));
             var details=Row();card.AddView(details);
             var evidence=host is null?null:p.PublicationFor(c.Sha,ServerTargetIdentity.Fingerprint(host));
@@ -223,12 +231,15 @@ public sealed class DirectProjectsActivity:Activity
             var countLabel=_files.TryGetValue(c.Sha,out var list)?$"نمایش {list.Files.Count} فایل":"نمایش فایل‌ها";
             details.AddView(Button(countLabel,()=>_=RunAsync("خواندن فایل‌های کامیت",ct=>FilesAsync(c,ct),false)),new LinearLayout.LayoutParams(0,Dp(42),1));
         }
+        if(_historyHasMore)AddButton(_body,$"کامیت‌های قدیمی‌تر ({_commits.Count} دریافت شده)",()=>_=RunAsync("خواندن صفحه بعدی تاریخچه گیت",LoadOlderHistoryAsync));
+        else if(_historyPage>=DirectCommitHistory.MaxPages)_body.AddView(Text("حداکثر ۶۰۰ کامیت از نسخه دریافت‌شده نمایش داده شده‌اند.",12,true));
+        else if(_commits.Count>0)_body.AddView(Text($"پایان تاریخچه · {_commits.Count} کامیت",12,true));
         ProjectFooter();
     }
     private void ProjectFooter()
     {
         _bottom.RemoveAllViews();_bottom.AddView(Text($"{_selected.Count} کامیت انتخاب‌شده",12,true));
-        bool can=_selected.Count>0&&_servers.Any(x=>x.Id==_project?.ProfileId)&&_project?.PulledHead is not null;
+        bool can=_selected.Count is >0 and <=DirectCommitHistory.MaxSelected&&_servers.Any(x=>x.Id==_project?.ProfileId)&&_project?.PulledHead is not null;
         var button=Button("↑  آپلود فایل‌ها",()=>_=RunAsync("آماده‌سازی فایل‌های انتخابی",UploadAsync),true);
         button.Enabled=can;_bottom.AddView(button,new LinearLayout.LayoutParams(-1,Dp(50)));
     }
@@ -236,17 +247,16 @@ public sealed class DirectProjectsActivity:Activity
     {
         var p=_project!;var git=Git();_branches=await git.GetBranchesAsync(p.Repository,ct);
         var branch=_branches.SingleOrDefault(x=>x.Name==p.Branch)??throw new InvalidOperationException("شاخه پیدا نشد؛ Switch را بزنید.");
-        var remote=await git.GetCommitsAsync(p.Repository,branch.HeadSha,ct);
-        _aheadCount=p.PulledHead==branch.HeadSha?0:p.PulledHead is null?null:remote.TakeWhile(c=>c.Sha!=p.PulledHead).Count();
-        if(p.PulledHead is not null&&!remote.Any(c=>c.Sha==p.PulledHead)&&p.PulledHead!=branch.HeadSha)_aheadCount=null;
+        _aheadCount=p.PulledHead is null?null:await git.GetAheadCountAsync(p.Repository,p.PulledHead,branch.HeadSha,ct);
         _project=p.WithFetched(branch.HeadSha,_aheadCount);await _workspace.SaveAsync(_project,ct);await ReloadAsync(ct);
         Result("Fetch انجام شد.");
     }
     private async Task PullAsync(CancellationToken ct)
     {
         await FetchAsync(ct);
-        var p=_project!;var commits=await Git().GetCommitsAsync(p.Repository,p.FetchedHead!,ct);
-        _project=p.WithPulled();await _workspace.SaveAsync(_project,ct);_commits=commits;_selected.Clear();_files.Clear();_checks.Clear();_aheadCount=0;await ReloadAsync(ct);await LoadFileCountsAsync(ct);
+        var p=_project!;var page=await Git().GetCommitPageAsync(p.Repository,p.FetchedHead!,1,ct);
+        var commits=DirectCommitHistory.Append(p.FetchedHead!,[],page);
+        _project=p.WithPulled();await _workspace.SaveAsync(_project,ct);_commits=commits;_historyPage=1;_historyHasMore=page.HasMore;_selected.Clear();_files.Clear();_checks.Clear();_aheadCount=0;await ReloadAsync(ct);await LoadFileCountsAsync(ct);
         Result("Pull انجام شد؛ فایل‌های منتخب در زمان آپلود از همین نسخه دریافت می‌شوند.");
     }
     private async Task SwitchAsync(CancellationToken ct)
@@ -255,17 +265,35 @@ public sealed class DirectProjectsActivity:Activity
         var names=_branches.Select(b=>b.Name).ToArray();
         new AlertDialog.Builder(this).SetTitle("انتخاب شاخه").SetItems(names,(_,e)=>_=RunAsync("تغییر شاخه",async token=>{
             _project=p.SwitchBranch(names[e.Which]);await _workspace.SaveAsync(_project,token);
-            _commits=[];_selected.Clear();_files.Clear();_checks.Clear();_aheadCount=null;await ReloadAsync(token);await FetchAsync(token);
+            ResetCommitHistory();_selected.Clear();_files.Clear();_checks.Clear();_aheadCount=null;await ReloadAsync(token);await FetchAsync(token);
         })).SetNegativeButton("انصراف",(_,_)=>{}).Show();
     }
-    private async Task LoadFileCountsAsync(CancellationToken ct)
+    private void ResetCommitHistory(){_commits=[];_historyPage=0;_historyHasMore=false;_restoreScrollY=null;}
+    private async Task LoadFirstHistoryAsync(DirectProject project,CancellationToken ct)
+    {
+        if(project.PulledHead is null)return;
+        var page=await Git().GetCommitPageAsync(project.Repository,project.PulledHead,1,ct);
+        _commits=DirectCommitHistory.Append(project.PulledHead,[],page);_historyPage=1;_historyHasMore=page.HasMore;
+    }
+    private async Task LoadOlderHistoryAsync(CancellationToken ct)
+    {
+        var p=_project!;
+        if(!_historyHasMore||p.PulledHead is null||_historyPage>=DirectCommitHistory.MaxPages)return;
+        _restoreScrollY=_scroll.ScrollY;
+        var page=await Git().GetCommitPageAsync(p.Repository,p.PulledHead,_historyPage+1,ct);
+        if(page.Number!=_historyPage+1)throw new InvalidOperationException("صفحه تاریخچه نامعتبر است.");
+        _commits=DirectCommitHistory.Append(p.PulledHead,_commits,page);_historyPage=page.Number;_historyHasMore=page.HasMore;
+        await LoadFileCountsAsync(ct,page.Commits);
+    }
+    private async Task LoadFileCountsAsync(CancellationToken ct,IReadOnlyList<DirectGitHubCommit>? batch=null)
     {
         var p=_project!;var git=Git();
-        for(int i=0;i<Math.Min(10,_commits.Count);i++)
+        var rows=(batch??_commits).Where(c=>!_files.ContainsKey(c.Sha)).Take(10).ToArray();
+        for(int i=0;i<rows.Length;i++)
         {
             ct.ThrowIfCancellationRequested();
-            Progress($"خواندن فهرست فایل‌ها {i+1} از {Math.Min(10,_commits.Count)}",100*i/Math.Max(1,Math.Min(10,_commits.Count)));
-            try{var commit=_commits[i]; _files[commit.Sha]=await git.GetCommitFilesAsync(p.Repository,commit.Sha,ct);}
+            Progress($"خواندن فهرست فایل‌ها {i+1} از {rows.Length}",100*i/Math.Max(1,rows.Length));
+            try{var commit=rows[i];_files[commit.Sha]=await git.GetCommitFilesAsync(p.Repository,commit.Sha,ct);}
             catch(global::System.OperationCanceledException)when(ct.IsCancellationRequested){throw;}
             catch{break;} // file details can be retried on demand
         }
@@ -381,7 +409,7 @@ public sealed class DirectProjectsActivity:Activity
             var store=AndroidAccessTokenStoreFactory.CreateForProjectGitHub(this,next.Id);var secret=token.Text;token.Text="";
             if(!string.IsNullOrEmpty(secret))await store.SaveAccessTokenAsync(secret,ct);
             else if(await store.GetAccessTokenAsync(ct) is null)throw new ArgumentException("توکن گیت‌هاب را وارد کنید.");
-            await _workspace.SaveAsync(next,ct);_project=next;await ReloadAsync(ct);_commits=[];_selected.Clear();_files.Clear();_checks.Clear();_tab="host";
+            await _workspace.SaveAsync(next,ct);_project=next;await ReloadAsync(ct);ResetCommitHistory();_selected.Clear();_files.Clear();_checks.Clear();_tab="host";
             Result("تنظیمات GitHub ذخیره شد؛ مقصد هاست را تنظیم کنید.");
         }),true);
     }
