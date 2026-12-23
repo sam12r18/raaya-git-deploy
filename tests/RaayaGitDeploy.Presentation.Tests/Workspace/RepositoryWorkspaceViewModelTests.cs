@@ -214,9 +214,45 @@ public sealed class RepositoryWorkspaceViewModelTests
         Assert.False(vm.PendingRange!.CanAdvanceBaseline);
     }
 
+    [Fact]
+    public async Task HistoryFetchRefreshesRefChoicesAndSwitchUpdatesContextWithoutMarkingFilesForDeployment()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var service = CreateService();
+        var original=service.Context;
+        var next=new string('b',40);
+        var updater=new StubUpdateService(service,next);
+        var vm=new RepositoryWorkspaceViewModel(service);
+        await vm.OpenRepositoryAsync(original.RootPath,token);
+        await vm.FetchHistoryRefsAsync(updater,token);
+        Assert.Contains("refs/remotes/origin/feature/new",vm.HistoryRefs);
+        Assert.Equal(original,vm.GetHistoryContext());
+        var switched=await vm.SwitchHistoryRefAsync(updater,"refs/remotes/origin/feature/new",true,token);
+        Assert.NotNull(switched);
+        Assert.Equal("feature/new",vm.BranchName);
+        Assert.Equal(next,vm.HeadSha);
+        Assert.Equal(GitReviewMode.Local,vm.ReviewMode);
+        Assert.Null(vm.PendingRange);
+        Assert.False(vm.CanQueueReviewedChanges);
+        Assert.Contains("refs/heads/feature/new",vm.HistoryRefs);
+        Assert.Equal("HEAD",vm.HistoryRef);
+    }
+
     private sealed class StubUpdateService(StubGitRepositoryService service, string next) : IGitUpdateService
     {
         public int Calls { get; private set; }
+        public Task FetchHistoryRefsAsync(string repositoryPath, CancellationToken cancellationToken)
+        {
+            service.HistoryRefs = ["refs/remotes/origin/feature/new"];
+            return Task.CompletedTask;
+        }
+        public Task<GitBranchSwitchResult> SwitchHistoryRefAsync(string repositoryPath,string reference,bool requireUpstream,CancellationToken cancellationToken)
+        {
+            service.Context = service.Context with {BranchName="feature/new",HeadSha=next};
+            service.WorkingTreeChanges=[];
+            service.HistoryRefs=["refs/heads/feature/new","refs/remotes/origin/feature/new"];
+            return Task.FromResult(new GitBranchSwitchResult("feature/new",next,true));
+        }
         public Task<GitFetchResult> FetchAsync(string repositoryPath, CancellationToken cancellationToken) =>
             Task.FromResult(new GitFetchResult(repositoryPath, service.Context.BranchName, service.Context.HeadSha, "origin/main", next, service.Context.HeadSha, 0, 1));
         public Task<GitUpdateResult> PullInteractiveAsync(string repositoryPath, CancellationToken cancellationToken)
@@ -256,6 +292,8 @@ public sealed class RepositoryWorkspaceViewModelTests
     {
         public required GitRepositoryContext Context { get; set; }
         public IReadOnlyList<GitCommitInfo> RecentCommits { get; set; } = [];
+        public IReadOnlyList<string> HistoryRefs {get;set;}=[];
+        public Task<IReadOnlyList<string>> GetHistoryRefsAsync(string repositoryPath,CancellationToken cancellationToken)=>Task.FromResult(HistoryRefs);
         public (string From, string To)? ExactRange { get; private set; }
         public (string From, string To)? ExactDiffRange { get; private set; }
         public Task<string> GetDiffBetweenAsync(string repositoryPath, string baseRef, string targetRef, string path, CancellationToken cancellationToken)

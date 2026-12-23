@@ -264,6 +264,56 @@ public partial class RepositoryWorkspaceViewModel : ObservableObject
 
     public void ClearCommitFocus() { if (!IsBusy) ClearCommitSelection(); }
 
+    /// <summary>Fetch every configured remote and refresh the history selector without changing the working tree or review range.</summary>
+    public async Task FetchHistoryRefsAsync(IGitUpdateService updater, CancellationToken token = default)
+    {
+        var root = GetRequiredRepositoryPath();
+        await ExecuteAsync(async () =>
+        {
+            var before = await _repositoryService.GetContextAsync(root, token);
+            await updater.FetchHistoryRefsAsync(root, token);
+            var refs = await _repositoryService.GetHistoryRefsAsync(root, token);
+            var reference = refs.Contains(HistoryRef) ? HistoryRef : "HEAD";
+            var commits = await _repositoryService.GetRecentCommitsForRefAsync(root, reference, RecentCommitLimit, token);
+            if (before != await _repositoryService.GetContextAsync(root, token))
+                throw new InvalidOperationException("Repository changed during Fetch. Refresh before continuing.");
+            ClearCommitSelection();
+            HistoryRefs.Clear(); HistoryRefs.Add("HEAD");
+            foreach (var item in refs) if (item != "HEAD") HistoryRefs.Add(item);
+            Commits.Clear(); foreach (var commit in commits) Commits.Add(commit);
+            HistoryRef = reference;
+        }, token);
+    }
+
+    /// <summary>Switch an explicitly selected branch, then refresh both history and the current working tree.</summary>
+    public async Task<GitBranchSwitchResult?> SwitchHistoryRefAsync(IGitUpdateService updater, string reference, bool requireUpstream, CancellationToken token = default)
+    {
+        var root = GetRequiredRepositoryPath();
+        if (!HistoryRefs.Contains(reference)) throw new InvalidOperationException("Select a repository ref from the branch list.");
+        GitBranchSwitchResult? completed = null;
+        await ExecuteAsync(async () =>
+        {
+            var result = await updater.SwitchHistoryRefAsync(root, reference, requireUpstream, token);
+            BranchName = result.Branch; HeadSha = result.Head;
+            BeginReview(GitReviewMode.Overview, "Refreshing the checked-out branch...");
+            ClearCommitSelection(); Commits.Clear(); HistoryRefs.Clear(); HistoryRefs.Add("HEAD"); HistoryRef = "HEAD";
+            var context = await _repositoryService.GetContextAsync(root, token);
+            if (context.BranchName != result.Branch || context.HeadSha != result.Head)
+                throw new InvalidOperationException("Repository changed during checkout. Refresh before continuing.");
+            var changes = await _repositoryService.GetWorkingTreeChangesAsync(root, token);
+            var commits = await _repositoryService.GetRecentCommitsAsync(root, RecentCommitLimit, token);
+            var refs = await _repositoryService.GetHistoryRefsAsync(root, token);
+            if (context != await _repositoryService.GetContextAsync(root, token))
+                throw new InvalidOperationException("Repository changed while refreshing checkout.");
+            SetWorkingTreeChanges(changes); LocalChangeCount = changes.Count; ReviewMode = GitReviewMode.Local;
+            ReviewDetail = $"Checked out {result.Branch}; {changes.Count} local path(s) are not deployment changes.";
+            foreach (var item in refs) if (item != "HEAD") HistoryRefs.Add(item);
+            foreach (var commit in commits) Commits.Add(commit);
+            completed = result;
+        }, token);
+        return completed;
+    }
+
     public async Task BrowseHistoryRefAsync(string reference, CancellationToken cancellationToken = default)
     {
         var root = GetRequiredRepositoryPath();

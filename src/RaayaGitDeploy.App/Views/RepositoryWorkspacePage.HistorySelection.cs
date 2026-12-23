@@ -1,3 +1,4 @@
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
@@ -31,6 +32,87 @@ public sealed partial class RepositoryWorkspacePage
     }
 
     private bool HistorySelectionBusy => ViewModel.IsBusy || _gitMutationInProgress || _serverFormBusy || _deployment.IsExecuting;
+
+    private void HistoryRefPicker_SelectionChanged(object sender, SelectionChangedEventArgs e) => UpdateHistoryRefActions();
+
+    private void UpdateHistoryRefActions()
+    {
+        if (HistoryRefPicker is null || HistoryBrowseButton is null || HistoryFetchButton is null ||
+            HistorySwitchButton is null || HistoryPullButton is null) return;
+        var reference = HistoryRefPicker.SelectedItem as string;
+        var open = ViewModel.RepositoryPath is not null && !HistorySelectionBusy;
+        var isRemote = reference?.StartsWith("refs/remotes/", StringComparison.Ordinal) == true;
+        var isCurrent = reference == "HEAD" || reference == "refs/heads/" + ViewModel.BranchName;
+        var selectable = reference is not null && ViewModel.HistoryRefs.Contains(reference);
+        HistoryBrowseButton.IsEnabled = open && selectable;
+        HistoryFetchButton.IsEnabled = open;
+        HistorySwitchButton.IsEnabled = open && selectable && !isCurrent;
+        HistorySwitchButton.Content = isRemote ? "Track / switch" : "Switch";
+        HistoryPullButton.IsEnabled = open && selectable;
+        HistoryPullButton.Content = isCurrent ? "Git Pull" : (isRemote ? "Track / switch & pull" : "Switch & pull");
+    }
+
+    private async void HistoryFetchRefs_Click(object sender, RoutedEventArgs e)
+    {
+        if (!TryBeginGitMutation("Fetching all remote branches...")) return;
+        var selected = HistoryRefPicker.SelectedItem as string;
+        try
+        {
+            RequiredRepository();
+            ResetHistorySelection();
+            HistorySyncStatus.Text = "Fetching remote refs...";
+            var updater = ((App)Application.Current).Services.GetRequiredService<IGitUpdateService>();
+            await ViewModel.FetchHistoryRefsAsync(updater, CancellationToken.None);
+            if (ViewModel.ErrorMessage is { } error) throw new InvalidOperationException(error);
+            HistoryRefPicker.SelectedItem = selected is not null && ViewModel.HistoryRefs.Contains(selected) ? selected : ViewModel.HistoryRef;
+            UpdateHistoryCounts();
+            HistorySyncStatus.Text = "Fetched all remotes. Select a branch to browse, switch or pull; working files are unchanged.";
+        }
+        catch (Exception ex) { HistorySyncStatus.Text = ex.Message; ShowError(ex.Message); }
+        finally { EndGitMutation(); UpdateHistoryRefActions(); }
+    }
+
+    private async void HistorySwitchRef_Click(object sender, RoutedEventArgs e) => await HistorySwitchOrPullAsync(false);
+    private async void HistoryPullRef_Click(object sender, RoutedEventArgs e) => await HistorySwitchOrPullAsync(true);
+
+    private async Task HistorySwitchOrPullAsync(bool pull)
+    {
+        if (HistoryRefPicker.SelectedItem is not string reference || !TryBeginGitMutation(pull ? "Preparing selected branch and Pull..." : "Checking out selected branch...")) return;
+        try
+        {
+            RequireEmptyReviewQueue();
+            RequiredRepository();
+            ResetHistorySelection();
+            HistorySyncStatus.Text = pull ? "Checking selected branch and upstream..." : "Checking out selected branch...";
+            var updater = ((App)Application.Current).Services.GetRequiredService<IGitUpdateService>();
+            var switched = await ViewModel.SwitchHistoryRefAsync(updater, reference, pull, CancellationToken.None);
+            if (switched is null)
+            {
+                var error = ViewModel.ErrorMessage ?? "Checkout did not complete.";
+                await ViewModel.RefreshCurrentRepositoryAsync(); // reflect the actual branch even if checkout partially succeeded
+                throw new InvalidOperationException(error);
+            }
+            ClearBaselineInput(); _pendingTargetFingerprint = null; ResetProjectFiles();
+            var checkoutMessage = switched.Created ? $"Created and checked out {switched.Branch} tracking the selected remote." : $"Checked out {switched.Branch}.";
+            if (pull)
+            {
+                HistorySyncStatus.Text = checkoutMessage + " Pulling fast-forward only...";
+                await ViewModel.PullLatestAsync(updater, CancellationToken.None);
+                if (ViewModel.ErrorMessage is { } error)
+                {
+                    await ViewModel.RefreshCurrentRepositoryAsync();
+                    throw new InvalidOperationException(checkoutMessage + " Pull did not complete: " + error);
+                }
+            }
+            var activeRef = "refs/heads/" + ViewModel.BranchName;
+            HistoryRefPicker.SelectedItem = ViewModel.HistoryRefs.Contains(activeRef) ? activeRef : "HEAD";
+            RefreshGitMutationSurface(pull ? ViewModel.ReviewDetail : checkoutMessage);
+            UpdateHistoryCounts();
+            HistorySyncStatus.Text = pull ? checkoutMessage + " " + ViewModel.ReviewDetail : checkoutMessage;
+        }
+        catch (Exception ex) { HistorySyncStatus.Text = ex.Message; ShowError(ex.Message); }
+        finally { EndGitMutation(); UpdateHistoryRefActions(); RefreshDeploymentSurface(); }
+    }
 
     private async void BrowseCommitRef_Click(object sender, RoutedEventArgs e)
     {

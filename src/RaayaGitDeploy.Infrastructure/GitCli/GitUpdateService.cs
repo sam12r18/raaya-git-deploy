@@ -103,6 +103,102 @@ public sealed class GitUpdateService(IGitProcessRunner runner) : IGitUpdateServi
         return new GitUpdateResult(repositoryPath, branch, oldHead, newHead, oldHead != newHead);
     }
 
+    public async Task FetchHistoryRefsAsync(string repositoryPath, CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(repositoryPath);
+        var arguments = new[] { "fetch", "--all", "--no-prune" };
+        EnsureSucceeded(arguments, await runner.RunAsync(repositoryPath, arguments, cancellationToken).ConfigureAwait(false));
+    }
+
+    public async Task<GitBranchSwitchResult> SwitchHistoryRefAsync(string repositoryPath, string reference, bool requireUpstream, CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(repositoryPath);
+        ArgumentException.ThrowIfNullOrWhiteSpace(reference);
+        const string heads = "refs/heads/";
+        const string remotes = "refs/remotes/";
+        var branchArguments = new[] { "branch", "--show-current" };
+        var currentResult = await runner.RunAsync(repositoryPath, branchArguments, cancellationToken).ConfigureAwait(false);
+        EnsureSucceeded(branchArguments, currentResult);
+        var current = currentResult.StandardOutput.Trim();
+
+        if (reference == "HEAD" || (current.Length > 0 && reference == heads + current))
+        {
+            if (current.Length == 0) throw new InvalidOperationException("Select a local or remote branch before switching or pulling.");
+            if (requireUpstream) await RequireUpstreamAsync(repositoryPath, cancellationToken).ConfigureAwait(false);
+            return new GitBranchSwitchResult(current, await RunRequiredOutputAsync(repositoryPath, ["rev-parse", "HEAD"], cancellationToken).ConfigureAwait(false), false);
+        }
+        if (!reference.StartsWith(heads, StringComparison.Ordinal) && !reference.StartsWith(remotes, StringComparison.Ordinal))
+            throw new InvalidOperationException("Choose an exact local or remote branch, not a tag or commit.");
+
+        var refsArgs = new[] { "for-each-ref", "--format=%(refname)%09%(upstream)%09%(symref)", "refs/heads", "refs/remotes" };
+        var refsResult = await runner.RunAsync(repositoryPath, refsArgs, cancellationToken).ConfigureAwait(false);
+        EnsureSucceeded(refsArgs, refsResult);
+        var refs = refsResult.StandardOutput.Split('\n', StringSplitOptions.RemoveEmptyEntries)
+            .Select(line => line.TrimEnd('\r').Split('\t')).Where(fields => fields.Length == 3 && fields[2].Length == 0)
+            .Select(fields => (Name: fields[0], Upstream: fields[1])).ToArray();
+        if (!refs.Any(item => item.Name == reference))
+            throw new InvalidOperationException("The selected branch no longer exists. Fetch and select it again.");
+
+        string target;
+        var create = false;
+        string? expectedUpstream = null;
+        if (reference.StartsWith(heads, StringComparison.Ordinal))
+        {
+            target = reference[heads.Length..];
+            expectedUpstream = refs.Single(item => item.Name == reference).Upstream;
+            if (requireUpstream && string.IsNullOrEmpty(expectedUpstream))
+                throw new InvalidOperationException("The selected local branch has no upstream. Switch without Pull or choose its remote tracking branch.");
+        }
+        else
+        {
+            expectedUpstream = reference;
+            var tracking = refs.Where(item => item.Name.StartsWith(heads, StringComparison.Ordinal) && item.Upstream == reference).ToArray();
+            if (tracking.Any(item => item.Name == heads + current)) target = current;
+            else if (tracking.Length == 1) target = tracking[0].Name[heads.Length..];
+            else if (tracking.Length > 1)
+                throw new InvalidOperationException("Several local branches track this remote branch. Select the intended local branch.");
+            else
+            {
+                var remoteArgs = new[] { "remote" };
+                var remoteResult = await runner.RunAsync(repositoryPath, remoteArgs, cancellationToken).ConfigureAwait(false);
+                EnsureSucceeded(remoteArgs, remoteResult);
+                var remote = remoteResult.StandardOutput.Split('\n', StringSplitOptions.RemoveEmptyEntries)
+                    .Select(name => name.TrimEnd('\r')).OrderByDescending(name => name.Length)
+                    .FirstOrDefault(name => reference.StartsWith(remotes + name + "/", StringComparison.Ordinal));
+                if (remote is null) throw new InvalidOperationException("The selected tracking ref has no configured remote. Fetch again.");
+                target = reference[(remotes.Length + remote.Length + 1)..];
+                if (refs.Any(item => item.Name == heads + target))
+                    throw new InvalidOperationException($"Local branch '{target}' already exists with a different or missing upstream. Select it explicitly or configure its upstream first; it will not be overwritten.");
+                create = true;
+            }
+        }
+
+        if (target != current || create)
+        {
+            var statusArgs = new[] { "status", "--porcelain=v2", "-z", "--untracked-files=all" };
+            var status = await runner.RunAsync(repositoryPath, statusArgs, cancellationToken).ConfigureAwait(false);
+            EnsureSucceeded(statusArgs, status);
+            if (GitPorcelainV2Parser.Parse(status.StandardOutput).Any(change => change.Kind != GitChangeKind.Untracked))
+                throw new InvalidOperationException("Tracked local edits are present. Commit or stash them yourself before switching. No local files were staged or reset.");
+            var validate = new[] { "check-ref-format", "--branch", target };
+            EnsureSucceeded(validate, await runner.RunAsync(repositoryPath, validate, cancellationToken).ConfigureAwait(false));
+            // Git refuses any untracked-file collision. Never pass --force, --discard-changes or -C.
+            var switchArgs = create
+                ? new[] { "switch", "--no-guess", "--track", "--create", target, "--", reference }
+                : new[] { "switch", "--no-guess", "--", target };
+            EnsureSucceeded(switchArgs, await runner.RunAsync(repositoryPath, switchArgs, cancellationToken).ConfigureAwait(false));
+        }
+
+        var after = await RequireBranchAsync(repositoryPath, cancellationToken).ConfigureAwait(false);
+        if (after != target) throw new InvalidOperationException("Git switched to an unexpected branch. Refresh before continuing.");
+        if (!string.IsNullOrEmpty(expectedUpstream))
+        {
+            var actual = await RunRequiredOutputAsync(repositoryPath, ["rev-parse", "--symbolic-full-name", "@{u}"], cancellationToken).ConfigureAwait(false);
+            if (actual != expectedUpstream) throw new InvalidOperationException("The tracking branch changed. Refresh before Pull.");
+        }
+        return new GitBranchSwitchResult(after, await RunRequiredOutputAsync(repositoryPath, ["rev-parse", "HEAD"], cancellationToken).ConfigureAwait(false), create);
+    }
+
     private async Task<string> RequireBranchAsync(string path, CancellationToken token)
     {
         var result = await runner.RunAsync(path, ["branch", "--show-current"], token).ConfigureAwait(false);

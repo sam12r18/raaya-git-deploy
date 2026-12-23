@@ -134,7 +134,7 @@
 <Grid x:Name="CommitsWorkspace" Visibility="Collapsed" RowSpacing="8">
   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
   <Grid RowSpacing="4" ColumnSpacing="10">
-    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
     <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
       <TextBlock Text="Commit history" Style="{ThemeResource TitleTextBlockStyle}"/>
@@ -144,9 +144,15 @@
     </StackPanel>
     <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="6">
       <TextBlock Text="Browse ref" VerticalAlignment="Center" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-      <ComboBox x:Name="HistoryRefPicker" ItemsSource="{x:Bind ViewModel.HistoryRefs}" Width="200" SelectedIndex="0" AutomationProperties.Name="Repository branch or ref" ToolTipService.ToolTip="Browse history read-only; does not switch branch"/>
-      <Button Content="Browse" Click="BrowseCommitRef_Click" ToolTipService.ToolTip="Browse selected ref without checkout"/>
+      <ComboBox x:Name="HistoryRefPicker" ItemsSource="{x:Bind ViewModel.HistoryRefs}" Width="200" SelectedIndex="0" SelectionChanged="HistoryRefPicker_SelectionChanged" AutomationProperties.Name="Repository branch or ref" ToolTipService.ToolTip="Browse history read-only; does not switch branch"/>
+      <Button x:Name="HistoryBrowseButton" Content="Browse" Click="BrowseCommitRef_Click" ToolTipService.ToolTip="Browse selected ref without checkout"/>
+      <Button x:Name="HistoryFetchButton" Content="Git Fetch" Click="HistoryFetchRefs_Click" ToolTipService.ToolTip="Fetch all remotes; refresh branch choices without changing files"/>
     </StackPanel>
+    <StackPanel Grid.Row="2" Grid.ColumnSpan="2" Orientation="Horizontal" Spacing="6">
+      <Button x:Name="HistorySwitchButton" Content="Switch" Click="HistorySwitchRef_Click" ToolTipService.ToolTip="Switch local branch or create its missing remote-tracking branch"/>
+      <Button x:Name="HistoryPullButton" Content="Git Pull" Click="HistoryPullRef_Click" Style="{StaticResource AccentButtonStyle}" ToolTipService.ToolTip="Fast-forward only on the selected branch; never force, reset or upload"/>
+    </StackPanel>
+    <TextBlock Grid.Row="3" Grid.ColumnSpan="2" x:Name="HistorySyncStatus" TextWrapping="Wrap" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="Browse does not switch branches."/>
     <Button Grid.Column="1" Grid.RowSpan="2" Content="Queue options" VerticalAlignment="Center" ToolTipService.ToolTip="Collect paths across commits for the advanced deployment queue">
       <Button.Flyout><Flyout x:Name="HistoryQueueFlyout" Placement="BottomEdgeAlignedRight">
         <StackPanel Spacing="6" MinWidth="240">

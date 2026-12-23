@@ -263,11 +263,12 @@ public sealed partial class RepositoryWorkspacePage
         }
 
         _gitMutationInProgress = true;
+        UpdateHistoryRefActions();
         GitMutationStatus.Text = status;
         return true;
     }
 
-    private void EndGitMutation() => _gitMutationInProgress = false;
+    private void EndGitMutation() { _gitMutationInProgress = false; UpdateHistoryRefActions(); }
 
     private void RefreshGitMutationSurface(string status)
     {
