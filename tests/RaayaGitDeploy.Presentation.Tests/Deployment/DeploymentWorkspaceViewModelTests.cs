@@ -331,6 +331,33 @@ public sealed class DeploymentWorkspaceViewModelTests
     }
 
     [Fact]
+    public async Task QuickDirectUploadRetainsAdvancedQueueAndItsDifferentTarget()
+    {
+        var root=Path.Combine(Path.GetTempPath(),Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try{
+            File.WriteAllText(Path.Combine(root,"app.js"),"app");
+            File.WriteAllText(Path.Combine(root,"other.js"),"other");
+            var target=new ServerProfile("target","Target","card.example.test",22,"user","/public_html",ServerAuthenticationMode.SshKey,"key:target");
+            var other=target with{Id="other",Host="other.example.test"};
+            var queue=new DeploymentQueueViewModel();var planner=new DeploymentPlanner();var transport=new FakeTransport();
+            var git=new ReviewGitStub(new GitRepositoryContext(root,"main","target"));
+            var servers=new ServersViewModel(new FakeStore(other,target),transport);
+            var sut=new DeploymentWorkspaceViewModel(queue,servers,new DeploymentDryRunViewModel(planner),planner,new DeploymentExecutor(transport),new FakeHistoryStore(),git);
+            await sut.LoadServersAsync(CancellationToken.None);
+            queue.AddGitChanges(root,[new("other.js",GitChangeKind.Modified)]);
+            var version=queue.Version;
+            var direct=await sut.PrepareDirectUploadAsync(new HistoryDeploymentPreview(git.Context,[new("app.js",GitChangeKind.Modified)],1),target,CancellationToken.None);
+            var result=await sut.ExecuteQuickDirectUploadAsync(direct,root,false,CancellationToken.None);
+            Assert.Equal(1,result.UploadedCount);
+            Assert.Equal(version,queue.Version);
+            Assert.Equal(other,servers.SelectedProfile);
+            Assert.Equal("other.js",Path.GetFileName(Assert.Single(queue.Items).LocalPath));
+            Assert.False(sut.LastBaselineAdvanced);
+        }finally{Directory.Delete(root,true);}
+    }
+
+    [Fact]
     public async Task DirectUploadRetainsOriginalFileSnapshotAndRejectsChangeAfterConfirmation()
     {
         var root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));

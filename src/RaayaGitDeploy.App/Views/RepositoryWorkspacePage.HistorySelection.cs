@@ -67,6 +67,7 @@ public sealed partial class RepositoryWorkspacePage
             HistoryRefPicker.SelectedItem = selected is not null && ViewModel.HistoryRefs.Contains(selected) ? selected : ViewModel.HistoryRef;
             UpdateHistoryCounts();
             HistorySyncStatus.Text = "Fetched all remotes. Select a branch to browse, switch or pull; working files are unchanged.";
+            await ReadQuickGitStatusAsync();
         }
         catch (Exception ex) { HistorySyncStatus.Text = ex.Message; ShowError(ex.Message); }
         finally { EndGitMutation(); UpdateHistoryRefActions(); }
@@ -109,6 +110,7 @@ public sealed partial class RepositoryWorkspacePage
             RefreshGitMutationSurface(pull ? ViewModel.ReviewDetail : checkoutMessage);
             UpdateHistoryCounts();
             HistorySyncStatus.Text = pull ? checkoutMessage + " " + ViewModel.ReviewDetail : checkoutMessage;
+            await ReadQuickGitStatusAsync();
         }
         catch (Exception ex) { HistorySyncStatus.Text = ex.Message; ShowError(ex.Message); }
         finally { EndGitMutation(); UpdateHistoryRefActions(); RefreshDeploymentSurface(); }
@@ -135,6 +137,7 @@ public sealed partial class RepositoryWorkspacePage
         ToolTipService.SetToolTip(HistoryCommitPathsTitle, commit is null ? "" : $"{commit.Subject}\n{commit.Sha}");
         var count = ChangedPathTree.SelectFiles<GitChange>(CommitFilesList.SelectedItems.OfType<ChangedPathRow>()).Count;
         HistoryFileCount.Text = $"{count} selected";
+        RefreshQuickProjectSurface();
     }
 
     private async void CommitsList_SelectionChanged(object sender, SelectionChangedEventArgs e)

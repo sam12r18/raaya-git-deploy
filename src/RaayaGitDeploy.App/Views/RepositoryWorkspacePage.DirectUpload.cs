@@ -147,14 +147,32 @@ public sealed partial class RepositoryWorkspacePage
             var selection = await readSelection();
             await _deployment.LoadServersAsync(CancellationToken.None);
             if (_deployment.Servers.Profiles.Count == 0) throw new InvalidOperationException("Add a deployment target in Targets & mappings first.");
+            // The project workspace uses its explicitly saved destination, never an inherited server.
+            var quick = ViewModel.SelectedSection == WorkspaceSection.Commits && queueSelection is null && projectFiles is null;
+            var bound = quick ? QuickTarget() ?? throw new InvalidOperationException("Bind a current target in Project settings first.") : null;
+            if(quick && bound is not null && _currentProject?.PreviewBeforeUpload==false)
+            {
+                var ready=await _deployment.PrepareDirectUploadAsync(selection,bound,CancellationToken.None);
+                var sensitive=ready.PreviewReview!.Operations.Any(operation=>operation.Kind==DeploymentOperationKind.Upload&&
+                    ProjectFileBrowser.IsSensitivePath(System.IO.Path.GetRelativePath(selection.Context.RootPath,operation.LocalPath)));
+                if(!sensitive)
+                {
+                    if(ViewModel.GetHistoryContext()!=selection.Context || !ReferenceEquals(QuickTarget(),bound))
+                        throw new InvalidOperationException("Project or destination changed. Review again.");
+                    await ExecuteQuickReviewedAsync(ready,selection.Context.RootPath,bound,false);
+                    return;
+                }
+                // The normal direct path never approves sensitive files. Fall through to the explicit review.
+            }
             var skipped = selection.Changes.Count(change => change.Kind == GitChangeKind.Deleted);
+            IEnumerable<ServerProfile> destinationChoices = bound is null ? _deployment.Servers.Profiles : new ServerProfile[] { bound };
             var picker = new ComboBox
             {
                 Header = "Select the exact deployment target", PlaceholderText = "Choose a server (required)",
-                ItemsSource = _deployment.Servers.Profiles.Select(profile => new UploadTargetOption(profile)).ToArray(),
+                ItemsSource = destinationChoices.Select(profile => new UploadTargetOption(profile)).ToArray(),
                 DisplayMemberPath = nameof(UploadTargetOption.Label), HorizontalAlignment = HorizontalAlignment.Stretch
             };
-            var replace = new CheckBox { Content = "Replace the existing advanced queue", Visibility = queueSelection is null && projectFiles is null && _deployment.Queue.Items.Count > 0 ? Visibility.Visible : Visibility.Collapsed };
+            var replace = new CheckBox { Content = "Replace the existing advanced queue", Visibility = !quick && queueSelection is null && projectFiles is null && _deployment.Queue.Items.Count > 0 ? Visibility.Visible : Visibility.Collapsed };
             var remove = new CheckBox { Content = "Remove successfully uploaded selected rows from the queue", IsChecked = false, Visibility = queueSelection is not null ? Visibility.Visible : Visibility.Collapsed };
             var confirmSensitive = new CheckBox { Content = "I understand these files may contain credentials and authorize uploading them to the selected destination.", Visibility = Visibility.Collapsed };
             var sensitiveWarning = new InfoBar { IsOpen = false, IsClosable = false, Severity = InfoBarSeverity.Warning,
@@ -210,12 +228,18 @@ public sealed partial class RepositoryWorkspacePage
                 }
                 catch (Exception ex) { if (!closed && current == generation) detail.Text = ex.Message; }
             };
+            if(quick && bound is not null){picker.SelectedIndex=0;picker.IsEnabled=false;}
             var answer = await dialog.ShowAsync();
             closed = true;
             if (answer != ContentDialogResult.Primary || reviewed is null || picker.SelectedItem is not UploadTargetOption chosen) return;
             if (ViewModel.GetHistoryContext() != selection.Context) throw new InvalidOperationException("Repository changed. Review again.");
             if (!ReferenceEquals(reviewed.Servers.SelectedProfile, chosen.Profile)) throw new InvalidOperationException("Target changed. Review again.");
-            if (projectFiles is not null)
+            if(quick)
+            {
+                if(!ReferenceEquals(QuickTarget(),chosen.Profile))throw new InvalidOperationException("Saved destination changed.");
+                await ExecuteQuickReviewedAsync(reviewed,selection.Context.RootPath,chosen.Profile,confirmSensitive.IsChecked==true);
+            }
+            else if (projectFiles is not null)
             {
                 NavigateToSection(WorkspaceSection.DeployQueue);
                 await ExecuteReviewedUploadAsync((stop, progress) => _deployment.ExecuteProjectFilesUploadAsync(reviewed,
@@ -248,5 +272,19 @@ public sealed partial class RepositoryWorkspacePage
             _stopDeployment = null; _deployClickInProgress = false; EndGitMutation();
             StopDeploymentButton.IsEnabled = false; RefreshDeploymentSurface();
         }
+    }
+
+    private async Task ExecuteQuickReviewedAsync(DeploymentWorkspaceViewModel reviewed,string root,ServerProfile bound,bool sensitiveConfirmed)
+    {
+        QuickStopButton.Visibility=Visibility.Visible;QuickStopButton.IsEnabled=true;
+        try{
+            await ExecuteReviewedUploadAsync((stop,progress)=>_deployment.ExecuteQuickDirectUploadAsync(reviewed,root,sensitiveConfirmed,
+                CancellationToken.None,stop,progress),review:reviewed.PreviewReview,target:bound);
+            if(_deployment.LastResult is { } result)
+            {
+                var failed=result.Items.Count(x=>x.Status==DeploymentItemStatus.Failed||x.Status==DeploymentItemStatus.Blocked);
+                ShowQuickNotice($"{result.UploadedCount} uploaded • {result.SkippedCount} skipped • {failed} failed/blocked. See deployment history for details.",failed>0||result.Stopped);
+            }
+        }finally{QuickStopButton.Visibility=Visibility.Collapsed;}
     }
 }

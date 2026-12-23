@@ -16,4 +16,6 @@ public interface IGitMutationService
         string repositoryPath,
         string message,
         CancellationToken cancellationToken);
+    Task PushCurrentBranchAsync(string repositoryPath, string expectedBranch, string expectedHead, CancellationToken cancellationToken) =>
+        throw new NotSupportedException("Pushing is not supported by this Git service.");
 }

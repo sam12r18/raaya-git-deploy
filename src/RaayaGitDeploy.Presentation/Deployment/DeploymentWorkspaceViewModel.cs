@@ -204,6 +204,28 @@ public sealed class DeploymentWorkspaceViewModel
         finally { Interlocked.Exchange(ref _executionInProgress, 0); }
     }
 
+    /// <summary>Execute the reviewed commit selection without modifying the separate advanced queue.</summary>
+    public async Task<DeploymentResult> ExecuteQuickDirectUploadAsync(DeploymentWorkspaceViewModel direct,string repositoryRoot,
+        bool sensitiveConfirmed,CancellationToken token,CancellationToken stopAfterCurrent=default,IProgress<DeploymentTransferProgress>? progress=null)
+    {
+        if(Interlocked.CompareExchange(ref _executionInProgress,1,0)!=0)
+            throw new InvalidOperationException("A deployment is already in progress.");
+        try{
+            if(!direct.CanDeploy || direct.Queue.HistoryContext is not { } pin ||
+                !string.Equals(Path.GetFullPath(repositoryRoot),Path.GetFullPath(pin.Range.RepositoryPath),StringComparison.OrdinalIgnoreCase)||
+                direct.PreviewReview?.Operations.Any(operation=>operation.Kind==DeploymentOperationKind.Delete)!=false||
+                direct.Servers.SelectedProfile is not { } target || !Servers.Profiles.Contains(target))
+                throw new InvalidOperationException("Quick upload review changed. Review again.");
+            if(!sensitiveConfirmed&&direct.PreviewReview!.Operations.Any(operation=>operation.Kind==DeploymentOperationKind.Upload&&
+                ProjectFileBrowser.IsSensitivePath(Path.GetRelativePath(repositoryRoot,operation.LocalPath))))
+                throw new InvalidOperationException("Explicitly confirm sensitive-file transfer.");
+            var result=await direct.ExecuteAsync(repositoryRoot,token,stopAfterCurrent,sensitiveConfirmed,progress);
+            LastResult=result;LastBaselineAdvanced=false;History=direct.History;
+            InvalidateReview();
+            return result;
+        }finally{Interlocked.Exchange(ref _executionInProgress,0);}
+    }
+
     /// <summary>Adopt exactly the reviewed file snapshot; do not capture changed files after user confirmation.</summary>
     public void AdoptDirectUpload(DeploymentWorkspaceViewModel direct, bool replaceQueue)
     {

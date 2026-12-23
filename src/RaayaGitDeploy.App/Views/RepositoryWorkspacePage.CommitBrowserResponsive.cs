@@ -6,7 +6,7 @@ namespace RaayaGitDeploy.App.Views;
 
 public sealed partial class RepositoryWorkspacePage
 {
-    private readonly WorkbenchNavigationLayout _navigationLayout = new();
+    private readonly WorkbenchNavigationLayout _navigationLayout = new(expandedWide:false);
 
     // The page is hosted directly inside MainWindow, not navigated through a Frame.
     // Use real size-change events rather than OnNavigatedTo/From, which never run in that host.
@@ -48,7 +48,7 @@ public sealed partial class RepositoryWorkspacePage
         var expanded = _navigationLayout.IsExpanded;
         WorkbenchNavigationShell.Width = expanded ? 220 : 54;
         var visibility = expanded ? Visibility.Visible : Visibility.Collapsed;
-        NavProjectFilesLabel.Visibility = NavHeaderLabel.Visibility = NavChangesLabel.Visibility = NavServersLabel.Visibility =
+        NavProjectsLabel.Visibility = NavProjectFilesLabel.Visibility = NavHeaderLabel.Visibility = NavChangesLabel.Visibility = NavServersLabel.Visibility =
             NavDeployQueueLabel.Visibility = NavHistoryLabel.Visibility = NavCommitsLabel.Visibility =
             NavTerminalLabel.Visibility = NavCommandsLabel.Visibility = visibility;
         var action = expanded ? "Collapse navigation" : "Expand navigation";

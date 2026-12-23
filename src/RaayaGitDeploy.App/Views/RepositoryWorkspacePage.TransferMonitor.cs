@@ -33,6 +33,11 @@ public sealed partial class RepositoryWorkspacePage
         _transferProgress?.DrainTo(monitor);
         TransferTotalProgress.Maximum = Math.Max(1, monitor.Rows.Count);
         TransferTotalProgress.Value = monitor.Finished;
+        if(QuickStopButton?.Visibility==Visibility.Visible&&QuickOperationProgress is not null)
+        {
+            QuickOperationProgress.Visibility=Visibility.Visible;QuickOperationProgress.IsIndeterminate=false;
+            QuickOperationProgress.Maximum=Math.Max(1,monitor.Rows.Count);QuickOperationProgress.Value=monitor.Finished;
+        }
         TransferCountText.Text = $"{monitor.Finished} / {monitor.Rows.Count} operations resolved • elapsed {monitor.Elapsed:hh\\:mm\\:ss}";
         var current = monitor.Current;
         TransferCurrentText.Text = current is null

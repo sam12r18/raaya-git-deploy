@@ -5,7 +5,8 @@ public sealed class WorkbenchNavigationLayout
 {
     public const double NarrowBreakpoint = 760;
     private bool _narrow;
-    private bool _expandedWide = true;
+    private bool _expandedWide;
+    public WorkbenchNavigationLayout(bool expandedWide=true)=>_expandedWide=expandedWide;
     private bool _expandedNarrow;
 
     public bool IsExpanded => _narrow ? _expandedNarrow : _expandedWide;

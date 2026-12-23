@@ -31,6 +31,29 @@ public sealed class GitMutationService : IGitMutationService
         return await RunRequiredAsync(root, ["rev-parse", "HEAD"], cancellationToken);
     }
 
+    public async Task PushCurrentBranchAsync(string repositoryPath,string expectedBranch,string expectedHead,CancellationToken ct)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(repositoryPath);
+        ArgumentException.ThrowIfNullOrWhiteSpace(expectedBranch);
+        if(expectedHead.Length!=40||expectedHead.Any(c=>!Uri.IsHexDigit(c)))
+            throw new ArgumentException("Expected a complete current commit ID.");
+        var root=await ResolveRootAsync(repositoryPath,ct).ConfigureAwait(false);
+        var branch=await RunRequiredAsync(root,["symbolic-ref","--quiet","HEAD"],ct).ConfigureAwait(false);
+        var head=await RunRequiredAsync(root,["rev-parse","HEAD"],ct).ConfigureAwait(false);
+        if(branch!="refs/heads/"+expectedBranch||!string.Equals(head,expectedHead,StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("The selected branch or HEAD changed. Review before pushing.");
+        var upstream=await RunRequiredAsync(root,["for-each-ref","--format=%(upstream:remotename)%00%(upstream:remoteref)",branch],ct).ConfigureAwait(false);
+        var fields=upstream.Split('\0');
+        if(fields.Length!=2||string.IsNullOrWhiteSpace(fields[0])||fields[0]=="."||fields[0].StartsWith('-')||
+            fields[0].Any(char.IsControl)||!fields[1].StartsWith("refs/heads/",StringComparison.Ordinal)||
+            fields[1].Any(c=>char.IsControl(c)||c==':'))
+            throw new InvalidOperationException("Set a remote upstream for this branch before pushing.");
+        var remotes=(await RunRequiredAsync(root,["remote"],ct).ConfigureAwait(false)).Split(['\r','\n'],StringSplitOptions.RemoveEmptyEntries);
+        if(!remotes.Contains(fields[0],StringComparer.Ordinal))throw new InvalidOperationException("The configured upstream remote is unavailable.");
+        // Explicit immutable object and exact upstream; never follow tags, push submodules, or force.
+        await RunRequiredAsync(root,["push","--porcelain","--no-follow-tags","--recurse-submodules=no","--",fields[0],expectedHead+":"+fields[1]],ct).ConfigureAwait(false);
+    }
+
     private async Task<(string Root, string[] Paths)> PreparePathsAsync(string repositoryPath, IReadOnlyList<string> paths, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(repositoryPath);

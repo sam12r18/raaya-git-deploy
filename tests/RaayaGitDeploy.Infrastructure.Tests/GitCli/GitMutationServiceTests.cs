@@ -67,6 +67,35 @@ public sealed class GitMutationServiceTests
         }
     }
 
+    [Fact]
+    public async Task PushCurrentBranchOnlyUsesConfiguredUpstreamAndNeverForcePushes()
+    {
+        var ct=TestContext.Current.CancellationToken;
+        var folder=Path.Combine(Path.GetTempPath(),Guid.NewGuid().ToString("N"));
+        var root=Path.Combine(folder,"local");var bare=Path.Combine(folder,"remote");
+        Directory.CreateDirectory(root);Directory.CreateDirectory(bare);
+        try{
+            var runner=new GitProcessRunner();var service=new GitMutationService(runner);
+            await RunAsync(runner,bare,["init","--bare","-b","main"],ct);
+            await RunAsync(runner,root,["init","-b","main"],ct);
+            await RunAsync(runner,root,["config","user.email","sample@example.invalid"],ct);
+            await RunAsync(runner,root,["config","user.name","Sample"],ct);
+            await File.WriteAllTextAsync(Path.Combine(root,"file.txt"),"one",ct);
+            await service.StageAsync(root,["file.txt"],ct);var first=await service.CommitStagedAsync(root,"first",ct);
+            await Assert.ThrowsAsync<InvalidOperationException>(()=>service.PushCurrentBranchAsync(root,"main",first,ct));
+            await RunAsync(runner,root,["remote","add","origin",bare],ct);
+            await RunAsync(runner,root,["push","-u","origin","main"],ct);
+            await File.WriteAllTextAsync(Path.Combine(root,"file.txt"),"two",ct);
+            await service.StageAsync(root,["file.txt"],ct);var second=await service.CommitStagedAsync(root,"second",ct);
+            await Assert.ThrowsAsync<InvalidOperationException>(()=>service.PushCurrentBranchAsync(root,"main",first,ct));
+            await service.PushCurrentBranchAsync(root,"main",second,ct);
+            Assert.Equal(second,(await runner.RunAsync(bare,["rev-parse","refs/heads/main"],ct)).StandardOutput.Trim());
+            await RunAsync(runner,root,["reset","--hard",first],ct); // local synthetic fixture only
+            await Assert.ThrowsAsync<InvalidOperationException>(()=>service.PushCurrentBranchAsync(root,"main",first,ct));
+            Assert.Equal(second,(await runner.RunAsync(bare,["rev-parse","refs/heads/main"],ct)).StandardOutput.Trim());
+        }finally{Directory.Delete(folder,true);}
+    }
+
     private static async Task RunAsync(GitProcessRunner runner, string root, IReadOnlyList<string> arguments, CancellationToken cancellationToken)
     {
         var result = await runner.RunAsync(root, arguments, cancellationToken);

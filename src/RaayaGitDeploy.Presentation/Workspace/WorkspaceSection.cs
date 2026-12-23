@@ -9,5 +9,6 @@ public enum WorkspaceSection
     DeployQueue,
     Servers,
     History,
-    ProjectFiles
+    ProjectFiles,
+    Projects
 }

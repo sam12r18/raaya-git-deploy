@@ -78,6 +78,7 @@ public sealed partial class RepositoryWorkspacePage
             CommitMessageTextBox.Text = string.Empty;
             ChangesList.SelectedItems.Clear();
             RefreshGitMutationSurface($"Commit created: {sha[..Math.Min(8, sha.Length)]}");
+            await ReadQuickGitStatusAsync();
         }
         catch (Exception ex)
         {
@@ -265,10 +266,12 @@ public sealed partial class RepositoryWorkspacePage
         _gitMutationInProgress = true;
         UpdateHistoryRefActions();
         GitMutationStatus.Text = status;
+        if(QuickOperationProgress is not null){QuickOperationProgress.Visibility=Visibility.Visible;QuickOperationProgress.IsIndeterminate=true;}
+        RefreshQuickProjectSurface();
         return true;
     }
 
-    private void EndGitMutation() { _gitMutationInProgress = false; UpdateHistoryRefActions(); }
+    private void EndGitMutation() { _gitMutationInProgress = false; UpdateHistoryRefActions(); if(QuickOperationProgress is not null)QuickOperationProgress.Visibility=Visibility.Collapsed; RefreshQuickProjectSurface(); }
 
     private void RefreshGitMutationSurface(string status)
     {

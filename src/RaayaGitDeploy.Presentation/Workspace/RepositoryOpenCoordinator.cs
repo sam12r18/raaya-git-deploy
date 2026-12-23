@@ -72,6 +72,18 @@ public sealed class RepositoryOpenCoordinator
         }
     }
 
+    /// <summary>Open an explicitly selected saved local project; the same switch guards apply as the picker.</summary>
+    public async Task OpenSavedRepositoryAsync(string path,CancellationToken cancellationToken=default)
+    {
+        if(_viewModel.IsBusy||Interlocked.CompareExchange(ref _openAttemptInProgress,1,0)!=0)return;
+        try{
+            if(_deployment?.IsExecuting==true){_viewModel.ReportError(new InvalidOperationException("Wait for the active deployment."));return;}
+            if(!Directory.Exists(path)){_viewModel.ReportError(new InvalidOperationException("The saved project folder is unavailable."));return;}
+            await OpenPathAsync(path,cancellationToken,showDeploymentOverview:true,remember:true);
+        }finally{Interlocked.Exchange(ref _openAttemptInProgress,0);}
+    }
+    public long OpenedVersion {get;private set;}
+
     /// <summary>Restore a previously accepted local repository, without a folder picker or network operation.</summary>
     public async Task RestoreLastRepositoryAsync(CancellationToken cancellationToken = default)
     {
@@ -114,6 +126,7 @@ public sealed class RepositoryOpenCoordinator
         if (_viewModel.ErrorMessage is not null || string.IsNullOrWhiteSpace(openedRepository))
             return;
 
+        OpenedVersion++;
         if (showDeploymentOverview) _viewModel.ShowDeploymentOverview();
 
         if (_deployment is not null && !AreSameRepository(previousRepository, openedRepository))

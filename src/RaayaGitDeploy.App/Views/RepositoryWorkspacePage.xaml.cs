@@ -50,7 +50,7 @@ public sealed partial class RepositoryWorkspacePage : Page
         _terminalRefreshTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
         _terminalRefreshTimer.Tick += (_, _) => RefreshTerminalSurface();
         _terminalRefreshTimer.Start();
-        Unloaded += async (_, _) => { _transferMonitorTimer?.Stop(); await DisposeTerminalWorkspaceAsync(); };
+        Unloaded += async (_, _) => { _quickNoticeTimer?.Stop(); _transferMonitorTimer?.Stop(); await DisposeTerminalWorkspaceAsync(); };
         Loaded += Workspace_Loaded;
         UpdateSectionSurface();
     }
@@ -59,14 +59,27 @@ public sealed partial class RepositoryWorkspacePage : Page
     {
         if (_startupInitialized) return;
         _startupInitialized = true;
-        NavigateToSection(ViewModel.SelectedSection);
-        try { await _openCoordinator.RestoreLastRepositoryAsync(CancellationToken.None); }
+        NavigateToSection(WorkspaceSection.Projects);
+        try {
+            await _openCoordinator.RestoreLastRepositoryAsync(CancellationToken.None);
+            if(ViewModel.RepositoryPath is not null && ViewModel.ErrorMessage is null)
+                await RememberCurrentProjectAsync(openWorkspace:false);
+            else await RefreshProjectsAsync();
+        }
         catch (Exception exception) { ShowError(exception.Message); }
     }
 
     public RepositoryWorkspaceViewModel ViewModel { get; }
 
-    private async void OpenRepository_Click(object sender, RoutedEventArgs e) { if (!_gitMutationInProgress && !ViewModel.IsBusy) await _openCoordinator.OpenRepositoryAsync(CancellationToken.None, showDeploymentOverview: true); }
+    private async void OpenRepository_Click(object sender, RoutedEventArgs e)
+    {
+        if(!CanOpenProject())return;
+        try{
+            var version=_openCoordinator.OpenedVersion;
+            await _openCoordinator.OpenRepositoryAsync(CancellationToken.None,showDeploymentOverview:true);
+            if(_openCoordinator.OpenedVersion!=version)await RememberCurrentProjectAsync(openWorkspace:true);
+        }catch(Exception ex){ShowError(ex.Message);}
+    }
     private async void WorkingTree_Click(object sender, RoutedEventArgs e) { if (!_gitMutationInProgress && !ViewModel.IsBusy && !_deployment.IsExecuting && _deployment.Queue.Items.Count == 0 && !string.IsNullOrWhiteSpace(ViewModel.RepositoryPath)) { var local = ViewModel.ReviewMode == GitReviewMode.Local; await ViewModel.OpenRepositoryAsync(ViewModel.RepositoryPath, CancellationToken.None); if (!local && ViewModel.ErrorMessage is null) ViewModel.ShowDeploymentOverview(); } }
 
     private async void WorkbenchNavigation_SelectionChanged(object sender, SelectionChangedEventArgs args)
@@ -79,16 +92,19 @@ public sealed partial class RepositoryWorkspacePage : Page
         if (section is WorkspaceSection.Servers or WorkspaceSection.DeployQueue) await LoadDeploymentAsync();
         if (section == WorkspaceSection.History) await LoadHistoryAsync();
         if (section == WorkspaceSection.ProjectFiles) LoadProjectFiles();
+        if(section==WorkspaceSection.Projects)await RefreshProjectsAsync();
+        if(section==WorkspaceSection.Commits)RefreshQuickProjectSurface();
     }
 
     private void UpdateSectionSurface()
     {
-        ProjectFilesWorkspace.Visibility = ChangesWorkspace.Visibility = CommitsWorkspace.Visibility = TerminalWorkspace.Visibility = CommandsWorkspace.Visibility = DeployQueueWorkspace.Visibility = ServersWorkspace.Visibility = HistoryWorkspace.Visibility = Visibility.Collapsed;
+        ProjectsWorkspace.Visibility = ProjectFilesWorkspace.Visibility = ChangesWorkspace.Visibility = CommitsWorkspace.Visibility = TerminalWorkspace.Visibility = CommandsWorkspace.Visibility = DeployQueueWorkspace.Visibility = ServersWorkspace.Visibility = HistoryWorkspace.Visibility = Visibility.Collapsed;
         switch (ViewModel.SelectedSection)
         {
+            case WorkspaceSection.Projects: ProjectsWorkspace.Visibility = Visibility.Visible; break;
             case WorkspaceSection.ProjectFiles: ProjectFilesWorkspace.Visibility = Visibility.Visible; break;
             case WorkspaceSection.Changes: ChangesWorkspace.Visibility = Visibility.Visible; break;
-            case WorkspaceSection.Commits: CommitsWorkspace.Visibility = Visibility.Visible; break;
+            case WorkspaceSection.Commits: CommitsWorkspace.Visibility = Visibility.Visible; RefreshQuickProjectSurface(); break;
             case WorkspaceSection.Terminal: TerminalWorkspace.Visibility = Visibility.Visible; break;
             case WorkspaceSection.Commands: CommandsWorkspace.Visibility = Visibility.Visible; break;
             case WorkspaceSection.DeployQueue: DeployQueueWorkspace.Visibility = Visibility.Visible; break;
@@ -135,6 +151,7 @@ public sealed partial class RepositoryWorkspacePage : Page
             DeployTargetText.Text += " • History queue target changed — select the original target or clear the queue.";
         DeployButton.IsEnabled = _deployment.CanDeploy && !_serverFormBusy && !ViewModel.IsBusy && !_gitMutationInProgress;
         DeployReadinessText.Text = _deployment.ReviewStatusMessage;
+        RefreshQuickProjectSurface();
     }
     private void RefreshHistorySurface() { HistoryList.ItemsSource = null; HistoryList.ItemsSource = _deployment.History; if (_deployment.History.Count > 0) HistoryList.SelectedIndex = 0; }
     private void DeployAddSelectedChange_Click(object sender, RoutedEventArgs e)
@@ -263,6 +280,7 @@ public sealed partial class RepositoryWorkspacePage : Page
         if (_stopDeployment is null) return;
         _stopDeployment.Cancel();
         StopDeploymentButton.IsEnabled = false;
+        if(QuickStopButton is not null)QuickStopButton.IsEnabled=false;
         DeployResultText.Text = "Stopping after the current operation. Completed results will be saved; no further operation will start.";
     }
     private void DeployReport_Click(object sender, RoutedEventArgs e) => NavigateToSection(WorkspaceSection.History);
