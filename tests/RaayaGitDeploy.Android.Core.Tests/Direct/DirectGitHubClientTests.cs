@@ -114,6 +114,31 @@ public sealed class DirectGitHubClientTests
     }
 
     [Fact]
+    public async Task Truncated_tree_is_never_used_for_deployment()
+    {
+        var handler = new QueueHandler(
+            """{"sha":"REPLACE","tree":{"sha":"REPLACE"}}""".Replace("REPLACE", Sha),
+            """{"sha":"REPLACE","truncated":true,"tree":[]}""".Replace("REPLACE", Sha));
+        using var http = new HttpClient(handler);
+        var client = new DirectGitHubClient(http, new TokenStore("test-token"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => client.GetTreeAsync("owner/repo", Sha, CancellationToken.None));
+        Assert.Contains("/git/trees/", handler.Urls[1]);
+    }
+
+    [Fact]
+    public async Task Blob_is_verified_against_git_object_id_and_size()
+    {
+        var sha = Convert.ToHexString(System.Security.Cryptography.SHA1.HashData("blob 4\0data"u8)).ToLowerInvariant();
+        var handler = new QueueHandler(
+            """{"sha":"REPLACE","encoding":"base64","size":4,"content":"ZGF0YQ=="}""".Replace("REPLACE", sha),
+            """{"sha":"REPLACE","encoding":"base64","size":4,"content":"ZXZpbA=="}""".Replace("REPLACE", sha));
+        using var http = new HttpClient(handler);
+        var client = new DirectGitHubClient(http, new TokenStore("test-token"));
+        Assert.Equal("data"u8.ToArray(), await client.ReadBlobAsync("owner/repo", sha, 4, CancellationToken.None));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => client.ReadBlobAsync("owner/repo", sha, 4, CancellationToken.None));
+    }
+
+    [Fact]
     public async Task Redirect_is_not_followed_by_client()
     {
         var handler = new QueueHandler { StatusCode = HttpStatusCode.Redirect };

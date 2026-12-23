@@ -48,7 +48,7 @@ public sealed class DirectServersActivity : Activity
         root.SetPadding(pad, pad, pad, pad);
         scroll.AddView(root);
         root.AddView(new TextView(this) { Text = "سرورها | FTP / FTPS", TextSize = 24 });
-        root.AddView(new TextView(this) { Text = "تست اتصال فقط پوشهٔ تعیین‌شده را می‌خواند. انتقال فایل هنوز فعال نیست." });
+        root.AddView(new TextView(this) { Text = "تست اتصال فقط پوشهٔ تعیین‌شده را می‌خواند. انتقال از تاریخچه GitHub و صف بازبینی انجام می‌شود." });
         _status = new TextView(this) { TextSize = 15 };
         root.AddView(_status);
         _rows = new LinearLayout(this) { Orientation = Orientation.Vertical };
@@ -190,7 +190,7 @@ public sealed class DirectServersActivity : Activity
         _busy = true;
         Controls();
         try { await action(_lifetime.Token); }
-        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        catch (global::System.OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
         catch (ArgumentException) { _status.Text = "اطلاعات میزبان، مسیرها، رمز و انتخاب پروتکل را بررسی کنید."; }
         catch (FtpsCertificateRejectedException) { _status.Text = "اعتبار گواهی TLS تأیید نشد؛ اتصال مسدود شد."; }
         catch (Exception) { if (!_lifetime.IsCancellationRequested) _status.Text = "عملیات ناموفق بود؛ اتصال، اعتبار حساب و مسیر مقصد را بررسی کنید."; }

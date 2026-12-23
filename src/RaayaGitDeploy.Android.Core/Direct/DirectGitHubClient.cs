@@ -1,5 +1,7 @@
 using System.Net;
 using System.Net.Http.Headers;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using RaayaGitDeploy.Android.Core.Security;
@@ -13,7 +15,7 @@ public sealed record DirectGitHubFile(string Path, string Status, string? Previo
 public sealed record DirectGitHubCommitFiles(string CommitSha, IReadOnlyList<DirectGitHubFile> Files, bool IsComplete);
 
 /// <summary>Read-only, direct HTTPS GitHub metadata access; no credentials or requests to deployment hosts.</summary>
-public sealed class DirectGitHubClient(HttpClient http, IAccessTokenStore tokens)
+public sealed class DirectGitHubClient(HttpClient http, IAccessTokenStore tokens) : IDirectGitSource
 {
     private static readonly Uri Origin = new("https://api.github.com/");
     private const int PageSize = 100;
@@ -67,6 +69,52 @@ public sealed class DirectGitHubClient(HttpClient http, IAccessTokenStore tokens
         }
         // GitHub caps changed files at 3000. At the limit we cannot establish completeness.
         return new(commitSha, result, false);
+    }
+
+    public async Task<bool> IsAncestorAsync(string repository, string baseSha, string headSha, CancellationToken ct)
+    {
+        if (RequireSha(baseSha).Equals(RequireSha(headSha), StringComparison.OrdinalIgnoreCase)) return true;
+        using var document = await GetAsync(RepoPath(repository) + "/compare/" + baseSha + "..." + headSha + "?per_page=1", ct).ConfigureAwait(false);
+        var root = document.RootElement;
+        return RequiredString(root, "status") == "ahead"
+            && string.Equals(RequiredString(root.GetProperty("merge_base_commit"), "sha"), baseSha, StringComparison.OrdinalIgnoreCase);
+    }
+
+    public async Task<IReadOnlyList<DirectGitEntry>> GetTreeAsync(string repository, string sha, CancellationToken ct)
+    {
+        var path = RepoPath(repository);
+        using var commit = await GetAsync(path + "/git/commits/" + RequireSha(sha), ct).ConfigureAwait(false);
+        if (!string.Equals(RequiredString(commit.RootElement, "sha"), sha, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("GitHub returned a different commit.");
+        var treeSha = RequireSha(RequiredString(commit.RootElement.GetProperty("tree"), "sha"));
+        using var tree = await GetAsync(path + "/git/trees/" + treeSha + "?recursive=1", ct).ConfigureAwait(false);
+        if (!string.Equals(RequiredString(tree.RootElement, "sha"), treeSha, StringComparison.OrdinalIgnoreCase)
+            || tree.RootElement.GetProperty("truncated").GetBoolean())
+            throw new InvalidOperationException("Git tree is incomplete; deployment preview cannot be trusted.");
+        return tree.RootElement.GetProperty("tree").EnumerateArray()
+            .Where(item => RequiredString(item, "type") != "tree")
+            .Select(item => new DirectGitEntry(RequiredString(item, "path"), RequiredString(item, "mode"),
+                RequireSha(RequiredString(item, "sha")), item.TryGetProperty("size", out var value) && value.TryGetInt64(out var length) ? length : -1))
+            .ToArray();
+    }
+
+    public async Task<byte[]> ReadBlobAsync(string repository, string sha, long size, CancellationToken ct)
+    {
+        if (size < 0 || size > DirectDeploymentService.MaxBlobBytes)
+            throw new InvalidOperationException("Blob size exceeds the mobile staging limit.");
+        using var document = await GetAsync(RepoPath(repository) + "/git/blobs/" + RequireSha(sha), ct).ConfigureAwait(false);
+        var root = document.RootElement;
+        if (RequiredString(root, "encoding") != "base64" ||
+            !string.Equals(RequiredString(root, "sha"), sha, StringComparison.OrdinalIgnoreCase) ||
+            root.GetProperty("size").GetInt64() != size)
+            throw new InvalidOperationException("GitHub blob metadata is inconsistent.");
+        var bytes = Convert.FromBase64String(RequiredString(root, "content"));
+        if (bytes.LongLength != size || !DirectGitBlob.Verify(sha, bytes))
+            throw new InvalidOperationException("Git blob content did not match the reviewed object.");
+        // An LFS pointer is not the actual file. Never publish the pointer by accident.
+        if (bytes.AsSpan().StartsWith("version https://git-lfs.github.com/spec/v1"u8))
+            throw new InvalidOperationException("Git LFS content is not supported by this mobile transfer.");
+        return bytes;
     }
 
     private async Task<IReadOnlyList<T>> ReadPagesAsync<T>(string path, string query, Func<JsonElement, T> convert, CancellationToken ct)

@@ -8,7 +8,7 @@ using RaayaGitDeploy.Android.Security;
 
 namespace RaayaGitDeploy.Android;
 
-/// <summary>Standalone Android launcher. Direct GitHub review is read-only until the reviewed FTP deployment stage exists.</summary>
+/// <summary>Standalone Android launcher. GitHub history opens a distinct, explicitly reviewed deployment flow.</summary>
 [Activity(Label = "Raaya Git Deploy", MainLauncher = true, Exported = true)]
 public sealed class DirectGitHubActivity : Activity
 {
@@ -108,7 +108,7 @@ public sealed class DirectGitHubActivity : Activity
         _busy = true;
         Controls();
         try { await action(_lifetime.Token); }
-        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        catch (global::System.OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
         catch (DirectGitHubAuthenticationException) {
             Reset();
             _status.Text = "توکن معتبر نیست یا منقضی شده. دوباره وصل شوید.";
@@ -251,6 +251,17 @@ public sealed class DirectGitHubActivity : Activity
         _rows.AddView(button);
     }
 
+    private void StartDeployment(DirectGitHubCommit baseline)
+    {
+        if (_repository is null || _branch is null) return;
+        var intent = new global::Android.Content.Intent(this, typeof(DirectDeploymentActivity));
+        intent.PutExtra("repository", _repository.FullName);
+        intent.PutExtra("branch", _branch.Name);
+        intent.PutExtra("base", baseline.Sha);
+        intent.PutExtra("head", _branch.HeadSha);
+        StartActivity(intent);
+    }
+
     private void Render()
     {
         _rows.RemoveAllViews();
@@ -274,8 +285,13 @@ public sealed class DirectGitHubActivity : Activity
                     break;
                 case Screen.Commits:
                     _title.Text = _branch?.Name + " | تاریخچه";
+                    _rows.AddView(new TextView(this) { Text = "برای ارسال تغییرات، کامیت قبلیِ مستقرشده روی هاست را به عنوان مبنا انتخاب کنید." });
                     foreach (var commit in _commits)
+                    {
                         AddRow($"{commit.Subject}\n{Short(commit.Sha)} • {commit.Author} • {commit.AuthoredAt?.ToLocalTime():yyyy-MM-dd HH:mm}", () => _ = RunAsync(ct => OpenFilesAsync(commit, ct)));
+                        if (_branch is { } head && commit.Sha != head.HeadSha)
+                            AddRow("مبنا برای انتقال تا HEAD: " + Short(commit.Sha), () => StartDeployment(commit));
+                    }
                     if (_commits.Count == 0) _rows.AddView(new TextView(this) { Text = "کامیتی برای نمایش نیست." });
                     break;
                 case Screen.Files:
@@ -290,10 +306,10 @@ public sealed class DirectGitHubActivity : Activity
                     var body = new TextView(this) {
                         Text = _file?.Patch ?? "GitHub متن diff را برای این فایل ارائه نکرده است.",
                         TextSize = 12,
-                        TextIsSelectable = true,
                         TextDirection = global::Android.Views.TextDirection.Ltr,
                         Typeface = global::Android.Graphics.Typeface.Monospace
                     };
+                    body.SetTextIsSelectable(true);
                     _rows.AddView(body);
                     break;
             }

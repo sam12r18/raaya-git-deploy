@@ -1,0 +1,177 @@
+using RaayaGitDeploy.Core.Deployment;
+
+namespace RaayaGitDeploy.Android.Core.Direct;
+
+public sealed record DirectDeploymentRow(string Path, string Change, string? BlobSha, long Size, string? RemotePath, string? SkipReason);
+public sealed record DirectDeploymentPreview(string Repository, string Branch, string BaseSha, string HeadSha,
+    string ProfileId, string TargetLabel, ServerTransportKind Transport, string TargetFingerprint, string CredentialReference, bool CanAdvanceBaseline, IReadOnlyList<DirectDeploymentRow> Rows);
+
+/// <summary>Staged, explicitly reviewed uploads from immutable GitHub objects. Deletion is intentionally unsupported.</summary>
+public sealed class DirectDeploymentService(IDirectGitSource git, IServerProfileStore profiles, IRemoteTransport transport,
+    IDeploymentHistoryStore history, string stagingRoot)
+{
+    public const long MaxBlobBytes = 20 * 1024 * 1024;
+    public const long MaxBatchBytes = 150 * 1024 * 1024;
+    public const int MaxPreviewRows = 2000;
+    public const int MaxSelectedFiles = 500;
+    private DirectDeploymentPreview? _current;
+
+    public async Task<DirectDeploymentPreview> PreviewAsync(string repository, string branch, string baseSha, string headSha,
+        string profileId, CancellationToken ct)
+    {
+        _current = null;
+        var profile = await ProfileAsync(profileId, ct).ConfigureAwait(false);
+        await RequireHeadAsync(repository, branch, headSha, ct).ConfigureAwait(false);
+        if (!await git.IsAncestorAsync(repository, baseSha, headSha, ct).ConfigureAwait(false))
+            throw new InvalidOperationException("The selected base is not an ancestor of the reviewed HEAD.");
+        var before = (await git.GetTreeAsync(repository, baseSha, ct).ConfigureAwait(false)).ToDictionary(x => x.Path, StringComparer.Ordinal);
+        var after = (await git.GetTreeAsync(repository, headSha, ct).ConfigureAwait(false)).ToDictionary(x => x.Path, StringComparer.Ordinal);
+        var mappings = DeploymentPathMappings.Normalize(profile.PathMappings ?? [new(".", profile.RemoteRoot)], profile.RemoteRoot);
+        if (mappings.Count == 0) mappings = DeploymentPathMappings.Normalize([new(".", profile.RemoteRoot)], profile.RemoteRoot);
+        var rows = new List<DirectDeploymentRow>();
+        var destinations = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var path in before.Keys.Union(after.Keys, StringComparer.Ordinal).Order(StringComparer.Ordinal))
+        {
+            before.TryGetValue(path, out var old);
+            after.TryGetValue(path, out var item);
+            if (old is not null && item is not null && old.Sha == item.Sha && old.Mode == item.Mode) continue;
+            var change = old is null ? "added" : item is null ? "removed" : "modified";
+            var reason = PathRejection(path);
+            if (reason is null && item is null) reason = "Removed in Git; mobile does not delete remote files.";
+            if (reason is null && item!.Mode != "100644") reason = "Symlink, submodule, executable-mode or unsupported Git object.";
+            if (reason is null && (item!.Size < 0 || item.Size > MaxBlobBytes)) reason = "File exceeds mobile staging limit.";
+            var remotePath = reason is null ? DeploymentPathMappings.TryResolve(mappings, path) : null;
+            if (reason is null && remotePath is null) reason = "No matching destination mapping.";
+            if (remotePath is not null && !destinations.Add(remotePath)) throw new InvalidOperationException("Two Git paths map to the same remote file.");
+            rows.Add(new(path, change, item?.Sha, item?.Size ?? 0, remotePath, reason));
+            if (rows.Count > MaxPreviewRows) throw new InvalidOperationException("Too many changed paths for a single mobile preview.");
+        }
+
+        var fingerprint = ServerTargetIdentity.Fingerprint(profile);
+        var baseline = (await history.LoadAsync(ct).ConfigureAwait(false)).FirstOrDefault(run => run.BaselineAdvanced && run.Succeeded
+            && run.ServerProfileId == profile.Id && run.ServerTargetFingerprint == fingerprint
+            && run.RepositoryPath == "github:" + repository && run.Branch == branch && run.ToHead is not null);
+        var baselineEligible = baseline?.ToHead is null || string.Equals(baseline.ToHead, baseSha, StringComparison.OrdinalIgnoreCase);
+        return _current = new(repository, branch, baseSha, headSha, profile.Id,
+            $"{profile.DisplayName} • {profile.Transport} {profile.Host}:{profile.Port} • {profile.Username} • {profile.RemoteRoot}",
+            profile.Transport, fingerprint, profile.KeyReference, baselineEligible, rows.AsReadOnly());
+    }
+
+    public async Task<DeploymentResult> ExecuteAsync(DirectDeploymentPreview preview, IReadOnlyList<string> selected, bool confirmed,
+        CancellationToken ct, IProgress<DeploymentTransferProgress>? progress = null)
+    {
+        if (!confirmed || !ReferenceEquals(preview, _current))
+            throw new InvalidOperationException("Review and explicitly confirm a fresh preview first.");
+        var chosen = selected.ToHashSet(StringComparer.Ordinal);
+        if (chosen.Count == 0 || chosen.Count != selected.Count || chosen.Count > MaxSelectedFiles)
+            throw new InvalidOperationException("Select at least one unique reviewed upload.");
+        var eligible = preview.Rows.Where(row => row.SkipReason is null && chosen.Contains(row.Path)).ToArray();
+        if (eligible.Length != chosen.Count || eligible.Sum(row => row.Size) > MaxBatchBytes)
+            throw new InvalidOperationException("The selection includes an unreviewed path or exceeds the mobile batch limit.");
+
+        if (!ReferenceEquals(Interlocked.CompareExchange(ref _current, null, preview), preview))
+            throw new InvalidOperationException("The preview was already consumed. Review again.");
+        await RequireHeadAsync(preview.Repository, preview.Branch, preview.HeadSha, ct).ConfigureAwait(false);
+        var profile = await ExactProfileAsync(preview, ct).ConfigureAwait(false);
+        var folder = Path.Combine(stagingRoot, Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        var operations = new List<DeploymentOperation>();
+        var localPaths = new Dictionary<string, string>(StringComparer.Ordinal);
+        var started = DateTimeOffset.UtcNow;
+        try
+        {
+            // Complete all GitHub reads and validation before the first FTP mutation.
+            foreach (var row in preview.Rows)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (row.SkipReason is not null || !chosen.Contains(row.Path))
+                {
+                    operations.Add(new(DeploymentOperationKind.Skip, row.Path, "", row.SkipReason ?? "Not selected."));
+                    continue;
+                }
+
+                var bytes = await git.ReadBlobAsync(preview.Repository, row.BlobSha!, row.Size, ct).ConfigureAwait(false);
+                if (bytes.LongLength != row.Size || !DirectGitBlob.Verify(row.BlobSha!, bytes))
+                    throw new InvalidOperationException("Staged bytes do not match the reviewed Git object.");
+                var local = Path.Combine(folder, Guid.NewGuid().ToString("N"));
+                await File.WriteAllBytesAsync(local, bytes, ct).ConfigureAwait(false);
+                localPaths.Add(local, row.Path);
+                operations.Add(new(DeploymentOperationKind.Upload, local, row.RemotePath!));
+            }
+
+            // Revalidate after staging; do not silently substitute newer branch content or target settings.
+            await RequireHeadAsync(preview.Repository, preview.Branch, preview.HeadSha, ct).ConfigureAwait(false);
+            profile = await ExactProfileAsync(preview, ct).ConfigureAwait(false);
+            DeploymentResult raw;
+            try
+            {
+                raw = await new DeploymentExecutor(transport).ExecuteAsync(profile, new(operations, false), ct, progress: progress).ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+                // A cancelled or interrupted transport can have written some files. Record uncertainty, never success.
+                var uncertain = operations.Select(operation => new DeploymentItemResult(
+                    WithRelativePath(operation, localPaths), operation.Kind == DeploymentOperationKind.Skip ? DeploymentItemStatus.Skipped : DeploymentItemStatus.Failed,
+                    operation.Kind == DeploymentOperationKind.Skip ? operation.SkipReason : "Transfer interrupted; verify remote state.")).ToArray();
+                await RecordAsync(preview, profile, new(uncertain, true), started).ConfigureAwait(false);
+                throw;
+            }
+
+            var result = new DeploymentResult(raw.Items.Select(item => item with {
+                Operation = WithRelativePath(item.Operation, localPaths),
+                Error = item.Status == DeploymentItemStatus.Failed ? "Transfer failed; verify connection and remote file." : item.Error
+            }).ToArray(), raw.Stopped);
+            await RecordAsync(preview, profile, result, started).ConfigureAwait(false);
+            return result;
+        }
+        finally
+        {
+            try { Directory.Delete(folder, recursive: true); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    private Task RecordAsync(DirectDeploymentPreview preview, ServerProfile profile, DeploymentResult result, DateTimeOffset started) =>
+        history.AppendAsync(new DeploymentHistoryEntry(Guid.NewGuid().ToString("N"), started, profile.Id, profile.DisplayName,
+            result.Succeeded, result.Items, "github:" + preview.Repository, preview.Branch, preview.BaseSha, preview.HeadSha,
+            DateTimeOffset.UtcNow, ServerTargetFingerprint: preview.TargetFingerprint, BaselineAdvanced: result.Succeeded && preview.CanAdvanceBaseline), CancellationToken.None);
+
+    private static DeploymentOperation WithRelativePath(DeploymentOperation operation, Dictionary<string, string> paths) =>
+        paths.TryGetValue(operation.LocalPath, out var path) ? operation with { LocalPath = path } : operation;
+
+    private async Task<ServerProfile> ProfileAsync(string id, CancellationToken ct)
+    {
+        var selected = (await profiles.LoadAsync(ct).ConfigureAwait(false)).FirstOrDefault(p => p.Id == id)
+            ?? throw new InvalidOperationException("Select a saved server profile.");
+        if (selected.Transport is not (ServerTransportKind.Ftp or ServerTransportKind.Ftps))
+            throw new InvalidOperationException("Unsupported mobile server transport.");
+        return selected;
+    }
+
+    private async Task<ServerProfile> ExactProfileAsync(DirectDeploymentPreview preview, CancellationToken ct)
+    {
+        var current = await ProfileAsync(preview.ProfileId, ct).ConfigureAwait(false);
+        if (current.KeyReference != preview.CredentialReference || ServerTargetIdentity.Fingerprint(current) != preview.TargetFingerprint)
+            throw new InvalidOperationException("The server profile changed; review a new preview.");
+        return current;
+    }
+
+    private async Task RequireHeadAsync(string repo, string branch, string sha, CancellationToken ct)
+    {
+        var current = (await git.GetBranchesAsync(repo, ct).ConfigureAwait(false)).FirstOrDefault(item => item.Name == branch);
+        if (current is null || !string.Equals(current.HeadSha, sha, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("The branch HEAD changed; refresh and review again.");
+    }
+
+    private static string? PathRejection(string path)
+    {
+        if (string.IsNullOrEmpty(path) || path.StartsWith('/') || path.Contains('\\') || path.Contains(':')
+            || path.Split('/').Any(part => part is "" or "." or ".." || part.Any(char.IsControl)))
+            return "Invalid repository path.";
+        if (path.Split('/').Any(part => part.Equals(".git", StringComparison.OrdinalIgnoreCase)
+            || part.Equals(".env", StringComparison.OrdinalIgnoreCase) || part.StartsWith(".env.", StringComparison.OrdinalIgnoreCase)))
+            return "Protected repository path.";
+        return null;
+    }
+}
