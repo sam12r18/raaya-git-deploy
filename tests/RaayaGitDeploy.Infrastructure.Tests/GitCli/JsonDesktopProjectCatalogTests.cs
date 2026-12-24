@@ -141,6 +141,43 @@ public sealed class JsonDesktopProjectCatalogTests
     }
 
     [Fact]
+    public async Task PublicationHistorySurvivesReopenAndOnlyAffectedChecksBecomeStale()
+    {
+        var ct=TestContext.Current.CancellationToken;
+        var folder=Path.Combine(Path.GetTempPath(),Guid.NewGuid().ToString("N"));
+        var file=Path.Combine(folder,"projects.json");
+        var root=Path.Combine(folder,"repo");
+        var target=ServerProfilePolicy.Create("prod","Prod","ftp.example.test",21,"user","/","private-reference",ServerTransportKind.Ftps);
+        var fingerprint=ServerTargetIdentity.Fingerprint(target);
+        var now=DateTimeOffset.UtcNow;
+        try{
+            var store=new JsonDesktopProjectCatalog(file);
+            await store.RememberAsync(root,ct);
+            await store.BindAsync(root,target,false,ct);
+            var results=Enumerable.Range(1,151).Select(i=>new DesktopCommitPublication(i.ToString("x40"),
+                new CommitPublicationResult(CommitPublicationState.Published,1,0,0,0,fingerprint,now,ComparedHead:new string('a',40),
+                    ComparedDestinations:[i==1?"/app/changed.php":"/app/unchanged.php"]))).ToArray();
+            await store.RecordPublicationsAsync(root,results,ct);
+            var reopened=new JsonDesktopProjectCatalog(file);
+            var before=Assert.Single(await reopened.LoadAsync(ct));
+            Assert.Equal(151,before.Publications!.Count);
+            Assert.All(results,r=>Assert.Equal(CommitPublicationState.Published,before.PublicationFor(r.CommitSha,target)?.State));
+            await reopened.MarkPublicationsStaleAsync(root,fingerprint,["/app/changed.php"],ct);
+            var after=Assert.Single(await new JsonDesktopProjectCatalog(file).LoadAsync(ct));
+            Assert.NotNull(after.PublicationFor(results[0].CommitSha,target)?.InvalidatedAt);
+            Assert.Null(after.PublicationFor(results[1].CommitSha,target)?.InvalidatedAt);
+            Assert.Equal(now,after.PublicationFor(results[0].CommitSha,target)?.CheckedAt);
+            Assert.Null(after.PublicationFor(results[0].CommitSha,target with{RemoteRoot="/other"}));
+            await reopened.RecordPublicationAsync(root,results[0].CommitSha,results[0].Result with {State=CommitPublicationState.Unknown,CheckedAt=now.AddMinutes(1)},ct);
+            var unknown=Assert.Single(await reopened.LoadAsync(ct)).PublicationFor(results[0].CommitSha,target)!;
+            Assert.Equal(CommitPublicationState.Published,unknown.State);
+            Assert.NotNull(unknown.InvalidatedAt);
+            await reopened.RecordPublicationAsync(root,results[0].CommitSha,results[0].Result with {CheckedAt=now.AddMinutes(2)},ct);
+            Assert.Null(Assert.Single(await reopened.LoadAsync(ct)).PublicationFor(results[0].CommitSha,target)?.InvalidatedAt);
+        }finally{if(Directory.Exists(folder))Directory.Delete(folder,true);}
+    }
+
+    [Fact]
     public async Task BindingCannotCreateAnUnopenedProject()
     {
         var ct=TestContext.Current.CancellationToken;

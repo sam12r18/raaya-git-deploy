@@ -254,8 +254,18 @@ public sealed partial class RepositoryWorkspacePage : Page
             DeployButton.IsEnabled = false;
             StopDeploymentButton.IsEnabled = true;
             DeployResultText.Text = "Deployment in progress...";
-            var progress = BeginTransferMonitor(review ?? _deployment.PreviewReview ?? throw new InvalidOperationException("Review is missing."),
-                target ?? _deployment.Servers.SelectedProfile ?? throw new InvalidOperationException("Select the intended server."));
+            var snapshot=review ?? _deployment.PreviewReview ?? throw new InvalidOperationException("Review is missing.");
+            var savedTarget=target ?? _deployment.Servers.SelectedProfile ?? throw new InvalidOperationException("Select the intended server.");
+            var root=RequiredRepository();
+            if(_currentProject is not null&&string.Equals(_currentProject.RepositoryPath,root,StringComparison.OrdinalIgnoreCase))
+            {
+                var changed=snapshot.Operations.Where(op=>op.Kind is DeploymentOperationKind.Upload or DeploymentOperationKind.Delete)
+                    .Select(op=>op.RemotePath).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+                await _projects.MarkPublicationsStaleAsync(root,ServerTargetIdentity.Fingerprint(savedTarget),changed,CancellationToken.None);
+                _currentProject=(await _projects.LoadAsync(CancellationToken.None)).Single(p=>string.Equals(p.RepositoryPath,root,StringComparison.OrdinalIgnoreCase));
+                RefreshPublicationBadges();
+            }
+            var progress = BeginTransferMonitor(snapshot,savedTarget);
             DeploymentResult result;
             try
             {

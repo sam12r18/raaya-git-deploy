@@ -16,7 +16,7 @@ public sealed record DesktopProjectEntry(string RepositoryPath,string? TargetId=
     public IReadOnlyList<string> ExclusionRules()=>ProjectPathExclusions.Normalize(ExcludedPaths);
     public CommitPublicationResult? PublicationFor(string commit,ServerProfile profile)
     {
-        var result=Publications?.FirstOrDefault(p=>p.CommitSha==commit&&p.Result.TargetFingerprint==ServerTargetIdentity.Fingerprint(profile))?.Result;
+        var result=Publications?.FirstOrDefault(p=>string.Equals(p.CommitSha,commit,StringComparison.OrdinalIgnoreCase)&&p.Result.TargetFingerprint==ServerTargetIdentity.Fingerprint(profile))?.Result;
         // Pre-checkout-aware red/partial evidence can be a false negative. Keep its record,
         // but show Unknown until the user repeats the corrected, read-only host comparison.
         return result?.ComparedHead is null&&(result?.State is CommitPublicationState.NotPublished or CommitPublicationState.Partial)
@@ -117,11 +117,33 @@ public sealed class JsonDesktopProjectCatalog(string storagePath)
                 throw new InvalidOperationException("The saved project destination changed during comparison.");
             if(results.Any(p=>p.CommitSha.Length is not (40 or 64)||!p.CommitSha.All(Uri.IsHexDigit)))
                 throw new ArgumentException("Expected an exact commit SHA.");
-            var keys=results.Select(p=>(p.CommitSha,p.Result.TargetFingerprint)).ToHashSet();
-            return existing with{Publications=results
-                .Concat((existing.Publications??[]).Where(p=>!keys.Contains((p.CommitSha,p.Result.TargetFingerprint))))
-                .Take(100).ToArray()};
+            var previous=existing.Publications??[];
+            var keys=results.Select(p=>(p.CommitSha.ToUpperInvariant(),p.Result.TargetFingerprint)).ToHashSet();
+            // An inconclusive recheck cannot erase previously verified state.
+            var merged=results.Select(p=>{
+                if(p.Result.State!=CommitPublicationState.Unknown)return p;
+                var old=previous.FirstOrDefault(e=>string.Equals(e.CommitSha,p.CommitSha,StringComparison.OrdinalIgnoreCase)
+                    &&e.Result.TargetFingerprint==p.Result.TargetFingerprint&&e.Result.State!=CommitPublicationState.Unknown);
+                return old is null?p:old with{Result=old.Result with{InvalidatedAt=p.Result.CheckedAt}};
+            });
+            return existing with{Publications=merged
+                .Concat(previous.Where(p=>!keys.Contains((p.CommitSha.ToUpperInvariant(),p.Result.TargetFingerprint))))
+                .ToArray()};
         },ct);
+
+    // Mark affected evidence before a transfer: even a failed transfer may have
+    // partially overwritten a file. Legacy records without path evidence are
+    // conservatively marked stale, not erased.
+    public Task MarkPublicationsStaleAsync(string path,string fingerprint,IReadOnlyList<string> destinations,CancellationToken ct)
+    {
+        if(destinations.Count==0)return Task.CompletedTask;
+        var affected=destinations.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var now=DateTimeOffset.UtcNow;
+        return UpdateAsync(path,existing=>(existing??throw new InvalidOperationException("Open the project first.")) with
+        {Publications=(existing.Publications??[]).Select(p=>p.Result.TargetFingerprint==fingerprint&&
+            (p.Result.ComparedDestinations is null||p.Result.ComparedDestinations.Any(affected.Contains))
+            ?p with{Result=p.Result with{InvalidatedAt=now}}:p).ToArray()},ct);
+    }
 
     public Task InvalidatePublicationsAsync(string path,string fingerprint,CancellationToken ct) =>
         UpdateAsync(path,existing=>(existing??throw new InvalidOperationException("Open the project first.")) with

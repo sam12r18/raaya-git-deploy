@@ -11,7 +11,7 @@ public enum CommitPublicationState { Unknown, Published, Partial, NotPublished, 
 public sealed record PublicationPathProgress(string? Path,int Completed,int Total,int Skipped,int Uncertain,int CommitIndex=1,int CommitCount=1);
 
 public sealed record CommitPublicationResult(CommitPublicationState State,int Matched,int Different,int Skipped,int Uncertain,
-    string TargetFingerprint,DateTimeOffset CheckedAt,string? Detail=null,int Superseded=0,int CheckoutMatches=0,string? ComparedHead=null,int PolicyExcluded=0);
+    string TargetFingerprint,DateTimeOffset CheckedAt,string? Detail=null,int Superseded=0,int CheckoutMatches=0,string? ComparedHead=null,int PolicyExcluded=0,IReadOnlyList<string>? ComparedDestinations=null,DateTimeOffset? InvalidatedAt=null);
 
 /// <summary>Read-only comparison of committed paths with historical blobs and reachable, clean checked-out deployment versions.</summary>
 public sealed class DesktopCommitPublicationService(IGitRepositoryService git,IRemoteBlobReader remote)
@@ -126,7 +126,7 @@ public sealed class DesktopCommitPublicationService(IGitRepositoryService git,IR
         if(checkoutMatches>0)detail.Add($"{checkoutMatches} path(s) match verified clean checkout bytes (including Git line-ending conversion).");
         if(policyExcluded>0)detail.Add($"{policyExcluded} path(s) intentionally excluded by project rules; never compared with the host.");
         if(skipped>0)detail.Add($"{skipped} path(s) excluded (unmapped, protected, deletion, or not a regular file).");
-        return new(state,matched,different,skipped,uncertain,fingerprint,DateTimeOffset.UtcNow,string.Join(" ",detail),superseded,checkoutMatches,context.HeadSha,policyExcluded);
+        return new(state,matched,different,skipped,uncertain,fingerprint,DateTimeOffset.UtcNow,string.Join(" ",detail),superseded,checkoutMatches,context.HeadSha,policyExcluded,comparable.Select(pair=>pair.Value).ToArray());
     }
 
     private static bool ValidBlob(GitCommitBlobEntry blob)=>

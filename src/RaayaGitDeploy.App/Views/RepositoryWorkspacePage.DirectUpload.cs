@@ -296,10 +296,6 @@ public sealed partial class RepositoryWorkspacePage
     {
         QuickStopButton.Visibility=Visibility.Visible;QuickStopButton.IsEnabled=true;
         try{
-            // Existing checks describe a prior remote snapshot; invalidate before writing.
-            await _projects.InvalidatePublicationsAsync(root,ServerTargetIdentity.Fingerprint(bound),CancellationToken.None);
-            _currentProject=(await _projects.LoadAsync(CancellationToken.None)).Single(p=>p.RepositoryPath==root);
-            RefreshPublicationBadges();
             var result=await ExecuteReviewedUploadAsync((stop,progress)=>_deployment.ExecuteQuickDirectUploadAsync(reviewed,root,sensitiveConfirmed,
                 CancellationToken.None,stop,progress),review:reviewed.PreviewReview,target:bound);
             _stopDeployment=null;
