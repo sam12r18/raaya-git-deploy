@@ -22,6 +22,23 @@ public sealed class DirectGitHubClient(HttpClient http, IAccessTokenStore tokens
     private const int MaxListPages = 20;
     private const int MaxCommitFilePages = 30;
 
+    public async Task<DirectGitHubAccount> GetAuthenticatedUserAsync(CancellationToken ct)
+    {
+        using var document=await GetAsync("user",ct).ConfigureAwait(false);
+        return new DirectGitHubAccount(document.RootElement.GetProperty("id").GetInt64(),RequiredString(document.RootElement,"login")).Validate();
+    }
+
+    public async Task<DirectGitHubRepository> GetRepositoryAsync(string repository,CancellationToken ct)
+    {
+        var canonical=DirectGitHubRepositoryIdentity.Normalize(repository);
+        using var document=await GetAsync(RepoPath(canonical),ct).ConfigureAwait(false);
+        var root=document.RootElement;
+        var fullName=RequiredString(root,"full_name");
+        if(!string.Equals(canonical,fullName,StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("GitHub returned a different repository.");
+        return new(fullName,root.GetProperty("private").GetBoolean(),RequiredString(root,"default_branch"));
+    }
+
     public Task<IReadOnlyList<DirectGitHubRepository>> GetRepositoriesAsync(CancellationToken ct) =>
         ReadPagesAsync("user/repos", "&sort=updated", item => new DirectGitHubRepository(
             RequiredString(item, "full_name"), item.GetProperty("private").GetBoolean(), RequiredString(item, "default_branch")), ct);
@@ -213,3 +230,4 @@ public sealed class DirectGitHubAuthenticationException : InvalidOperationExcept
 {
     public DirectGitHubAuthenticationException() : base("GitHub authentication is required.") { }
 }
+

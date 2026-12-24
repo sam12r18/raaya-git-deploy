@@ -7,10 +7,21 @@ namespace RaayaGitDeploy.Android.Core.Direct;
 
 /// <summary>Non-secret project metadata; per-project access credentials live in platform keystore stores.</summary>
 public sealed record DirectProject(string Id, string Name, string Repository, string Branch, string ProfileId,
-    string GitHubUser, string? FetchedHead = null, string? PulledHead = null, bool PreviewBeforeUpload = false, int? FetchedAheadCount = null, IReadOnlyList<DirectPublicationEvidence>? Publications = null, IReadOnlyList<string>? ExcludedPaths = null)
+    string GitHubUser, string? FetchedHead = null, string? PulledHead = null, bool PreviewBeforeUpload = false, int? FetchedAheadCount = null, IReadOnlyList<DirectPublicationEvidence>? Publications = null, IReadOnlyList<string>? ExcludedPaths = null, long? GitHubAccountId = null)
 {
     public static DirectProject Create(string name, string repository, string branch, string profileId, string githubUser) =>
         new DirectProject(Guid.NewGuid().ToString("N"),name.Trim(),repository.Trim(),branch.Trim(),profileId.Trim(),githubUser.Trim()).Validate();
+
+    public bool IsLinkedTo(DirectGitHubAccount? account)=>account is not null && GitHubAccountId==account.Id;
+    public DirectProject LinkGitHub(DirectGitHubAccount account,string repository,string branch)
+    {
+        account.Validate();
+        var canonical=DirectGitHubRepositoryIdentity.Normalize(repository);
+        var targetBranch=branch.Trim();
+        var changed=!IsLinkedTo(account)||!string.Equals(Repository,canonical,StringComparison.OrdinalIgnoreCase)||Branch!=targetBranch;
+        var next=this with {GitHubAccountId=account.Id,GitHubUser=account.Login,Repository=canonical,Branch=targetBranch};
+        return (changed?next with{FetchedHead=null,PulledHead=null,FetchedAheadCount=null,Publications=null}:next).Validate();
+    }
 
     public DirectProject WithFetched(string sha,int? aheadCount=null) => (this with { FetchedHead = ValidateSha(sha),FetchedAheadCount=aheadCount }).Validate();
     public DirectProject WithPulled() => FetchedHead is null
@@ -46,6 +57,7 @@ public sealed record DirectProject(string Id, string Name, string Repository, st
         if (!ValidText(Branch,256)) throw new ArgumentException("Invalid branch.","branch");
         if (!Regex.IsMatch(GitHubUser ?? "", @"\A[A-Za-z0-9][A-Za-z0-9-]{0,38}\z"))
             throw new ArgumentException("Invalid GitHub username.","githubUser");
+        if (GitHubAccountId is <=0) throw new ArgumentException("Invalid GitHub account id.");
         if (FetchedHead is not null) ValidateSha(FetchedHead);
         if (PulledHead is not null) ValidateSha(PulledHead);
         _ = ProjectPathExclusions.Normalize(ExcludedPaths);

@@ -26,6 +26,15 @@ public static class AndroidAccessTokenStoreFactory
             new AndroidProtectedAccessTokenPersistence(context,"raaya_git_deploy_project_github_secure",projectId)));
     }
 
+    public static IAccessTokenStore CreateForManagedGitHub(Context context,long accountId)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        if(accountId<=0)throw new ArgumentOutOfRangeException(nameof(accountId));
+        return new ValidatedAccessTokenStore(new ProtectedAccessTokenStore(
+            new AndroidKeystoreAccessTokenProtector("raaya_git_deploy_managed_github_v1"),
+            new AndroidProtectedAccessTokenPersistence(context,"raaya_git_deploy_managed_github_secure",accountId.ToString(global::System.Globalization.CultureInfo.InvariantCulture))));
+    }
+
     public static IAccessTokenStore CreateForGitHub(Context context)
     {
         ArgumentNullException.ThrowIfNull(context);
@@ -34,3 +43,4 @@ public static class AndroidAccessTokenStoreFactory
             new AndroidProtectedAccessTokenPersistence(context, "raaya_git_deploy_direct_github_secure", "protected_github_token")));
     }
 }
+
