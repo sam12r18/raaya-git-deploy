@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+  <!-- Android's PKIX validator needs the CA's signed CRL/OCSP data, which
+       these authorities deliberately publish over HTTP. Never permit
+       cleartext to arbitrary hosts, GitHub endpoints or deployment targets. -->
+  <base-config cleartextTrafficPermitted="false" />
+  <domain-config cleartextTrafficPermitted="true">
+    <domain includeSubdomains="true">c.lencr.org</domain>
+    <domain includeSubdomains="false">ocsp.sectigo.com</domain>
+    <domain includeSubdomains="false">ocsp.usertrust.com</domain>
+    <domain includeSubdomains="false">ocsp.comodoca.com</domain>
+    <domain includeSubdomains="false">crl.sectigo.com</domain>
+    <domain includeSubdomains="false">crl.usertrust.com</domain>
+    <domain includeSubdomains="false">crl.comodoca.com</domain>
+  </domain-config>
+</network-security-config>
