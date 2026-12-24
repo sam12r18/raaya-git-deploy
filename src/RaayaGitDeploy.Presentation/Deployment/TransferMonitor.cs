@@ -42,6 +42,12 @@ public sealed class TransferMonitor
     }
     public IReadOnlyList<TransferMonitorRow> Rows { get; }
     public int Finished { get; private set; }
+    public int EligibleTotal=>Rows.Count(row=>row.Operation.Kind!=DeploymentOperationKind.Skip);
+    public int EligibleProcessed=>Rows.Count(row=>row.Operation.Kind!=DeploymentOperationKind.Skip&&row.IsFinished);
+    public int EligibleRemaining=>Math.Max(0,EligibleTotal-EligibleProcessed);
+    public int EligibleCompleted=>Rows.Count(row=>row.Operation.Kind!=DeploymentOperationKind.Skip&&row.State==DeploymentTransferState.Succeeded);
+    public int ProjectExcluded=>Rows.Count(row=>row.Operation.ProjectExcluded&&row.Operation.Kind==DeploymentOperationKind.Skip);
+    public int OtherSkipped=>Rows.Count(row=>row.Operation.Kind==DeploymentOperationKind.Skip&&!row.Operation.ProjectExcluded);
     public int Uploaded { get; private set; }
     public int Skipped { get; private set; }
     public int Failed { get; private set; }

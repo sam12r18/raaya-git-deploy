@@ -361,6 +361,10 @@
     <TextBlock x:Name="QuickTargetStatus" Text="No saved target. Open project settings." FontSize="12" FontWeight="SemiBold" TextWrapping="Wrap"/>
     <TextBlock x:Name="QuickGitStatus" Text="Git status not yet checked." FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
     <TextBlock x:Name="HistorySyncStatus" TextWrapping="Wrap" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="Select a branch to browse without changing your checkout."/>
+    <StackPanel x:Name="QuickOperationDetails" Visibility="Collapsed" Spacing="2">
+      <TextBlock x:Name="QuickOperationCurrentPath" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" AutomationProperties.Name="Current transfer or verification file"/>
+      <TextBlock x:Name="QuickOperationCounts" FontSize="11" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+    </StackPanel>
     <ProgressBar x:Name="QuickOperationProgress" Visibility="Collapsed" IsIndeterminate="True"/>
     <InfoBar x:Name="QuickResultNotice" IsOpen="False" IsClosable="True" Severity="Informational"/>
   </StackPanel>

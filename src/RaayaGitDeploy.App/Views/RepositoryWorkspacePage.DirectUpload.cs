@@ -310,14 +310,11 @@ public sealed partial class RepositoryWorkspacePage
                 QuickOperationProgress.Visibility=Visibility.Visible;
                 QuickOperationProgress.IsIndeterminate=true;
                 HistorySyncStatus.Text="Verifying publication on the saved host…";
-                var progress=new Progress<(int Completed,int Total)>(p=>{
-                    if(!verifying||!_gitMutationInProgress)return;
-                    QuickOperationProgress.IsIndeterminate=false;
-                    QuickOperationProgress.Maximum=Math.Max(1,p.Total);
-                    QuickOperationProgress.Value=Math.Min(p.Completed,Math.Max(1,p.Total));
+                var pathProgress=new Progress<PublicationPathProgress>(p=>{
+                    if(verifying&&_gitMutationInProgress)UpdateQuickPublicationProgress(p);
                 });
                 var service=((App)Application.Current).Services.GetRequiredService<DesktopCommitPublicationService>();
-                var checks=await service.VerifyAfterUploadAsync(root,commits,bound,result,_projects,CancellationToken.None,progress,uploadedHead);
+                var checks=await service.VerifyAfterUploadAsync(root,commits,bound,result,_projects,CancellationToken.None,uploadedHead:uploadedHead,pathProgress:pathProgress);
                 if(ViewModel.RepositoryPath==root&&QuickTarget() is {} current&&
                     ServerTargetIdentity.Fingerprint(current)==ServerTargetIdentity.Fingerprint(bound))
                 {
@@ -338,7 +335,7 @@ public sealed partial class RepositoryWorkspacePage
                 HistorySyncStatus.Text="Publication check unavailable.";
                 ShowQuickNotice(outcome+" Transfer result saved; publication check unavailable. Click the badge to retry.",true);
             }
-            finally{verifying=false;}
+            finally{verifying=false;HideQuickOperationDetails();}
         }finally{QuickStopButton.Visibility=Visibility.Collapsed;}
     }
 }

@@ -1,4 +1,6 @@
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using RaayaGitDeploy.Infrastructure.GitCli;
 using RaayaGitDeploy.Core.Deployment;
 using RaayaGitDeploy.Presentation.Deployment;
 
@@ -31,15 +33,18 @@ public sealed partial class RepositoryWorkspacePage
     {
         if (_transferMonitor is not { } monitor) return;
         _transferProgress?.DrainTo(monitor);
-        TransferTotalProgress.Maximum = Math.Max(1, monitor.Rows.Count);
-        TransferTotalProgress.Value = monitor.Finished;
-        if(QuickStopButton?.Visibility==Visibility.Visible&&QuickOperationProgress is not null)
+        TransferTotalProgress.Maximum = Math.Max(1, monitor.EligibleTotal);
+        TransferTotalProgress.Value = monitor.EligibleProcessed;
+        var current = monitor.Current;
+        if(QuickStopButton?.Visibility==Visibility.Visible&&QuickOperationProgress is not null&&monitor.IsRunning)
         {
             QuickOperationProgress.Visibility=Visibility.Visible;QuickOperationProgress.IsIndeterminate=false;
-            QuickOperationProgress.Maximum=Math.Max(1,monitor.Rows.Count);QuickOperationProgress.Value=monitor.Finished;
+            QuickOperationProgress.Maximum=Math.Max(1,monitor.EligibleTotal);
+            QuickOperationProgress.Value=monitor.EligibleProcessed;
+            ShowQuickOperationDetails(current is null?"Preparing / waiting for next file":$"{(current.Operation.Kind==DeploymentOperationKind.Delete?"Deleting":"Uploading")}: {current.LocalPath.Replace('\\','/')}",
+                $"{monitor.EligibleProcessed}/{monitor.EligibleTotal} processed • {monitor.EligibleCompleted} completed • {monitor.EligibleRemaining} remaining • {monitor.ProjectExcluded} excluded • {monitor.OtherSkipped} other skipped • {monitor.Failed} failed • {monitor.Blocked} blocked");
         }
-        TransferCountText.Text = $"{monitor.Finished} / {monitor.Rows.Count} operations resolved • elapsed {monitor.Elapsed:hh\\:mm\\:ss}";
-        var current = monitor.Current;
+        TransferCountText.Text = $"{monitor.EligibleProcessed}/{monitor.EligibleTotal} processed • {monitor.EligibleCompleted} completed • {monitor.EligibleRemaining} remaining • {monitor.ProjectExcluded} excluded • {monitor.OtherSkipped} other skipped • elapsed {monitor.Elapsed:hh\\:mm\\:ss}";
         TransferCurrentText.Text = current is null
             ? monitor.IsRunning ? "Preparing reviewed files / waiting for next operation…" : "Transfer finished. Review each result below."
             : $"{current.State}: {current.LocalPath} → {current.RemotePath}";
@@ -64,7 +69,36 @@ public sealed partial class RepositoryWorkspacePage
         _transferMonitorTimer?.Stop();
         RefreshTransferMonitor();
         _transferProgress = null;
+        HideQuickOperationDetails();
         TransferQueueButton.IsEnabled = true;
+    }
+
+    private void ShowQuickOperationDetails(string path,string counts)
+    {
+        if(QuickOperationDetails is null)return;
+        QuickOperationDetails.Visibility=Visibility.Visible;
+        QuickOperationCurrentPath.Text=path;
+        ToolTipService.SetToolTip(QuickOperationCurrentPath,path);
+        QuickOperationCounts.Text=counts;
+    }
+
+    private void HideQuickOperationDetails()
+    {
+        if(QuickOperationDetails is null)return;
+        QuickOperationDetails.Visibility=Visibility.Collapsed;
+        QuickOperationCurrentPath.Text="";
+        QuickOperationCounts.Text="";
+        ToolTipService.SetToolTip(QuickOperationCurrentPath,null);
+    }
+
+    private void UpdateQuickPublicationProgress(PublicationPathProgress p)
+    {
+        QuickOperationProgress.Visibility=Visibility.Visible;
+        QuickOperationProgress.IsIndeterminate=false;
+        QuickOperationProgress.Maximum=Math.Max(1,p.Total);
+        QuickOperationProgress.Value=Math.Min(p.Completed,p.Total);
+        ShowQuickOperationDetails(p.Path is {} path?$"Checking host: {path}":p.Total==0?"No comparable files for this commit":"Checking host / waiting for next file",
+            $"Commit {p.CommitIndex}/{p.CommitCount} • {p.Completed}/{p.Total} checked • {Math.Max(0,p.Total-p.Completed)} remaining • {p.Skipped} excluded/skipped • {p.Uncertain} uncertain");
     }
 
     private void ShowTransferMonitor()

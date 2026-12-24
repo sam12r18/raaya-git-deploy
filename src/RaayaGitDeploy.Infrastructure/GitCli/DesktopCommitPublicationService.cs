@@ -8,6 +8,8 @@ namespace RaayaGitDeploy.Infrastructure.GitCli;
 
 public enum CommitPublicationState { Unknown, Published, Partial, NotPublished, Excluded }
 
+public sealed record PublicationPathProgress(string? Path,int Completed,int Total,int Skipped,int Uncertain,int CommitIndex=1,int CommitCount=1);
+
 public sealed record CommitPublicationResult(CommitPublicationState State,int Matched,int Different,int Skipped,int Uncertain,
     string TargetFingerprint,DateTimeOffset CheckedAt,string? Detail=null,int Superseded=0,int CheckoutMatches=0,string? ComparedHead=null,int PolicyExcluded=0);
 
@@ -16,7 +18,7 @@ public sealed class DesktopCommitPublicationService(IGitRepositoryService git,IR
 {
     private const long MaxBatchBytes=100*1024*1024;
     public async Task<CommitPublicationResult> CompareAsync(string repository,string commit,ServerProfile profile,
-        CancellationToken ct,IProgress<(int Completed,int Total)>? progress=null,IReadOnlyList<string>? exclusions=null)
+        CancellationToken ct,IProgress<(int Completed,int Total)>? progress=null,IReadOnlyList<string>? exclusions=null,IProgress<PublicationPathProgress>? pathProgress=null)
     {
         var excluded=ProjectPathExclusions.Normalize(exclusions);
         if(commit.Length is not (40 or 64)||!commit.All(Uri.IsHexDigit))throw new ArgumentException("An exact commit SHA is required.");
@@ -52,12 +54,17 @@ public sealed class DesktopCommitPublicationService(IGitRepositoryService git,IR
             ?(await git.GetCommitBlobEntriesAsync(repository,context.HeadSha,candidates.Keys.ToArray(),ct).ConfigureAwait(false))
                 .ToDictionary(b=>b.Path,StringComparer.Ordinal)
             :new Dictionary<string,GitCommitBlobEntry>(StringComparer.Ordinal);
+        var comparable=candidates.Where(pair=>blobs.ContainsKey(pair.Key)).ToArray();
+        skipped+=candidates.Count-comparable.Length;
         long total=0;
         int completed=0;
-        foreach(var (path,destination) in candidates)
+        pathProgress?.Report(new(null,0,comparable.Length,skipped,uncertain));
+        foreach(var (path,destination) in comparable)
         {
             ct.ThrowIfCancellationRequested();
-            if(!blobs.TryGetValue(path,out var historical)) {skipped++;continue;} // e.g. symlink or submodule
+            var historical=blobs[path];
+            // File-level progress uses actual comparable paths; excluded paths never become active.
+            pathProgress?.Report(new(path,completed,comparable.Length,skipped,uncertain));
             var variants=new List<ExpectedVersion>();
             if(ValidBlob(historical)) variants.Add(new(historical.Size,historical,null,false));
             if(headBlobs.TryGetValue(path,out var head)&&ValidBlob(head))
@@ -67,7 +74,7 @@ public sealed class DesktopCommitPublicationService(IGitRepositoryService git,IR
                 if(await CleanCheckoutVersionAsync(context,path,newer,ct).ConfigureAwait(false) is {} checkout)
                     variants.Add(checkout);
             }
-            if(variants.Count==0){uncertain++;limit++;continue;}
+            if(variants.Count==0){uncertain++;limit++;completed++;pathProgress?.Report(new(null,completed,comparable.Length,skipped,uncertain));continue;}
             // Probe each distinct possible byte length at most once; matching current checkout
             // bytes is preferred by transfer behavior, but exact historical bytes remain valid.
             var sizes=variants.Select(v=>v.Size).Distinct().OrderByDescending(size=>variants.Any(v=>v.Size==size&&v.CheckoutHash is not null)).ToArray();
@@ -101,7 +108,9 @@ public sealed class DesktopCommitPublicationService(IGitRepositoryService git,IR
                 if(unknown){uncertain++;if(limited)limit++;else unavailable++;}
                 else different++;
             }
-            progress?.Report((++completed,candidates.Count));
+            completed++;
+            progress?.Report((completed,comparable.Length));
+            pathProgress?.Report(new(null,completed,comparable.Length,skipped,uncertain));
         }
         if(await git.GetContextAsync(repository,ct).ConfigureAwait(false)!=context)
             throw new InvalidOperationException("The checked-out HEAD changed during publication verification.");
@@ -163,20 +172,20 @@ public sealed class DesktopCommitPublicationService(IGitRepositoryService git,IR
     /// <summary>Recheck selected commits after an actual upload. Persist evidence for the same bound host only.</summary>
     public async Task<IReadOnlyList<DesktopCommitPublication>> VerifyAfterUploadAsync(string repository,
         IReadOnlyList<string> commits,ServerProfile profile,DeploymentResult transfer,JsonDesktopProjectCatalog catalog,
-        CancellationToken ct,IProgress<(int Completed,int Total)>? progress=null,string? uploadedHead=null)
+        CancellationToken ct,IProgress<(int Completed,int Total)>? progress=null,string? uploadedHead=null,IProgress<PublicationPathProgress>? pathProgress=null)
     {
         if(transfer.Stopped||commits.Count==0)return [];
         var excludedOnly=transfer.UploadedCount==0&&transfer.Items.Count>0&&transfer.Items.Any(i=>i.Operation.ProjectExcluded)&&transfer.Items.All(i=>i.Status==DeploymentItemStatus.Skipped);
         if(transfer.UploadedCount==0&&!excludedOnly)return [];
         if(uploadedHead is not null&&(await git.GetContextAsync(repository,ct).ConfigureAwait(false)).HeadSha!=uploadedHead)
             throw new InvalidOperationException("The checked-out HEAD changed after upload. Recheck the intended version explicitly.");
-        return await VerifySelectedAsync(repository,commits,profile,catalog,ct,progress,allowRemoteRead:!excludedOnly).ConfigureAwait(false);
+        return await VerifySelectedAsync(repository,commits,profile,catalog,ct,progress,allowRemoteRead:!excludedOnly,pathProgress:pathProgress).ConfigureAwait(false);
     }
 
     /// <summary>Explicit read-only manual comparison; external uploads can be detected without any local upload history.</summary>
     public async Task<IReadOnlyList<DesktopCommitPublication>> VerifySelectedAsync(string repository,
         IReadOnlyList<string> commits,ServerProfile profile,JsonDesktopProjectCatalog catalog,
-        CancellationToken ct,IProgress<(int Completed,int Total)>? progress=null,bool allowRemoteRead=true)
+        CancellationToken ct,IProgress<(int Completed,int Total)>? progress=null,bool allowRemoteRead=true,IProgress<PublicationPathProgress>? pathProgress=null)
     {
         var selected=commits.Distinct(StringComparer.OrdinalIgnoreCase).Take(100).ToArray();
         if(selected.Any(sha=>sha.Length is not (40 or 64)||!sha.All(Uri.IsHexDigit)))
@@ -195,7 +204,9 @@ public sealed class DesktopCommitPublicationService(IGitRepositoryService git,IR
         {
             ct.ThrowIfCancellationRequested();
             CommitPublicationResult result;
-            try {result=await verifier.CompareAsync(root,sha,profile,ct,exclusions:exclusions).ConfigureAwait(false);}
+            var commitIndex=results.Count+1;
+            var detailProgress=pathProgress is null?null:new InlinePathProgress(p=>pathProgress.Report(p with{CommitIndex=commitIndex,CommitCount=selected.Length}));
+            try {result=await verifier.CompareAsync(root,sha,profile,ct,exclusions:exclusions,pathProgress:detailProgress).ConfigureAwait(false);}
             catch(OperationCanceledException) when(ct.IsCancellationRequested){throw;}
             catch {result=new(CommitPublicationState.Unknown,0,0,0,1,fingerprint,DateTimeOffset.UtcNow,"Commit metadata or mapped host verification could not complete.");}
             results.Add(new(sha,result));
@@ -210,6 +221,11 @@ public sealed class DesktopCommitPublicationService(IGitRepositoryService git,IR
             throw new InvalidOperationException("The checked-out HEAD changed during publication verification.");
         await catalog.RecordPublicationsAsync(root,results,ct,expectedExclusions:exclusions).ConfigureAwait(false);
         return results;
+    }
+
+    private sealed class InlinePathProgress(Action<PublicationPathProgress> callback):IProgress<PublicationPathProgress>
+    {
+        public void Report(PublicationPathProgress value)=>callback(value);
     }
 
     private sealed class NoRemoteRead:IRemoteBlobReader

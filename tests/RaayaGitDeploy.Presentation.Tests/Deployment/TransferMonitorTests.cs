@@ -87,6 +87,43 @@ public sealed class TransferMonitorTests
         Assert.Equal("No destination folder mapping", monitor.Rows[0].Reason);
     }
 
+    [Fact]
+    public void HeaderCountsOnlyEligibleOperationsAndLateProgressCannotRestoreACompletedFile()
+    {
+        var root=Path.GetTempPath();
+        var operations=new[]{
+            new DeploymentOperation(DeploymentOperationKind.Upload,Path.Combine(root,"app.php"),"/app.php"),
+            new DeploymentOperation(DeploymentOperationKind.Skip,Path.Combine(root,"docs","readme.md"),"","Excluded by project rule: docs",true),
+            new DeploymentOperation(DeploymentOperationKind.Skip,Path.Combine(root,"unmapped"),"","No destination folder mapping"),
+            new DeploymentOperation(DeploymentOperationKind.Upload,Path.Combine(root,"next.php"),"/next.php")
+        };
+        var monitor=new TransferMonitor(root,operations);
+        var buffer=new TransferProgressBuffer();
+        buffer.Report(new(1,DeploymentTransferState.Skipped));
+        buffer.Report(new(2,DeploymentTransferState.Skipped));
+        buffer.Report(new(0,DeploymentTransferState.Uploading));
+        buffer.DrainTo(monitor);
+        Assert.Equal(2,monitor.EligibleTotal);
+        Assert.Equal(0,monitor.EligibleProcessed);
+        Assert.Equal(2,monitor.EligibleRemaining);
+        Assert.Equal(1,monitor.ProjectExcluded);
+        Assert.Equal(1,monitor.OtherSkipped);
+        Assert.Equal("app.php",monitor.Current!.LocalPath);
+        buffer.Report(new(0,DeploymentTransferState.Succeeded));
+        buffer.Report(new(3,DeploymentTransferState.Uploading));
+        buffer.Report(new(0,DeploymentTransferState.Uploading,Bytes:new(50,100,null)));
+        buffer.DrainTo(monitor);
+        Assert.Equal("next.php",monitor.Current!.LocalPath);
+        Assert.Equal(1,monitor.EligibleProcessed);Assert.Equal(1,monitor.EligibleCompleted);Assert.Equal(1,monitor.EligibleRemaining);
+        monitor.Abort("Stopped");
+        buffer.Report(new(3,DeploymentTransferState.Uploading,Bytes:new(90,100,null)));
+        buffer.DrainTo(monitor);
+        Assert.Null(monitor.Current);Assert.False(monitor.IsRunning);
+        Assert.Equal(2,monitor.EligibleProcessed);Assert.Equal(1,monitor.EligibleCompleted);Assert.Equal(0,monitor.EligibleRemaining);Assert.Equal(1,monitor.Blocked);
+        var none=new TransferMonitor(root,[operations[1]]);
+        Assert.Equal(0,none.EligibleTotal);Assert.Equal(0,none.EligibleRemaining);
+    }
+
     private sealed class DelayedTransport : IRemoteTransport
     {
         public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);

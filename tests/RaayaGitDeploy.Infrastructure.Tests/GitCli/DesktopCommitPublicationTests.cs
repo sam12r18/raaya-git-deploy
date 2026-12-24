@@ -312,7 +312,11 @@ public sealed class DesktopCommitPublicationTests
             await catalog.RememberAsync(root,ct);await catalog.BindAsync(root,target,false,ct,["docs/","tests"]);
             var remote=new FakeReader(new Dictionary<string,RemoteBlobRead>{["/app.php"]=new(RemoteBlobReadKind.Content,[1,2])});
             var service=new DesktopCommitPublicationService(new GitRepositoryService(runner),remote);
-            var results=await service.VerifySelectedAsync(root,[sha],target,catalog,ct);
+            var observed=new List<PublicationPathProgress>();
+            var results=await service.VerifySelectedAsync(root,[sha],target,catalog,ct,pathProgress:new InlinePathProgress(observed.Add));
+            Assert.Equal(new[]{"app.php"},observed.Where(p=>p.Path is not null).Select(p=>p.Path));
+            Assert.All(observed,p=>{Assert.Equal(1,p.Total);Assert.Equal(2,p.Skipped);Assert.Equal(1,p.CommitIndex);Assert.Equal(1,p.CommitCount);});
+            Assert.Equal(1,observed[^1].Completed);Assert.Null(observed[^1].Path);
             Assert.Equal(CommitPublicationState.Published,results[0].Result.State);
             Assert.Equal(2,results[0].Result.PolicyExcluded);
             Assert.Equal(new[]{"/app.php"},remote.Paths);
@@ -322,7 +326,9 @@ public sealed class DesktopCommitPublicationTests
             await catalog.BindAsync(root,target,false,ct,["docs","tests","app.php"]);
             Assert.Null((await catalog.LoadAsync(ct)).Single().PublicationFor(sha,target));
             var transfer=new DeploymentResult([new(new(DeploymentOperationKind.Skip,Path.Combine(root,"app.php"),"",ProjectPathExclusions.Reason("app.php"),true),DeploymentItemStatus.Skipped)]);
-            results=await service.VerifyAfterUploadAsync(root,[sha],target,transfer,catalog,ct);
+            observed.Clear();
+            results=await service.VerifyAfterUploadAsync(root,[sha],target,transfer,catalog,ct,pathProgress:new InlinePathProgress(observed.Add));
+            Assert.All(observed,p=>{Assert.Equal(0,p.Total);Assert.Null(p.Path);Assert.Equal(3,p.Skipped);});
             Assert.Equal(CommitPublicationState.Excluded,results[0].Result.State);
             Assert.Equal(3,results[0].Result.PolicyExcluded);
             Assert.Single(remote.Paths); // no extra host read
@@ -332,6 +338,11 @@ public sealed class DesktopCommitPublicationTests
             foreach(var file in Directory.EnumerateFiles(folder,"*",SearchOption.AllDirectories))File.SetAttributes(file,FileAttributes.Normal);
             Directory.Delete(folder,true);
         }
+    }
+
+    private sealed class InlinePathProgress(Action<PublicationPathProgress> callback):IProgress<PublicationPathProgress>
+    {
+        public void Report(PublicationPathProgress value)=>callback(value);
     }
 
     private sealed class FakeReader(Dictionary<string,RemoteBlobRead> bytes):IRemoteBlobReader

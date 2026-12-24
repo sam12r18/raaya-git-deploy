@@ -84,13 +84,10 @@ public sealed partial class RepositoryWorkspacePage
             try
             {
                 var service=((App)Application.Current).Services.GetRequiredService<DesktopCommitPublicationService>();
-                var progress=new Progress<(int Completed,int Total)>(p=>{
-                    if(!comparing||!_gitMutationInProgress)return;
-                    QuickOperationProgress.IsIndeterminate=false;
-                    QuickOperationProgress.Maximum=Math.Max(1,p.Total);
-                    QuickOperationProgress.Value=Math.Min(p.Completed,Math.Max(1,p.Total));
+                var pathProgress=new Progress<PublicationPathProgress>(p=>{
+                    if(comparing&&_gitMutationInProgress)UpdateQuickPublicationProgress(p);
                 });
-                var results=await service.VerifySelectedAsync(root,commits.Select(c=>c.Sha).ToArray(),saved,_projects,CancellationToken.None,progress);
+                var results=await service.VerifySelectedAsync(root,commits.Select(c=>c.Sha).ToArray(),saved,_projects,CancellationToken.None,pathProgress:pathProgress);
                 if(!string.Equals(ViewModel.RepositoryPath,root,StringComparison.OrdinalIgnoreCase)||QuickTarget() is not {} current||current.Id!=saved.Id||ServerTargetIdentity.Fingerprint(current)!=fingerprint)
                     throw new InvalidOperationException("The project destination changed during comparison.");
                 _currentProject=(await _projects.LoadAsync(CancellationToken.None)).Single(x=>string.Equals(x.RepositoryPath,root,StringComparison.OrdinalIgnoreCase));
@@ -100,7 +97,7 @@ public sealed partial class RepositoryWorkspacePage
                     : $"Host check: {results.Count(c=>c.Result.State==CommitPublicationState.Published)} published, {results.Count(c=>c.Result.State==CommitPublicationState.Partial)} partial, {results.Count(c=>c.Result.State==CommitPublicationState.NotPublished)} not published, {results.Count(c=>c.Result.State==CommitPublicationState.Excluded)} excluded, {results.Count(c=>c.Result.State==CommitPublicationState.Unknown)} unknown. Hover a badge for details.";
                 ShowQuickNotice(summary,results.Any(c=>c.Result.State is not (CommitPublicationState.Published or CommitPublicationState.Excluded)));
             }
-            finally{comparing=false;EndGitMutation();}
+            finally{comparing=false;HideQuickOperationDetails();EndGitMutation();}
         }
         catch(Exception ex){ShowError(ex.Message);}
     }

@@ -264,6 +264,7 @@ public sealed partial class RepositoryWorkspacePage
         }
 
         _gitMutationInProgress = true;
+        HideQuickOperationDetails();
         UpdateHistoryRefActions();
         GitMutationStatus.Text = status;
         if(QuickOperationProgress is not null){QuickOperationProgress.Visibility=Visibility.Visible;QuickOperationProgress.IsIndeterminate=true;}
@@ -271,7 +272,7 @@ public sealed partial class RepositoryWorkspacePage
         return true;
     }
 
-    private void EndGitMutation() { _gitMutationInProgress = false; UpdateHistoryRefActions(); if(QuickOperationProgress is not null)QuickOperationProgress.Visibility=Visibility.Collapsed; RefreshQuickProjectSurface(); }
+    private void EndGitMutation() { _gitMutationInProgress = false; UpdateHistoryRefActions(); if(QuickOperationProgress is not null)QuickOperationProgress.Visibility=Visibility.Collapsed; HideQuickOperationDetails(); RefreshQuickProjectSurface(); }
 
     private void RefreshGitMutationSurface(string status)
     {
