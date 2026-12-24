@@ -7,9 +7,13 @@
     <ApplicationId>ir.raaya.gitdeploy</ApplicationId>
     <ApplicationTitle>Raaya Git Deploy</ApplicationTitle>
     <SupportedOSPlatformVersion>23</SupportedOSPlatformVersion>
-    <!-- Existing JSON profile/history records and SSH providers use reflection. Keep the
-         standalone build untrimmed until Android-device trimming coverage is available. -->
+    <!-- Use the compact Release profile only after explicit selection. Keep the
+         full-runtime fallback available until the real-device acceptance passes.
+         Partial trimming keeps application and non-trimmable dependency assemblies. -->
+    <RaayaCompactAndroidBuild Condition="'$(RaayaCompactAndroidBuild)' == ''">false</RaayaCompactAndroidBuild>
     <PublishTrimmed>false</PublishTrimmed>
+    <PublishTrimmed Condition="'$(Configuration)' == 'Release' and '$(RaayaCompactAndroidBuild)' == 'true'">true</PublishTrimmed>
+    <TrimMode>partial</TrimMode>
     <RunAOTCompilation>false</RunAOTCompilation>
     <!-- .NET 10 release marshal-method generation omitted the launch Activity JNI
          exports in 1.0.6/1.0.7 (UnsatisfiedLinkError on Android 13).
