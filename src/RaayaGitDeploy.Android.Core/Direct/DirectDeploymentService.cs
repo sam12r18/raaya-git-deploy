@@ -3,12 +3,14 @@ using RaayaGitDeploy.Core.Deployment;
 namespace RaayaGitDeploy.Android.Core.Direct;
 
 public sealed record DirectDeploymentRow(string Path, string Change, string? BlobSha, long Size, string? RemotePath, string? SkipReason);
+public sealed record DirectCommitExpectedFiles(string CommitSha,IReadOnlyList<DirectDeploymentRow> Rows);
 public sealed record DirectDeploymentPreview(string Repository, string Branch, string BaseSha, string HeadSha,
-    string ProfileId, string TargetLabel, ServerTransportKind Transport, string TargetFingerprint, string CredentialReference, bool CanAdvanceBaseline, IReadOnlyList<DirectDeploymentRow> Rows, IReadOnlyList<string>? SelectedCommitShas = null);
+    string ProfileId, string TargetLabel, ServerTransportKind Transport, string TargetFingerprint, string CredentialReference, bool CanAdvanceBaseline, IReadOnlyList<DirectDeploymentRow> Rows, IReadOnlyList<string>? SelectedCommitShas = null,IReadOnlyList<DirectCommitExpectedFiles>? CommitFiles = null);
 
 public enum DirectPublicationState { Unknown, Published, Partial, NotPublished }
+public enum DirectPublicationIssue { None, NoEligibleFiles, Unverifiable, Timeout, Certificate, Access, ReadFailed, TransferIncomplete }
 public sealed record DirectPublicationResult(DirectPublicationState State,int Matched,int Different,int Skipped,int Uncertain,
-    string TargetFingerprint,DateTimeOffset CheckedAt);
+    string TargetFingerprint,DateTimeOffset CheckedAt,DirectPublicationIssue Issue=DirectPublicationIssue.None);
 
 /// <summary>Staged, explicitly reviewed uploads from immutable GitHub objects. Deletion is intentionally unsupported.</summary>
 public sealed class DirectDeploymentService(IDirectGitSource git, IServerProfileStore profiles, IRemoteTransport transport,
@@ -70,18 +72,25 @@ public sealed class DirectDeploymentService(IDirectGitSource git, IServerProfile
     public async Task<DirectDeploymentPreview> PreviewCommitsAsync(string repository, string branch, string pulledHead,
         IReadOnlyList<string> selectedCommits, string profileId, CancellationToken ct)
     {
-        _current = null;
+        _current=null;
+        return _current=await BuildCommitPreviewAsync(repository,branch,pulledHead,selectedCommits,profileId,true,ct).ConfigureAwait(false);
+    }
+
+    private async Task<DirectDeploymentPreview> BuildCommitPreviewAsync(string repository,string branch,string pulledHead,
+        IReadOnlyList<string> selectedCommits,string profileId,bool requireCurrentHead,CancellationToken ct)
+    {
         if (git is not IDirectCommitSource commitSource)
             throw new InvalidOperationException("Commit metadata is unavailable.");
         var selected = selectedCommits.ToHashSet(StringComparer.OrdinalIgnoreCase);
         if (selected.Count == 0 || selected.Count != selectedCommits.Count || selected.Count > DirectCommitHistory.MaxSelected)
             throw new InvalidOperationException("Select between one and thirty unique commits.");
         var profile = await ProfileAsync(profileId, ct).ConfigureAwait(false);
-        await RequireHeadAsync(repository,branch,pulledHead,ct).ConfigureAwait(false);
+        if(requireCurrentHead)await RequireHeadAsync(repository,branch,pulledHead,ct).ConfigureAwait(false);
         var ordered = await DirectCommitHistory.FindSelectedAsync(commitSource,repository,pulledHead,selected,ct).ConfigureAwait(false);
         var mappings = DeploymentPathMappings.Normalize(profile.PathMappings ?? [new(".",profile.RemoteRoot)],profile.RemoteRoot);
         if (mappings.Count == 0) mappings = DeploymentPathMappings.Normalize([new(".",profile.RemoteRoot)],profile.RemoteRoot);
         var rows = new Dictionary<string,DirectDeploymentRow>(StringComparer.Ordinal);
+        var expected=new List<DirectCommitExpectedFiles>();
         var destinations = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var commit in ordered)
         {
@@ -90,11 +99,15 @@ public sealed class DirectDeploymentService(IDirectGitSource git, IServerProfile
             if (!changed.IsComplete || !string.Equals(changed.CommitSha,commit.Sha,StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("Commit file list is incomplete.");
             var tree = (await git.GetTreeAsync(repository,commit.Sha,ct).ConfigureAwait(false)).ToDictionary(x=>x.Path,StringComparer.Ordinal);
+            var commitRows=new List<DirectDeploymentRow>();
             foreach (var file in changed.Files)
             {
-                if (file.Status == "renamed" && !string.IsNullOrEmpty(file.PreviousPath) && !rows.ContainsKey(file.PreviousPath))
-                    rows.Add(file.PreviousPath,new(file.PreviousPath,"removed",null,0,null,"Renamed in Git; mobile does not delete remote files."));
-                if (rows.ContainsKey(file.Path)) continue;
+                if (file.Status == "renamed" && !string.IsNullOrEmpty(file.PreviousPath))
+                {
+                    var removed=new DirectDeploymentRow(file.PreviousPath,"removed",null,0,null,"Renamed in Git; mobile does not delete remote files.");
+                    rows.TryAdd(file.PreviousPath,removed);
+                    commitRows.Add(removed);
+                }
                 tree.TryGetValue(file.Path,out var item);
                 var reason = Rejection(file.Path);
                 if (reason is null && file.Status == "removed") reason = "Removed in Git; mobile does not delete remote files.";
@@ -103,27 +116,34 @@ public sealed class DirectDeploymentService(IDirectGitSource git, IServerProfile
                 if (reason is null && (item!.Size < 0 || item.Size > MaxBlobBytes)) reason = "File exceeds mobile staging limit.";
                 var remote = reason is null ? DeploymentPathMappings.TryResolve(mappings,file.Path) : null;
                 if (reason is null && remote is null) reason = "No matching destination mapping.";
+                var row=new DirectDeploymentRow(file.Path,file.Status,item?.Sha,item?.Size??0,remote,reason);
+                commitRows.Add(row);
+                if(rows.ContainsKey(file.Path))continue;
                 if (remote is not null && !destinations.Add(remote)) throw new InvalidOperationException("Two Git paths map to the same remote file.");
-                rows.Add(file.Path,new(file.Path,file.Status,item?.Sha,item?.Size??0,remote,reason));
+                rows.Add(file.Path,row);
                 if (rows.Count > MaxPreviewRows) throw new InvalidOperationException("Too many changed paths for a single mobile preview.");
             }
+            expected.Add(new(commit.Sha,commitRows.ToArray()));
         }
         var fingerprint = ServerTargetIdentity.Fingerprint(profile);
-        return _current = new(repository,branch,ordered[^1].Sha,pulledHead,profile.Id,
+        return new(repository,branch,ordered[^1].Sha,pulledHead,profile.Id,
             $"{profile.DisplayName} • {profile.Transport} {profile.Host}:{profile.Port} • {profile.Username} • {profile.RemoteRoot}",
-            profile.Transport,fingerprint,profile.KeyReference,false,rows.Values.OrderBy(row=>row.Path,StringComparer.Ordinal).ToArray(),ordered.Select(c=>c.Sha).ToArray());
+            profile.Transport,fingerprint,profile.KeyReference,false,rows.Values.OrderBy(row=>row.Path,StringComparer.Ordinal).ToArray(),ordered.Select(c=>c.Sha).ToArray(),expected.AsReadOnly());
     }
 
     public async Task<DirectPublicationResult> CompareCommitAsync(string repository,string branch,string pulledHead,string commit,
         string profileId,CancellationToken ct,IProgress<(int Completed,int Total)>? progress = null)
     {
-        var preview = await PreviewCommitsAsync(repository,branch,pulledHead,[commit],profileId,ct).ConfigureAwait(false);
-        _current = null; // read-only comparison can never authorize an upload
+        _current=null; // read-only comparison can never authorize an upload
+        // Historical comparisons are anchored to the user's pulled immutable history.
+        // An advanced remote branch invalidates an upload, not a read-only comparison.
+        var preview = await BuildCommitPreviewAsync(repository,branch,pulledHead,[commit],profileId,false,ct).ConfigureAwait(false);
         var profile = await ExactProfileAsync(preview,ct).ConfigureAwait(false);
         var eligible = preview.Rows.Where(r=>r.SkipReason is null).ToArray();
         int matched=0,different=0,uncertain=0,skipped=preview.Rows.Count-eligible.Length;
+        var issue=eligible.Length==0?DirectPublicationIssue.NoEligibleFiles:DirectPublicationIssue.None;
         if (transport is not IRemoteBlobReader reader)
-            return new(DirectPublicationState.Unknown,0,0,skipped,eligible.Length,preview.TargetFingerprint,DateTimeOffset.UtcNow);
+            return new(DirectPublicationState.Unknown,0,0,skipped,eligible.Length,preview.TargetFingerprint,DateTimeOffset.UtcNow,DirectPublicationIssue.Unverifiable);
         foreach (var row in eligible)
         {
             ct.ThrowIfCancellationRequested();
@@ -135,17 +155,48 @@ public sealed class DirectDeploymentService(IDirectGitSource git, IServerProfile
                         if (DirectGitBlob.Verify(row.BlobSha!,response.Bytes)) matched++; else different++;
                         break;
                     case RemoteBlobReadKind.Missing or RemoteBlobReadKind.DifferentSize: different++; break;
-                    default: uncertain++; break;
+                    default: uncertain++;if(issue==DirectPublicationIssue.None)issue=DirectPublicationIssue.Unverifiable;break;
                 }
             } catch (OperationCanceledException) when(ct.IsCancellationRequested) { throw; }
-              catch { uncertain++; }
+              catch (Exception ex) {
+                uncertain++;
+                if(issue==DirectPublicationIssue.None)issue=ex switch {
+                    TimeoutException or OperationCanceledException=>DirectPublicationIssue.Timeout,
+                    System.Security.Authentication.AuthenticationException=>DirectPublicationIssue.Certificate,
+                    UnauthorizedAccessException=>DirectPublicationIssue.Access,
+                    _=>DirectPublicationIssue.ReadFailed
+                };
+              }
             progress?.Report((matched+different+uncertain,eligible.Length));
         }
         await ExactProfileAsync(preview,ct).ConfigureAwait(false);
-        var state=uncertain>0||eligible.Length==0?DirectPublicationState.Unknown
-            : matched==eligible.Length?DirectPublicationState.Published
-            : matched>0?DirectPublicationState.Partial:DirectPublicationState.NotPublished;
-        return new(state,matched,different,skipped,uncertain,preview.TargetFingerprint,DateTimeOffset.UtcNow);
+        return new(StateFor(matched,different,uncertain),matched,different,skipped,uncertain,preview.TargetFingerprint,DateTimeOffset.UtcNow,issue);
+    }
+
+    private static DirectPublicationState StateFor(int matched,int different,int uncertain) =>
+        uncertain>0||matched+different==0?DirectPublicationState.Unknown:matched==0?DirectPublicationState.NotPublished:different==0?DirectPublicationState.Published:DirectPublicationState.Partial;
+
+    /// <summary>Derive verified transfer evidence only from the reviewed immutable per-commit trees, never UI file caches.</summary>
+    public static IReadOnlyDictionary<string,DirectPublicationResult> PublicationsFromTransfer(DirectDeploymentPreview plan,DeploymentResult transfer)
+    {
+        var actual=plan.Rows.ToDictionary(r=>r.Path,StringComparer.Ordinal);
+        var sent=transfer.Items.Where(i=>i.Status==DeploymentItemStatus.Succeeded&&i.Operation.Kind==DeploymentOperationKind.Upload)
+            .ToDictionary(i=>i.Operation.LocalPath,i=>i.Operation.RemotePath,StringComparer.Ordinal);
+        var results=new Dictionary<string,DirectPublicationResult>(StringComparer.OrdinalIgnoreCase);
+        foreach(var commit in plan.CommitFiles??[])
+        {
+            int matched=0,different=0,skipped=0,uncertain=0;
+            foreach(var file in commit.Rows)
+            {
+                if(file.SkipReason is not null){skipped++;continue;}
+                if(!actual.TryGetValue(file.Path,out var row)||row.SkipReason is not null||
+                   !sent.TryGetValue(file.Path,out var remote)||remote!=file.RemotePath||string.IsNullOrEmpty(row.BlobSha)||string.IsNullOrEmpty(file.BlobSha)){uncertain++;continue;}
+                if(string.Equals(row.BlobSha,file.BlobSha,StringComparison.OrdinalIgnoreCase))matched++;else different++;
+            }
+            var issue=uncertain>0?DirectPublicationIssue.TransferIncomplete:matched+different==0?DirectPublicationIssue.NoEligibleFiles:DirectPublicationIssue.None;
+            results[commit.CommitSha]=new(StateFor(matched,different,uncertain),matched,different,skipped,uncertain,plan.TargetFingerprint,DateTimeOffset.UtcNow,issue);
+        }
+        return results;
     }
 
     public async Task<DeploymentResult> ExecuteAsync(DirectDeploymentPreview preview, IReadOnlyList<string> selected, bool confirmed,

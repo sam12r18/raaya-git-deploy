@@ -212,6 +212,68 @@ public sealed class DirectDeploymentServiceTests
         Assert.Single(fixture.Transport.Uploads);
     }
 
+    [Fact]
+    public async Task Upload_evidence_uses_immutable_commit_tree_even_without_cached_file_sha()
+    {
+        using var fixture=new Fixture();fixture.Git.Selective=true;
+        var ct=TestContext.Current.CancellationToken;
+        var sha=new string('d',40);
+        var plan=await fixture.Service.PreviewCommitsAsync("owner/repo","main",HeadSha,[sha],"prod",ct);
+        // API file summaries deliberately have no SHA; the authoritative tree still has the exact blob.
+        Assert.All((await fixture.Git.GetCommitFilesAsync("owner/repo",sha,ct)).Files,file=>Assert.Null(file.BlobSha));
+        var transfer=await fixture.Service.ExecuteAsync(plan,["public/index.php"],true,ct);
+        var evidence=DirectDeploymentService.PublicationsFromTransfer(plan,transfer)[sha];
+        Assert.Equal(DirectPublicationState.Published,evidence.State);
+        Assert.Equal(1,evidence.Matched);
+        Assert.Equal(1,evidence.Skipped);
+        Assert.Equal(0,evidence.Uncertain);
+    }
+
+    [Fact]
+    public async Task Historical_comparison_uses_pinned_history_even_when_remote_branch_advanced()
+    {
+        using var fixture=new Fixture();fixture.Git.Selective=true;fixture.Git.Head=new string('f',40);
+        fixture.Transport.RemoteRead=new(RemoteBlobReadKind.Content,"data"u8.ToArray());
+        var result=await fixture.Service.CompareCommitAsync("owner/repo","main",HeadSha,new string('d',40),"prod",TestContext.Current.CancellationToken);
+        Assert.Equal(DirectPublicationState.Published,result.State);
+        Assert.Empty(fixture.Transport.Uploads);
+    }
+
+    [Fact]
+    public async Task Unknown_comparison_records_safe_reason_and_uncertain_count()
+    {
+        using var fixture=new Fixture();fixture.Git.Selective=true;
+        fixture.Transport.RemoteFailure=new TimeoutException("sensitive-test-value");
+        var result=await fixture.Service.CompareCommitAsync("owner/repo","main",HeadSha,new string('d',40),"prod",TestContext.Current.CancellationToken);
+        Assert.Equal(DirectPublicationState.Unknown,result.State);
+        Assert.Equal(1,result.Uncertain);
+        Assert.Equal(DirectPublicationIssue.Timeout,result.Issue);
+        Assert.DoesNotContain("sensitive-test-value",System.Text.Json.JsonSerializer.Serialize(result));
+    }
+
+    [Fact]
+    public void Transfer_evidence_distinguishes_older_blob_and_untransferred_files()
+    {
+        var oldSha=new string('d',40);
+        var latestSha=new string('c',40);
+        var newer=new DirectDeploymentRow("public/a.php","modified",new string('a',40),4,"/public_html/a.php",null);
+        var older=newer with {BlobSha=new string('b',40)};
+        var pending=new DirectDeploymentRow("public/b.php","added",new string('c',40),4,"/public_html/b.php",null);
+        var excluded=new DirectDeploymentRow("docs/readme.md","modified",null,0,null,"Excluded by project rule");
+        var plan=new DirectDeploymentPreview("owner/repo","main",oldSha,latestSha,"prod","fixture",ServerTransportKind.Ftps,"fingerprint","ref",false,
+            [newer,pending,excluded],[latestSha,oldSha],[new(latestSha,[newer,pending,excluded]),new(oldSha,[older])]);
+        var transfer=new DeploymentResult([new(new(DeploymentOperationKind.Upload,newer.Path,newer.RemotePath!),DeploymentItemStatus.Succeeded),
+            new(new(DeploymentOperationKind.Skip,pending.Path,"","Not selected"),DeploymentItemStatus.Skipped)]);
+        var evidence=DirectDeploymentService.PublicationsFromTransfer(plan,transfer);
+        Assert.Equal(DirectPublicationState.NotPublished,evidence[oldSha].State);
+        Assert.Equal(1,evidence[oldSha].Different);
+        Assert.Equal(DirectPublicationState.Unknown,evidence[latestSha].State);
+        Assert.Equal(1,evidence[latestSha].Matched);
+        Assert.Equal(1,evidence[latestSha].Uncertain);
+        Assert.Equal(1,evidence[latestSha].Skipped);
+        Assert.Equal(DirectPublicationIssue.TransferIncomplete,evidence[latestSha].Issue);
+    }
+
     private sealed class Fixture : IDisposable
     {
         public string Folder { get; } = Path.Combine(Path.GetTempPath(), "rgd-direct-test-" + Guid.NewGuid().ToString("N"));
@@ -277,7 +339,8 @@ public sealed class DirectDeploymentServiceTests
         public List<(string Remote, string Content)> Uploads { get; } = [];
         public int Deletes { get; private set; }
         public RemoteBlobRead RemoteRead { get; set; } = new(RemoteBlobReadKind.Unknown,null);
-        public Task<RemoteBlobRead> ReadBlobAsync(ServerProfile profile,string path,long expectedSize,CancellationToken ct)=>Task.FromResult(RemoteRead);
+        public Exception? RemoteFailure { get; set; }
+        public Task<RemoteBlobRead> ReadBlobAsync(ServerProfile profile,string path,long expectedSize,CancellationToken ct)=>RemoteFailure is null?Task.FromResult(RemoteRead):Task.FromException<RemoteBlobRead>(RemoteFailure);
         public Task UploadAsync(ServerProfile profile, string path, string remote, CancellationToken ct) {
             Uploads.Add((remote, File.ReadAllText(path))); return Task.CompletedTask;
         }

@@ -119,10 +119,19 @@ public sealed class FluentFtpClientAdapter(string? verifiedCertificateSha256 = n
         var parent=path[..Math.Max(1,path.LastIndexOf('/'))];
         FtpListItem? item=null;
         if(client.HasFeature(FtpCapability.MLST))
-            item=await WithCertificateDiagnosticsAsync(()=>client.GetObjectInfo(path,false,ct)).ConfigureAwait(false);
+        {
+            try{item=await WithCertificateDiagnosticsAsync(()=>client.GetObjectInfo(path,false,ct)).ConfigureAwait(false);}
+            catch(FluentFTP.Exceptions.FtpCommandException e) when(UnsupportedMetadataCommand(e)){ }
+        }
         if(item is null)
         {
-            var listing=await WithCertificateDiagnosticsAsync(()=>client.GetListing(parent,ct)).ConfigureAwait(false);
+            FtpListItem[] listing;
+            try{listing=await WithCertificateDiagnosticsAsync(()=>client.GetListing(parent,ct)).ConfigureAwait(false);}
+            catch(FluentFTP.Exceptions.FtpCommandException e) when(UnsupportedMetadataCommand(e))
+            {
+                // Some hosts advertise MLST but reject MLSD. LIST still establishes the exact regular file.
+                listing=await WithCertificateDiagnosticsAsync(()=>client.GetListing(parent,FtpListOption.ForceList,ct)).ConfigureAwait(false);
+            }
             item=FtpPublicationListing.FindExactFile(path,listing);
             if(item is null)
             {
@@ -143,6 +152,8 @@ public sealed class FluentFtpClientAdapter(string? verifiedCertificateSha256 = n
             return await BoundedRemoteBlob.ReadAsync(stream,expectedSize,ct).ConfigureAwait(false);
         }).ConfigureAwait(false);
     }
+
+    private static bool UnsupportedMetadataCommand(FluentFTP.Exceptions.FtpCommandException e)=>e.CompletionCode is "500" or "501" or "502" or "504";
 
     public Task DeleteAsync(string remotePath, CancellationToken cancellationToken)
     {
@@ -185,3 +196,4 @@ public sealed class FluentFtpClientAdapter(string? verifiedCertificateSha256 = n
             : throw new InvalidOperationException("FTP client is not connected.");
     }
 }
+
