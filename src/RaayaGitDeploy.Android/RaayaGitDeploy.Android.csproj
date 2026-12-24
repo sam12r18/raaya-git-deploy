@@ -11,6 +11,10 @@
          standalone build untrimmed until Android-device trimming coverage is available. -->
     <PublishTrimmed>false</PublishTrimmed>
     <RunAOTCompilation>false</RunAOTCompilation>
+    <!-- .NET 10 release marshal-method generation omitted the launch Activity JNI
+         exports in 1.0.6/1.0.7 (UnsatisfiedLinkError on Android 13).
+         Use the supported Java-to-managed dynamic registration path. -->
+    <AndroidEnableMarshalMethods>false</AndroidEnableMarshalMethods>
     <JsonSerializerIsReflectionEnabledByDefault>true</JsonSerializerIsReflectionEnabledByDefault>
   </PropertyGroup>
   <ItemGroup>
@@ -18,3 +22,4 @@
     <ProjectReference Include="..\RaayaGitDeploy.Infrastructure\RaayaGitDeploy.Infrastructure.csproj" />
   </ItemGroup>
 </Project>
+
