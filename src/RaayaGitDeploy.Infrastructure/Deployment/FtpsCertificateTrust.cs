@@ -2,6 +2,7 @@ using System.Net.Security;
 using System.Security.Authentication;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
+using RaayaGitDeploy.Core.Deployment;
 
 namespace RaayaGitDeploy.Infrastructure.Deployment;
 
@@ -81,15 +82,37 @@ public static class FtpsCertificateTrust
 }
 
 /// <summary>Transport failure containing only public certificate information, never a password or key.</summary>
-public sealed class FtpsCertificateRejectedException : AuthenticationException
+public sealed class FtpsCertificateRejectedException : AuthenticationException, IRemoteTlsFailure
 {
     public FtpsCertificateRejectedException(string host, int port, FtpsCertificateCandidate? candidate, Exception? inner = null)
         : base(Describe(host, port, candidate), inner)
     {
         Candidate = candidate;
+        Reason = Classify(candidate);
     }
 
     public FtpsCertificateCandidate? Candidate { get; }
+    public RemoteTlsFailureReason Reason { get; }
+
+    private static RemoteTlsFailureReason Classify(FtpsCertificateCandidate? candidate)
+    {
+        if (candidate is null || candidate.PolicyErrors.HasFlag(SslPolicyErrors.RemoteCertificateNotAvailable))
+            return RemoteTlsFailureReason.CertificateMissing;
+        if (candidate.ChainErrors.HasFlag(X509ChainStatusFlags.Revoked))
+            return RemoteTlsFailureReason.CertificateRevoked;
+        var now = DateTimeOffset.UtcNow;
+        if (candidate.ChainErrors.HasFlag(X509ChainStatusFlags.NotTimeValid) || now < candidate.ValidFromUtc || now > candidate.ValidUntilUtc)
+            return RemoteTlsFailureReason.CertificateExpiredOrNotYetValid;
+        const X509ChainStatusFlags untrusted = X509ChainStatusFlags.UntrustedRoot | X509ChainStatusFlags.PartialChain;
+        if ((candidate.ChainErrors & ~untrusted) != X509ChainStatusFlags.NoError)
+            return RemoteTlsFailureReason.CertificateInvalid;
+        if (candidate.PolicyErrors.HasFlag(SslPolicyErrors.RemoteCertificateChainErrors) || (candidate.ChainErrors & untrusted) != 0)
+            return RemoteTlsFailureReason.CertificateChainUntrusted;
+        if (candidate.IsReplacement) return RemoteTlsFailureReason.CertificatePinChanged;
+        if (candidate.PolicyErrors.HasFlag(SslPolicyErrors.RemoteCertificateNameMismatch))
+            return RemoteTlsFailureReason.HostnameMismatch;
+        return RemoteTlsFailureReason.CertificateInvalid;
+    }
 
     private static string Describe(string host, int port, FtpsCertificateCandidate? candidate)
     {

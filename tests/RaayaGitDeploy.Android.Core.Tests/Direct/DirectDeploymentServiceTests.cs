@@ -3,7 +3,7 @@ using RaayaGitDeploy.Core.Deployment;
 
 namespace RaayaGitDeploy.Android.Core.Tests.Direct;
 
-public sealed class DirectDeploymentServiceTests
+public sealed partial class DirectDeploymentServiceTests
 {
     private static readonly string BaseSha = new('a', 40);
     private static readonly string HeadSha = new('b', 40);

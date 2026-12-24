@@ -37,6 +37,7 @@ public sealed class DirectGitHubActivity : Activity
     private DirectGitHubCommit? _commit;
     private DirectGitHubCommitFiles? _files;
     private DirectGitHubFile? _file;
+    private DirectGitHubFileDiff? _diff;
     private Screen _screen;
     private bool _connected;
     private bool _busy;
@@ -145,7 +146,7 @@ public sealed class DirectGitHubActivity : Activity
         _repositories = rows;
         _connected = true;
         _screen = Screen.Repositories;
-        _repository = null; _branch = null; _commit = null; _files = null; _file = null;
+        _repository = null; _branch = null; _commit = null; _files = null; _file = null; _diff = null;
         _status.Text = $"{rows.Count} مخزن مجاز";
     }
 
@@ -153,7 +154,7 @@ public sealed class DirectGitHubActivity : Activity
     {
         _status.Text = "در حال دریافت شاخه‌ها...";
         var rows = await _github.GetBranchesAsync(repository.FullName, ct);
-        _repository = repository; _branch = null; _commit = null; _files = null; _file = null;
+        _repository = repository; _branch = null; _commit = null; _files = null; _file = null; _diff = null;
         _branches = rows;
         _screen = Screen.Branches;
         _status.Text = $"{rows.Count} شاخه";
@@ -164,7 +165,7 @@ public sealed class DirectGitHubActivity : Activity
         if (_repository is null) return;
         _status.Text = "در حال دریافت تاریخچه...";
         var rows = await _github.GetCommitsAsync(_repository.FullName, branch.HeadSha, ct);
-        _branch = branch; _commit = null; _files = null; _file = null;
+        _branch = branch; _commit = null; _files = null; _file = null; _diff = null;
         _commits = rows;
         _screen = Screen.Commits;
         _status.Text = $"{rows.Count} کامیت اخیر • HEAD: {Short(branch.HeadSha)}";
@@ -175,9 +176,24 @@ public sealed class DirectGitHubActivity : Activity
         if (_repository is null) return;
         _status.Text = "در حال دریافت فایل‌های کامیت...";
         var files = await _github.GetCommitFilesAsync(_repository.FullName, commit.Sha, ct);
-        _commit = commit; _files = files; _file = null;
+        _commit = commit; _files = files; _file = null; _diff = null;
         _screen = Screen.Files;
         _status.Text = files.IsComplete ? $"{files.Files.Count} فایل تغییرکرده" : "فهرست به سقف GitHub رسید و ممکن است ناقص باشد.";
+    }
+
+    private async Task OpenPatchAsync(DirectGitHubFile file,CancellationToken ct)
+    {
+        if(_repository is null||_commit is null)return;
+        _status.Text="در حال دریافت تغییرات دقیق فایل...";
+        var result=await _github.GetCommitFileDiffAsync(_repository.FullName,_commit.Sha,file.Path,ct);
+        _file=file;_diff=result;_screen=Screen.Patch;
+        _status.Text=result.Status switch{
+            DirectGitHubFileDiffStatus.Available=>"تغییرات متنی",
+            DirectGitHubFileDiffStatus.PatchUnavailable=>"متن تغییرات ارائه نشده است.",
+            DirectGitHubFileDiffStatus.PartialPatch=>"Diff کامل ارائه نشده است.",
+            DirectGitHubFileDiffStatus.DisplayTruncated=>"نمایش Diff بزرگ محدود شده است.",
+            _=>"فایل در پاسخ GitHub تأیید نشد."
+        };
     }
 
     private Task RefreshAsync(CancellationToken ct) => _screen switch {
@@ -185,7 +201,7 @@ public sealed class DirectGitHubActivity : Activity
         Screen.Branches when _repository is { } repository => OpenBranchesAsync(repository, ct),
         Screen.Commits when _repository is not null && _branch is not null => RefreshCommitsAsync(ct),
         Screen.Files when _commit is { } commit => OpenFilesAsync(commit, ct),
-        Screen.Patch when _commit is { } commit => OpenFilesAsync(commit, ct),
+        Screen.Patch when _file is { } file => OpenPatchAsync(file, ct),
         _ => Task.CompletedTask,
     };
 
@@ -212,7 +228,7 @@ public sealed class DirectGitHubActivity : Activity
     {
         _connected = false;
         _repositories = []; _branches = []; _commits = [];
-        _repository = null; _branch = null; _commit = null; _files = null; _file = null;
+        _repository = null; _branch = null; _commit = null; _files = null; _file = null; _diff = null;
         _screen = Screen.Repositories;
     }
 
@@ -225,6 +241,7 @@ public sealed class DirectGitHubActivity : Activity
             Screen.Commits => Screen.Branches,
             _ => Screen.Repositories,
         };
+        _diff = null;
         _status.Text = "";
         Render();
     }
@@ -298,13 +315,13 @@ public sealed class DirectGitHubActivity : Activity
                     _title.Text = "فایل‌های " + Short(_commit!.Sha);
                     foreach (var file in _files!.Files)
                         AddRow($"{file.Path}\n{file.Status} • +{file.Additions} / -{file.Deletions}" + (file.PreviousPath is null ? "" : $"\nاز: {file.PreviousPath}"),
-                            () => { _file = file; _screen = Screen.Patch; Render(); });
+                            () => _ = RunAsync(ct => OpenPatchAsync(file,ct)));
                     if (_files.Files.Count == 0) _rows.AddView(new TextView(this) { Text = "فایل تغییرکرده‌ای در این کامیت نیست." });
                     break;
                 case Screen.Patch:
                     _title.Text = _file?.Path ?? "";
                     var body = new TextView(this) {
-                        Text = _file?.Patch ?? "GitHub متن diff را برای این فایل ارائه نکرده است.",
+                        Text = _diff is not null && _diff.Lines.Count>0 ? string.Join("\n",_diff.Lines.Select(line=>line.Text)) : "GitHub متن diff را برای این فایل ارائه نکرده است.",
                         TextSize = 12,
                         TextDirection = global::Android.Views.TextDirection.Ltr,
                         Typeface = global::Android.Graphics.Typeface.Monospace
@@ -325,3 +342,4 @@ public sealed class DirectGitHubActivity : Activity
         base.OnDestroy();
     }
 }
+

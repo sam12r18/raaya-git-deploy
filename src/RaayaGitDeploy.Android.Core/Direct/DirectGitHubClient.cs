@@ -48,6 +48,7 @@ public sealed class DirectGitHubClient(HttpClient http, IAccessTokenStore tokens
     private const int PageSize = 100;
     private const int MaxListPages = 20;
     private const int MaxCommitFilePages = 30;
+    private const int MaxDiffPageBytes = 16*1024*1024;
 
     public async Task<DirectGitHubAccount> GetAuthenticatedUserAsync(CancellationToken ct)
     {
@@ -243,15 +244,78 @@ public sealed class DirectGitHubClient(HttpClient http, IAccessTokenStore tokens
             var files = root.GetProperty("files");
             foreach (var item in files.EnumerateArray())
             {
-                result.Add(new DirectGitHubFile(RequiredString(item, "filename"), RequiredString(item, "status"),
-                    OptionalString(item, "previous_filename"), item.GetProperty("additions").GetInt32(),
-                    item.GetProperty("deletions").GetInt32(), OptionalString(item, "patch"), OptionalString(item,"sha")));
+                // Metadata is cached by the activity as well as by DirectSessionCache. Never
+                // copy patch text into this result; retrieve only the tapped file on demand.
+                result.Add(ParseFileMetadata(item));
             }
             if (files.GetArrayLength() < PageSize)
                 return new(commitSha, result, true);
         }
         // GitHub caps changed files at 3000. At the limit we cannot establish completeness.
         return new(commitSha, result, false);
+    }
+
+    /// <summary>Fetch the exact path in an immutable commit; no patch text is cached or persisted.</summary>
+    public async Task<DirectGitHubFileDiff> GetCommitFileDiffAsync(string repository,string commitSha,string path,CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var canonical=DirectGitHubRepositoryIdentity.Normalize(repository);
+        var sha=RequireSha(commitSha);
+        // Path is never used in a request URI. Preserve Git's case-sensitive spelling and
+        // reject unsafe/ambiguous path segments rather than normalize to a different file.
+        if(string.IsNullOrEmpty(path)||path.Length>4096||path.Any(char.IsControl)||
+            path.Split('/').Any(part=>part is "" or "." or ".."))
+            throw new ArgumentException("Expected an exact Git repository file path.",nameof(path));
+        var requestPath=RepoPath(canonical)+"/commits/"+sha;
+        DirectGitHubFileDiff Missing(DirectGitHubFileDiffStatus status)=>new(sha,path,null,status,[],false,false);
+        try
+        {
+            for(var page=1;page<=MaxCommitFilePages;page++)
+            {
+                bool? hasNext=null;
+                using var document=await GetAsync(requestPath+$"?per_page={PageSize}&page={page}",ct,response=>{
+                    if(response.Headers.TryGetValues("Link",out var values))
+                        hasNext=values.Any(value=>Regex.IsMatch(value,@"(?:^|;)\s*rel\s*=\s*""?next(?:["";,\s]|$)",RegexOptions.IgnoreCase));
+                },MaxDiffPageBytes).ConfigureAwait(false);
+                var root=document.RootElement;
+                if(!string.Equals(RequiredString(root,"sha"),sha,StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("GitHub returned a different commit.");
+                var files=root.GetProperty("files");
+                var length=files.GetArrayLength();
+                if(length>PageSize)throw new InvalidOperationException("GitHub returned an inconsistent commit file page.");
+                JsonElement? match=null;
+                foreach(var item in files.EnumerateArray())
+                {
+                    if(!string.Equals(RequiredString(item,"filename"),path,StringComparison.Ordinal))continue;
+                    if(match.HasValue)throw new InvalidOperationException("GitHub returned duplicate commit file paths.");
+                    match=item;
+                }
+                if(match is JsonElement found)
+                {
+                    var file=ParseFileMetadata(found);
+                    return DirectDiffPresentation.Describe(sha,file,OptionalString(found,"patch"));
+                }
+                // GitHub caps the file collection at 3000. A full final page cannot establish
+                // absence beyond that cap, even when the API no longer supplies a next link.
+                if(page==MaxCommitFilePages&&(length==PageSize||hasNext==true))break;
+                if(!(hasNext??(length==PageSize)))return Missing(DirectGitHubFileDiffStatus.FileNotFound);
+            }
+        }
+        catch(DirectGitHubResponseLimitException)
+        {
+            // A response too large to inspect is not evidence that the file or patch is absent.
+            return Missing(DirectGitHubFileDiffStatus.SearchIncomplete);
+        }
+        return Missing(DirectGitHubFileDiffStatus.SearchIncomplete);
+    }
+
+    private static DirectGitHubFile ParseFileMetadata(JsonElement item)
+    {
+        var additions=item.GetProperty("additions").GetInt32();
+        var deletions=item.GetProperty("deletions").GetInt32();
+        if(additions<0||deletions<0)throw new InvalidOperationException("GitHub returned invalid file change counts.");
+        return new(RequiredString(item,"filename"),RequiredString(item,"status"),OptionalString(item,"previous_filename"),
+            additions,deletions,null,OptionalString(item,"sha"));
     }
 
     public async Task<int?> GetAheadCountAsync(string repository,string baseSha,string headSha,CancellationToken ct)
@@ -335,7 +399,7 @@ public sealed class DirectGitHubClient(HttpClient http, IAccessTokenStore tokens
         throw new InvalidOperationException("The GitHub list exceeded its safe pagination limit.");
     }
 
-    private async Task<JsonDocument> GetAsync(string relative, CancellationToken ct, Action<HttpResponseMessage>? inspectHeaders = null)
+    private async Task<JsonDocument> GetAsync(string relative, CancellationToken ct, Action<HttpResponseMessage>? inspectHeaders = null, int? maxResponseBytes = null)
     {
         var token = await tokens.GetAccessTokenAsync(ct).ConfigureAwait(false);
         if (string.IsNullOrWhiteSpace(token) || token.Length > 8192 || token.Any(char.IsWhiteSpace) || token.Any(char.IsControl))
@@ -356,9 +420,26 @@ public sealed class DirectGitHubClient(HttpClient http, IAccessTokenStore tokens
         }
         // Do not mistake rate limiting or repository-level authorization for expired credentials.
         response.EnsureSuccessStatusCode();
+        if(maxResponseBytes is int limit && response.Content.Headers.ContentLength>limit)
+            throw new DirectGitHubResponseLimitException();
         await using var stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
-        return await JsonDocument.ParseAsync(stream, cancellationToken: ct).ConfigureAwait(false);
+        if(maxResponseBytes is not int max)
+            return await JsonDocument.ParseAsync(stream, cancellationToken: ct).ConfigureAwait(false);
+        // Content-Length is optional and may describe compressed bytes. Bound the bytes read
+        // even in its absence and never use a partially read JSON payload as file evidence.
+        using var buffer=new MemoryStream();
+        var chunk=new byte[64*1024];
+        while(true)
+        {
+            var count=await stream.ReadAsync(chunk.AsMemory(0,(int)Math.Min(chunk.Length,max-buffer.Length+1)),ct).ConfigureAwait(false);
+            if(count==0)break;
+            if(buffer.Length+count>max)throw new DirectGitHubResponseLimitException();
+            buffer.Write(chunk,0,count);
+        }
+        return JsonDocument.Parse(buffer.GetBuffer().AsMemory(0,(int)buffer.Length));
     }
+
+    private sealed class DirectGitHubResponseLimitException:InvalidOperationException {}
 
     private static string RepoPath(string repository)
     {

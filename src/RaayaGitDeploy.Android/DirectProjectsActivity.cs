@@ -351,6 +351,8 @@ public sealed class DirectProjectsActivity:Activity
             global::System.Net.HttpStatusCode.NotFound=>"مخزن یا شاخه پیدا نشد؛ دسترسی توکن را بررسی کنید.",
             global::System.Net.HttpStatusCode.Forbidden or global::System.Net.HttpStatusCode.TooManyRequests=>"دسترسی مخزن یا محدودیت درخواست GitHub را بررسی کنید.",
             _=>"ارتباط با GitHub یا هاست برقرار نشد."};}
+        catch(FtpsCertificateRejectedException ex){failure=TlsFailureMessage(ex.Reason);}
+        catch(global::System.Security.Authentication.AuthenticationException){failure=TlsFailureMessage(RemoteTlsFailureReason.HandshakeUnknown);}
         catch(InvalidOperationException ex){failure=ex.Message;}
         catch(Exception){failure="عملیات انجام نشد. اتصال، دسترسی و تنظیمات پروژه را بررسی کنید.";}
         finally{_busy=false;if(!_life.IsCancellationRequested){if(rerender&&(failure is null||(_page!="settings"&&(_page!="account"||!_accountEditing))))Render();_progress.Visibility=ViewStates.Gone;_progressCaption.Visibility=ViewStates.Gone;if(failure is not null){_queuedNotice=null;Notice(failure,true);}else if(_queuedNotice is not null){var message=_queuedNotice;_queuedNotice=null;Notice(message,warning:_queuedNoticeWarning);_queuedNoticeWarning=false;}}}
@@ -672,11 +674,12 @@ public sealed class DirectProjectsActivity:Activity
     }
     private async Task FilesAsync(DirectGitHubCommit c,CancellationToken ct)
     {
-        if(!_files.TryGetValue(c.Sha,out var details)||!details.IsComplete)details=await GetFileMetadataAsync(_project!,c.Sha,ct);
+        var project=_project!;
+        if(!_files.TryGetValue(c.Sha,out var details)||!details.IsComplete)details=await GetFileMetadataAsync(project,c.Sha,ct);
         var dialog=new Dialog(this);
         var shell=FileDialogShell(dialog,$"{details.Files.Count} فایل","کامیت "+Short(c.Sha),out var rows,out var footer);
         var entries=details.Files.GroupBy(f=>f.Path,StringComparer.Ordinal).ToDictionary(g=>g.Key,g=>(g.First().Status,g.First().PreviousPath is null?null:"← "+g.First().PreviousPath),StringComparer.Ordinal);
-        AddFileTree(rows,entries,warning:details.IsComplete?null:"فهرست کامل نیست.");
+        AddFileTree(rows,entries,warning:details.IsComplete?null:"فهرست کامل نیست.",openDiff:path=>OpenCommitDiff(project,c,path));
         footer.AddView(Button("بستن",dialog.Dismiss,allowWhileBusy:true),new LinearLayout.LayoutParams(-1,Dp(44)));
         ShowFileDialog(dialog,shell);
     }
@@ -700,71 +703,203 @@ public sealed class DirectProjectsActivity:Activity
             window.SetDimAmount(.5f);
         }
     }
-    private void AddFileRow(LinearLayout parent,string path,string change,string? extra=null,Action<bool>? select=null,int depth=0,bool tree=false,bool isChecked=false)
+    private void AddTreeIndent(LinearLayout row,int depth)
+    {
+        for(int i=0;i<Math.Min(depth,7);i++)
+        {
+            var guide=new View(this);guide.SetBackgroundColor(Line);
+            var position=new LinearLayout.LayoutParams(Dp(1),-1);position.SetMargins(Dp(4),Dp(1),Dp(6),Dp(1));row.AddView(guide,position);
+        }
+    }
+
+    private global::Android.Graphics.Drawables.StateListDrawable TreeRowBackground()
+    {
+        var states=new global::Android.Graphics.Drawables.StateListDrawable();
+        states.AddState(new[]{global::Android.Resource.Attribute.StatePressed},Shape(Surface,5));
+        states.AddState(new[]{global::Android.Resource.Attribute.StateFocused},Bordered(Surface,5,Accent));
+        states.AddState(Array.Empty<int>(),Shape(Color.Transparent,5));return states;
+    }
+
+    private void AddFileRow(LinearLayout parent,string path,string change,string? extra=null,Action<bool>? select=null,int depth=0,bool tree=false,bool isChecked=false,Action? openDiff=null)
     {
         var visual=DirectFilePresentation.Describe(path,change);
-        var row=Row();row.LayoutDirection=global::Android.Views.LayoutDirection.Ltr;row.SetPadding(Dp(2+Math.Min(depth,6)*12),Dp(4),Dp(2),Dp(4));
-        var badge=Text(visual.TypeBadge,visual.TypeBadge.Length>3?8:10);badge.Typeface=Font(true);badge.TextDirection=TextDirection.Ltr;badge.Gravity=GravityFlags.Center;badge.SetTextColor(Color.White);badge.Background=Shape(Color.ParseColor(visual.TypeColor),7);
+        var row=Row();row.LayoutDirection=global::Android.Views.LayoutDirection.Ltr;
+        if(tree){row.SetPadding(Dp(2),0,Dp(2),0);row.SetMinimumHeight(Dp(36));row.Background=TreeRowBackground();AddTreeIndent(row,depth);row.AddView(new Space(this),new LinearLayout.LayoutParams(Dp(14),1));}
+        else row.SetPadding(Dp(2),Dp(4),Dp(2),Dp(4));
+        var badge=Text(visual.TypeBadge,tree?(visual.TypeBadge.Length>3?6.5f:8f):(visual.TypeBadge.Length>3?8f:10f));badge.Typeface=Font(true);badge.TextDirection=TextDirection.Ltr;badge.Gravity=GravityFlags.Center;badge.SetTextColor(Color.White);badge.Background=Shape(Color.ParseColor(visual.TypeColor),tree?4:7);badge.SetPadding(0,0,0,0);
         badge.ImportantForAccessibility=ImportantForAccessibility.No;
-        row.AddView(badge,new LinearLayout.LayoutParams(Dp(tree?28:34),Dp(tree?28:32)));
-        var names=Column();names.LayoutDirection=global::Android.Views.LayoutDirection.Ltr;names.SetPadding(Dp(9),0,Dp(5),0);
+        row.AddView(badge,new LinearLayout.LayoutParams(Dp(tree?22:34),Dp(tree?22:32)));
+        var names=Column();names.LayoutDirection=global::Android.Views.LayoutDirection.Ltr;names.SetPadding(Dp(tree?5:9),0,Dp(4),0);
         int split=path.LastIndexOf('/');
         var filename=split<0?path:path[(split+1)..];
-        var name=Ltr(filename,13,false);name.Typeface=Font(true);name.SetTextColor(Color.ParseColor(_dark?visual.DarkChangeColor:visual.LightChangeColor));names.AddView(name);
+        var name=Ltr(filename,tree?12:13,false);name.Typeface=tree?global::Android.Graphics.Typeface.Monospace:Font(true);name.SetTextColor(Color.ParseColor(_dark?visual.DarkChangeColor:visual.LightChangeColor));
+        if(tree){name.SetMaxLines(2);name.Ellipsize=global::Android.Text.TextUtils.TruncateAt.End;}
+        names.AddView(name);
         if(split>=0&&!tree)names.AddView(Ltr(path[..(split+1)],10,true));
-        if(extra is not null)names.AddView(Ltr(extra,10,true));
+        if(extra is not null)names.AddView(Ltr(extra,tree?9.5f:10,true));
         row.AddView(names,new LinearLayout.LayoutParams(0,-2,1));
         // Change labels are available to accessibility services, not repeated in each visible row.
-        if(select is null){row.ContentDescription=path+"، "+visual.ChangeLabel;row.Focusable=true;}
+        if(select is null)
+        {
+            row.ContentDescription=path+"، "+visual.ChangeLabel+(openDiff is null?"":"، مشاهده تغییرات");row.Focusable=true;
+            if(openDiff is not null)
+            {
+                var open=new ImageButton(this){ContentDescription="مشاهده تغییرات "+path,Background=TreeRowBackground()};
+                open.SetImageResource(Resource.Drawable.ui_open_diff);open.SetColorFilter(Accent);open.SetScaleType(ImageView.ScaleType.CenterInside);open.SetPadding(Dp(9),Dp(9),Dp(9),Dp(9));open.StateListAnimator=null;
+                row.AddView(open,new LinearLayout.LayoutParams(Dp(40),Dp(36)));
+                open.Click+=(_,_)=>{if(!_busy)openDiff();};
+                row.Clickable=true;row.Click+=(_,_)=>{if(!_busy)openDiff();};
+            }
+        }
         else
         {
             var check=new CheckBox(this){ContentDescription="انتخاب "+path+"، "+visual.ChangeLabel,Checked=isChecked};
             check.ButtonTintList=global::Android.Content.Res.ColorStateList.ValueOf(Accent);
             check.CheckedChange+=(_,_)=>select(check.Checked);
-            row.AddView(check,new LinearLayout.LayoutParams(Dp(44),Dp(44)));
+            row.AddView(check,new LinearLayout.LayoutParams(Dp(tree?40:44),Dp(tree?38:44)));
             row.Clickable=true;row.Click+=(_,_)=>check.Checked=!check.Checked;
         }
         parent.AddView(row,new LinearLayout.LayoutParams(-1,-2));
-        var line=new View(this);line.SetBackgroundColor(Line);parent.AddView(line,new LinearLayout.LayoutParams(-1,Dp(1)));
+        if(!tree){var line=new View(this);line.SetBackgroundColor(Line);parent.AddView(line,new LinearLayout.LayoutParams(-1,Dp(1)));}
     }
     private void AddFileTree(LinearLayout parent,IReadOnlyDictionary<string,(string Change,string? Extra)> entries,
-        Func<string,bool>? selected=null,Action<string,bool>? setSelection=null,string? warning=null)
+        Func<string,bool>? selected=null,Action<string,bool>? setSelection=null,string? warning=null,Action<string>? openDiff=null)
     {
         var roots=DirectFileTree.Build(entries.Keys);
         var expanded=roots.Where(n=>n.IsFolder).Select(n=>n.Path).ToHashSet(StringComparer.Ordinal);
         void Draw()
         {
+            var scroll=parent.Parent as ScrollView;
+            var priorY=scroll?.ScrollY??0;
             parent.RemoveAllViews();
             foreach(var root in roots)DrawNode(root,0);
             if(warning is not null)parent.AddView(Text(warning,12,true));
+            if(scroll is not null&&priorY>0)scroll.Post(()=>scroll.ScrollTo(0,priorY));
         }
         void DrawNode(DirectFileTreeNode node,int depth)
         {
             if(!node.IsFolder)
             {
                 var info=entries[node.Path];AddFileRow(parent,node.Path,info.Change,info.Extra,
-                    setSelection is null?null:value=>setSelection(node.Path,value),depth,true,selected?.Invoke(node.Path)??false);
+                    setSelection is null?null:value=>setSelection(node.Path,value),depth,true,selected?.Invoke(node.Path)??false,
+                    openDiff is null?null:()=>openDiff(node.Path));
                 return;
             }
             var open=expanded.Contains(node.Path);var row=Row();row.LayoutDirection=global::Android.Views.LayoutDirection.Ltr;
-            row.Background=Shape(Surface,7);row.SetPadding(Dp(5+Math.Min(depth,6)*12),Dp(4),Dp(7),Dp(4));
-            var arrow=Ltr(open?"⌄":"›",16,true);arrow.Gravity=GravityFlags.Center;row.AddView(arrow,new LinearLayout.LayoutParams(Dp(18),Dp(24)));
-            var folder=new ImageView(this);folder.SetImageResource(Resource.Drawable.ui_folder);folder.SetColorFilter(Accent);row.AddView(folder,new LinearLayout.LayoutParams(Dp(22),Dp(22)));
-            var label=Ltr(node.Name,12,false);label.Typeface=Font(true);label.SetPadding(Dp(6),0,Dp(4),0);row.AddView(label,new LinearLayout.LayoutParams(0,-2,1));
-            row.AddView(Ltr(node.FileCount.ToString(),10,true));row.ContentDescription=node.Path+"، "+node.FileCount+" فایل، "+(open?"باز":"بسته");row.Focusable=true;row.Clickable=true;
+            row.Background=TreeRowBackground();row.SetPadding(Dp(2),0,Dp(4),0);AddTreeIndent(row,depth);
+            var arrow=new ImageView(this);arrow.SetImageResource(Resource.Drawable.ui_tree_chevron);arrow.SetColorFilter(Muted);arrow.Rotation=open?90:0;arrow.ImportantForAccessibility=ImportantForAccessibility.No;arrow.SetPadding(Dp(2),Dp(2),Dp(2),Dp(2));
+            row.AddView(arrow,new LinearLayout.LayoutParams(Dp(14),Dp(14)));
+            var folder=new ImageView(this);folder.SetImageResource(Resource.Drawable.ui_folder);folder.SetColorFilter(open?Accent:Muted);folder.ImportantForAccessibility=ImportantForAccessibility.No;row.AddView(folder,new LinearLayout.LayoutParams(Dp(17),Dp(17)));
+            var label=Ltr(node.Name,12,false);label.Typeface=global::Android.Graphics.Typeface.Monospace;label.SetPadding(Dp(5),0,Dp(3),0);row.AddView(label,new LinearLayout.LayoutParams(0,-2,1));
+            var amount=Ltr(node.FileCount.ToString(),10,true);amount.SetPadding(Dp(4),0,Dp(3),0);row.AddView(amount);
+            row.ContentDescription=node.Path+"، "+node.FileCount+" فایل، "+(open?"باز":"بسته");row.Focusable=true;row.Clickable=true;
             row.Click+=(_,_)=>{if(!expanded.Add(node.Path))expanded.Remove(node.Path);Draw();};
-            var lp=new LinearLayout.LayoutParams(-1,Dp(42));lp.TopMargin=Dp(3);lp.BottomMargin=Dp(2);parent.AddView(row,lp);
+            parent.AddView(row,new LinearLayout.LayoutParams(-1,Dp(32)));
             if(open)foreach(var child in node.Children)DrawNode(child,depth+1);
         }
         Draw();
     }
+
+    private void OpenCommitDiff(DirectProject project,DirectGitHubCommit commit,string path)
+    {
+        if(_busy||_project?.Id!=project.Id||!ProjectLinked(project)){Notice("اتصال GitHub پروژه را بررسی کنید.",true);return;}
+        var connection=Connection(project.GitHubAccountId);
+        var dialog=new Dialog(this);var shell=Column();shell.SetFitsSystemWindows(true);shell.SetBackgroundColor(Bg);
+        PickerHeader(shell,dialog,"تغییرات فایل (Diff)","کامیت "+Short(commit.Sha));
+        var details=Column();details.SetPadding(Dp(11),Dp(4),Dp(11),Dp(4));shell.AddView(details);
+        var meta=Box(details);var name=Ltr(path,12,false);name.Typeface=global::Android.Graphics.Typeface.Monospace;meta.AddView(name);
+        var repo=Ltr(project.Repository+"  •  "+Short(commit.Sha),11,true);meta.AddView(repo);
+        var status=Text("در حال دریافت تغییرات دقیق این فایل…",12,true);status.SetPadding(Dp(4),Dp(5),Dp(4),Dp(5));details.AddView(status);
+        var progress=new ProgressBar(this,null,global::Android.Resource.Attribute.ProgressBarStyleHorizontal){Indeterminate=true};progress.IndeterminateTintList=global::Android.Content.Res.ColorStateList.ValueOf(Accent);details.AddView(progress,new LinearLayout.LayoutParams(-1,Dp(3)));
+        var content=Column();content.SetPadding(Dp(8),0,Dp(8),Dp(8));shell.AddView(content,new LinearLayout.LayoutParams(-1,0,1));
+        CancellationTokenSource? active=null;
+        dialog.DismissEvent+=(_,_)=>active?.Cancel();
+        ShowPicker(dialog,shell,true);
+        _=RunAsync("دریافت Diff",async life=>{
+            using var request=CancellationTokenSource.CreateLinkedTokenSource(life);active=request;
+            try
+            {
+                var diff=await ConnectionGit(connection).GetCommitFileDiffAsync(project.Repository,commit.Sha,path,request.Token);
+                if(!dialog.IsShowing||request.IsCancellationRequested)return;
+                status.Text=diff.Status switch{
+                    DirectGitHubFileDiffStatus.Available=>"تغییرات متنی ثبت‌شده در GitHub",
+                    DirectGitHubFileDiffStatus.PatchUnavailable=>"GitHub متن Diff این فایل را ارائه نکرده است (مثلاً فایل باینری یا تغییر نام بدون تغییر متن).",
+                    DirectGitHubFileDiffStatus.PartialPatch=>"فقط بخشی از Diff توسط GitHub ارائه شده است؛ متن کامل تضمین نمی‌شود.",
+                    DirectGitHubFileDiffStatus.DisplayTruncated=>"Diff بزرگ است؛ برای پایداری گوشی نمایش محدود شده است.",
+                    DirectGitHubFileDiffStatus.FileNotFound=>"فایل دقیقاً در این کامیت پیدا نشد.",
+                    _=>"فهرست GitHub کامل نبود؛ وجود فایل تأیید نشد."
+                };
+                if(diff.IsDisplayTruncated&&diff.Status!=DirectGitHubFileDiffStatus.DisplayTruncated)status.Text+=" نمایش نیز محدود شده است.";
+                if(diff.IsDisplayTruncated&&!diff.IsPatchComplete)status.Text+=" کامل بودن متن دریافتی نیز تأیید نشده است.";
+                if(diff.File is DirectGitHubFile file)
+                {
+                    var metrics=Row();metrics.LayoutDirection=global::Android.Views.LayoutDirection.Ltr;metrics.SetPadding(0,Dp(5),0,0);meta.AddView(metrics);
+                    metrics.AddView(Tag("+"+file.Additions,Color.ParseColor(_dark?"#79E1A0":"#176D3E"),Surface));
+                    metrics.AddView(new Space(this),new LinearLayout.LayoutParams(Dp(6),1));
+                    metrics.AddView(Tag("−"+file.Deletions,Color.ParseColor(_dark?"#FFABB0":"#A33036"),Surface));
+                    metrics.AddView(new Space(this),new LinearLayout.LayoutParams(Dp(6),1));
+                    var visual=DirectFilePresentation.Describe(file.Path,file.Status);
+                    metrics.AddView(Tag(visual.ChangeLabel,Color.ParseColor(_dark?visual.DarkChangeColor:visual.LightChangeColor),Surface));
+                    if(file.PreviousPath is not null)meta.AddView(Ltr("← "+file.PreviousPath,10,true));
+                }
+                progress.Visibility=ViewStates.Gone;
+                if(diff.Lines.Count>0)RenderCodeDiff(content,diff.Lines);
+                else {var empty=Box(content);empty.AddView(Heading("متن تغییرات در دسترس نیست",14));empty.AddView(Text("در این حالت محتوای فایل حدس زده نمی‌شود.",12,true));}
+            }
+            catch(global::System.OperationCanceledException)when(request.IsCancellationRequested){}
+            catch(DirectGitHubAuthenticationException){if(dialog.IsShowing){status.Text="توکن اتصال نامعتبر یا منقضی شده است.";progress.Visibility=ViewStates.Gone;}_sessionCache.Clear();await RefreshAccountLocalAsync(life);}
+            catch(HttpRequestException){if(dialog.IsShowing){status.Text="دریافت تغییرات از GitHub ممکن نشد. دسترسی مخزن یا ارتباط اینترنت را بررسی کنید.";progress.Visibility=ViewStates.Gone;}}
+            catch(Exception){if(dialog.IsShowing){status.Text="پاسخ تغییرات قابل نمایش نبود. دوباره تلاش کنید.";progress.Visibility=ViewStates.Gone;}}
+            finally{active=null;}
+        },false);
+    }
+
+    private void RenderCodeDiff(LinearLayout parent,IReadOnlyList<DirectDiffLine> lines)
+    {
+        var vertical=new ScrollView(this){FillViewport=true};var horizontal=new HorizontalScrollView(this){FillViewport=true};vertical.AddView(horizontal);parent.AddView(vertical,new LinearLayout.LayoutParams(-1,-1));
+        var code=new TextView(this){TextSize=11.5f,Typeface=global::Android.Graphics.Typeface.Monospace,TextDirection=TextDirection.Ltr,Gravity=GravityFlags.Left|GravityFlags.Top};
+        code.SetTextColor(Ink);code.SetBackgroundColor(Card);code.SetPadding(Dp(7),Dp(5),Dp(8),Dp(5));code.SetSingleLine(false);code.SetHorizontallyScrolling(true);code.SetTextIsSelectable(true);code.SetLineSpacing(Dp(2),1f);
+        var builder=new SpannableStringBuilder();int offset=0;
+        var width=Math.Clamp(lines.Select(l=>Math.Max(l.OldLine??0,l.NewLine??0)).DefaultIfEmpty(0).Max().ToString(global::System.Globalization.CultureInfo.InvariantCulture).Length,3,10);
+        string Num(int? n)=>n?.ToString(global::System.Globalization.CultureInfo.InvariantCulture).PadLeft(width)??new string(' ',width);
+        foreach(var line in lines)
+        {
+            var gutter=Num(line.OldLine)+" "+Num(line.NewLine)+"  ";
+            var text=gutter+line.Text+"\n";
+            var start=offset;builder.Append(text);offset+=text.Length;
+            var (color,fill)=line.Kind switch{
+                DirectDiffLineKind.Added=>(Color.ParseColor(_dark?"#A1F0B6":"#155B30"),Color.ParseColor(_dark?"#18382B":"#E3F7E8")),
+                DirectDiffLineKind.Deleted=>(Color.ParseColor(_dark?"#FFB8BD":"#982B37"),Color.ParseColor(_dark?"#402B32":"#FCE8E9")),
+                DirectDiffLineKind.Hunk=>(Blue,Surface),
+                DirectDiffLineKind.Metadata=>(Muted,Card),
+                _=>(Ink,Card)
+            };
+            builder.SetSpan(new global::Android.Text.Style.ForegroundColorSpan(color),start,offset-1,SpanTypes.ExclusiveExclusive);
+            if(line.Kind is DirectDiffLineKind.Added or DirectDiffLineKind.Deleted or DirectDiffLineKind.Hunk)
+                builder.SetSpan(new global::Android.Text.Style.BackgroundColorSpan(fill),start,offset-1,SpanTypes.ExclusiveExclusive);
+            builder.SetSpan(new global::Android.Text.Style.ForegroundColorSpan(Muted),start,start+gutter.Length,SpanTypes.ExclusiveExclusive);
+        }
+        code.TextFormatted=builder;horizontal.AddView(code,new FrameLayout.LayoutParams(-2,-2));
+    }
+
+    private static string TlsFailureMessage(RemoteTlsFailureReason? reason)=>reason switch
+    {
+        RemoteTlsFailureReason.CertificateMissing=>"گواهی هاست ارائه نشد یا قابل خواندن نیست؛ از میزبان سرور بخواهید اتصال FTPS را بررسی کند.",
+        RemoteTlsFailureReason.CertificateExpiredOrNotYetValid=>"تاریخ اعتبار گواهی هاست قابل تأیید نیست؛ تاریخ و ساعت گوشی و تاریخ اعتبار گواهی را بررسی کنید.",
+        RemoteTlsFailureReason.CertificateRevoked=>"گواهی هاست باطل شده است؛ اتصال مسدود ماند. سرویس‌دهنده باید گواهی معتبر ارائه کند.",
+        RemoteTlsFailureReason.CertificateChainUntrusted=>"زنجیره گواهی هاست قابل اعتماد نیست؛ از سرویس‌دهنده بخواهید زنجیره معتبر یا کامل را روی FTPS تنظیم کند.",
+        RemoteTlsFailureReason.HostnameMismatch=>"نام هاست با نام روی گواهی TLS مطابقت ندارد؛ آدرس رسمی FTPS اعلام‌شده توسط سرویس‌دهنده را در تنظیمات وارد کنید.",
+        RemoteTlsFailureReason.CertificatePinChanged=>"گواهی فعلی با گواهی ثبت‌شده قبلی متفاوت است؛ اتصال تا بررسی گواهی جدید مسدود است. اثر انگشت جدید را از سرویس‌دهنده تأیید کنید.",
+        RemoteTlsFailureReason.CertificateInvalid=>"گواهی TLS هاست معتبر تشخیص داده نشد؛ سرویس‌دهنده باید خطای گواهی را بررسی کند.",
+        _=>"اتصال امن TLS به هاست برقرار نشد؛ خطای دست‌دهی لزوماً به معنی گواهی نامعتبر نیست. «تست اتصال ذخیره‌شده» را در تنظیمات هاست اجرا کنید."
+    };
     private static string PublicationSummary(DirectPublicationResult result)
     {
         var reason=result.Issue switch
         {
             DirectPublicationIssue.NoEligibleFiles=>"هیچ فایل قابل مقایسه‌ای نیست.",
             DirectPublicationIssue.Timeout=>"زمان انتظار پاسخ هاست تمام شد.",
-            DirectPublicationIssue.Certificate=>"هویت TLS هاست تأیید نشد.",
+            DirectPublicationIssue.Certificate=>TlsFailureMessage(result.TlsFailureReason),
             DirectPublicationIssue.Access=>"اجازه خواندن فایل از هاست داده نشد.",
             DirectPublicationIssue.Unverifiable=>"نوع یا مسیر فایل از پاسخ هاست قابل تأیید نبود.",
             DirectPublicationIssue.ReadFailed=>"خواندن فایل از هاست ناموفق بود.",

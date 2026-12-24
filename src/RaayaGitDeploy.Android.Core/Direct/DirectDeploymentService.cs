@@ -10,7 +10,8 @@ public sealed record DirectDeploymentPreview(string Repository, string Branch, s
 public enum DirectPublicationState { Unknown, Published, Partial, NotPublished }
 public enum DirectPublicationIssue { None, NoEligibleFiles, Unverifiable, Timeout, Certificate, Access, ReadFailed, TransferIncomplete }
 public sealed record DirectPublicationResult(DirectPublicationState State,int Matched,int Different,int Skipped,int Uncertain,
-    string TargetFingerprint,DateTimeOffset CheckedAt,DirectPublicationIssue Issue=DirectPublicationIssue.None);
+    string TargetFingerprint,DateTimeOffset CheckedAt,DirectPublicationIssue Issue=DirectPublicationIssue.None,
+    RemoteTlsFailureReason? TlsFailureReason=null);
 
 /// <summary>Staged, explicitly reviewed uploads from immutable GitHub objects. Deletion is intentionally unsupported.</summary>
 public sealed class DirectDeploymentService(IDirectGitSource git, IServerProfileStore profiles, IRemoteTransport transport,
@@ -142,6 +143,7 @@ public sealed class DirectDeploymentService(IDirectGitSource git, IServerProfile
         var eligible = preview.Rows.Where(r=>r.SkipReason is null).ToArray();
         int matched=0,different=0,uncertain=0,skipped=preview.Rows.Count-eligible.Length;
         var issue=eligible.Length==0?DirectPublicationIssue.NoEligibleFiles:DirectPublicationIssue.None;
+        RemoteTlsFailureReason? tlsFailureReason=null;
         if (transport is not IRemoteBlobReader reader)
             return new(DirectPublicationState.Unknown,0,0,skipped,eligible.Length,preview.TargetFingerprint,DateTimeOffset.UtcNow,DirectPublicationIssue.Unverifiable);
         foreach (var row in eligible)
@@ -160,17 +162,22 @@ public sealed class DirectDeploymentService(IDirectGitSource git, IServerProfile
             } catch (OperationCanceledException) when(ct.IsCancellationRequested) { throw; }
               catch (Exception ex) {
                 uncertain++;
-                if(issue==DirectPublicationIssue.None)issue=ex switch {
+                if(issue==DirectPublicationIssue.None) {
+                    issue=ex switch {
                     TimeoutException or OperationCanceledException=>DirectPublicationIssue.Timeout,
+                    IRemoteTlsFailure=>DirectPublicationIssue.Certificate,
                     System.Security.Authentication.AuthenticationException=>DirectPublicationIssue.Certificate,
                     UnauthorizedAccessException=>DirectPublicationIssue.Access,
                     _=>DirectPublicationIssue.ReadFailed
-                };
+                    };
+                    if(issue==DirectPublicationIssue.Certificate)
+                        tlsFailureReason=ex is IRemoteTlsFailure failure?failure.Reason:RemoteTlsFailureReason.HandshakeUnknown;
+                }
               }
             progress?.Report((matched+different+uncertain,eligible.Length));
         }
         await ExactProfileAsync(preview,ct).ConfigureAwait(false);
-        return new(StateFor(matched,different,uncertain),matched,different,skipped,uncertain,preview.TargetFingerprint,DateTimeOffset.UtcNow,issue);
+        return new(StateFor(matched,different,uncertain),matched,different,skipped,uncertain,preview.TargetFingerprint,DateTimeOffset.UtcNow,issue,tlsFailureReason);
     }
 
     private static DirectPublicationState StateFor(int matched,int different,int uncertain) =>
