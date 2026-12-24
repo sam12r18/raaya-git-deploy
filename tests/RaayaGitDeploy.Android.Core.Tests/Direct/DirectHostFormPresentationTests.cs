@@ -1,0 +1,49 @@
+using RaayaGitDeploy.Android.Core.Direct;
+
+namespace RaayaGitDeploy.Android.Core.Tests.Direct;
+
+public sealed class DirectHostFormPresentationTests
+{
+    [Theory]
+    [InlineData("  sample pass  ")]
+    [InlineData("user@example.test")]
+    public void Paste_preserves_exact_single_line_text(string value)
+    {
+        Assert.True(DirectHostFormPresentation.CanPaste(value));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("  ")]
+    [InlineData("sample\nsecret")]
+    [InlineData("sample\tsecret")]
+    public void Paste_rejects_empty_or_control_characters(string? value)
+    {
+        Assert.False(DirectHostFormPresentation.CanPaste(value));
+    }
+
+    [Fact]
+    public void Mapping_requires_absolute_remote_directory_without_silently_rewriting_destination()
+    {
+        Assert.Contains("/", DirectHostFormPresentation.MappingError(". => core", "/"));
+        Assert.Null(DirectHostFormPresentation.MappingError(". => /core", "/"));
+    }
+
+    [Theory]
+    [InlineData("app => /elsewhere", "/core")]
+    [InlineData("app => /core\napp => /core/other", "/")]
+    [InlineData("../app => /core", "/")]
+    [InlineData("app -> /core", "/")]
+    [InlineData("app => /core/../escape", "/")]
+    public void Mapping_rejects_unsafe_or_invalid_draft(string rules, string root)
+    {
+        Assert.NotNull(DirectHostFormPresentation.MappingError(rules, root));
+    }
+
+    [Fact]
+    public void More_specific_mapping_stays_valid_alongside_repository_root()
+    {
+        Assert.Null(DirectHostFormPresentation.MappingError(". => /core\npublic => /public_html", "/"));
+    }
+}

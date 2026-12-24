@@ -111,7 +111,7 @@ public sealed class DirectProjectsActivity:Activity
     }
     private TextView Text(string text,float size=13,bool muted=false)
     {
-        var v=new TextView(this){Text=text,TextSize=size,Typeface=Font(),Gravity=GravityFlags.Start|GravityFlags.CenterVertical};v.SetTextColor(muted?Muted:Ink);
+        var v=new TextView(this){Text=text,TextSize=size,Typeface=Font(),TextDirection=TextDirection.Rtl,TextAlignment=TextAlignment.Gravity,Gravity=GravityFlags.Right|GravityFlags.CenterVertical};v.SetTextColor(muted?Muted:Ink);
         v.SetPadding(Dp(2),Dp(2),Dp(2),Dp(2));return v;
     }
     private global::Android.Graphics.Drawables.GradientDrawable Shape(Color fill,int radius=14)
@@ -124,7 +124,7 @@ public sealed class DirectProjectsActivity:Activity
     }
     private TextView Ltr(string text,float size=11,bool muted=true)
     {
-        var label=Text(text,size,muted);label.TextDirection=TextDirection.Ltr;label.Gravity=GravityFlags.Left;return label;
+        var label=Text(text,size,muted);label.TextDirection=TextDirection.Ltr;label.TextAlignment=TextAlignment.Gravity;label.Gravity=GravityFlags.Left;return label;
     }
     private global::Android.Graphics.Drawables.GradientDrawable Bordered(Color fill,int radius=14,Color? stroke=null)
     {
@@ -188,7 +188,7 @@ public sealed class DirectProjectsActivity:Activity
     {
         if(_life.IsCancellationRequested)return;
         _root=Column();_root.SetFitsSystemWindows(true);_root.SetBackgroundColor(Bg);_header=Row();_header.SetBackgroundColor(Card);
-        _header.SetPadding(Dp(13),Dp(6),Dp(13),Dp(6));_root.AddView(_header,new LinearLayout.LayoutParams(-1,Dp(62)));
+        _header.SetPadding(Dp(13),Dp(5),Dp(13),Dp(5));_root.AddView(_header,new LinearLayout.LayoutParams(-1,Dp(56)));
         if(_page!="home")
         {
             var back=IconButton(Resource.Drawable.ui_back,"بازگشت",Back);_header.AddView(back,new LinearLayout.LayoutParams(Dp(44),Dp(44)));
@@ -199,10 +199,10 @@ public sealed class DirectProjectsActivity:Activity
             brand.ContentDescription="رایا گیت دیپلوی";
             _header.AddView(brand,new LinearLayout.LayoutParams(Dp(38),Dp(38)));
         }
-        var brandText=Column();brandText.SetPadding(Dp(9),0,Dp(9),0);
+        var brandText=Column();brandText.SetPadding(Dp(9),0,Dp(9),0);brandText.SetGravity(GravityFlags.Right);
         brandText.AddView(Heading(_page switch{"home"=>"رایا گیت دیپلوی","settings"=>"تنظیمات پروژه","account"=>"حساب GitHub","history"=>"تاریخچه انتقال‌ها",_=>_project?.Name??"پروژه"},15));
         var subtitle=_page switch{"home"=>"Git → Host","settings"=>_project?.Name??"پروژه جدید","account"=>"مدیریت اتصال مشترک","history"=>_project?.Name??"همه پروژه‌ها",_=>_project?.Repository??""};
-        brandText.AddView(Text(subtitle,10,true));_header.AddView(brandText,new LinearLayout.LayoutParams(0,-2,1));
+        brandText.AddView(Text(subtitle,10,true),new LinearLayout.LayoutParams(-1,-2));_header.AddView(brandText,new LinearLayout.LayoutParams(0,-2,1));
         var menu=IconButton(Resource.Drawable.ui_menu,"منو",Menu);_header.AddView(menu,new LinearLayout.LayoutParams(Dp(44),Dp(44)));
         var headerLine=new View(this);headerLine.SetBackgroundColor(Line);_root.AddView(headerLine,new LinearLayout.LayoutParams(-1,Dp(1)));
         _progress=new ProgressBar(this,null,global::Android.Resource.Attribute.ProgressBarStyleHorizontal){Max=100,Indeterminate=true,Visibility=ViewStates.Gone};
@@ -226,16 +226,16 @@ public sealed class DirectProjectsActivity:Activity
     {
         if(_busy)return;
         var dialog=new Dialog(this);
-        var sheet=Column();sheet.Background=Bordered(Card,20);sheet.SetPadding(Dp(16),Dp(13),Dp(16),Dp(18));
-        var head=Row();head.AddView(Heading("منو",18),new LinearLayout.LayoutParams(0,-2,1));
+        var sheet=Column();sheet.Background=Bordered(Card,20);sheet.SetPadding(Dp(16),Dp(10),Dp(16),Dp(12));
+        var head=Row();head.AddView(Heading("منو",16),new LinearLayout.LayoutParams(0,-2,1));
         var close=IconButton(Resource.Drawable.ui_close,"بستن منو",()=>dialog.Dismiss());head.AddView(close,new LinearLayout.LayoutParams(Dp(44),Dp(44)));sheet.AddView(head);
         void Item(int icon,string title,Action action)
         {
             var row=Row();row.SetPadding(Dp(8),Dp(4),Dp(8),Dp(4));var graphic=new ImageView(this){Background=Shape(Surface,9)};
             graphic.SetImageResource(icon);graphic.SetColorFilter(Accent);graphic.SetScaleType(ImageView.ScaleType.CenterInside);graphic.SetPadding(Dp(7),Dp(7),Dp(7),Dp(7));
             row.AddView(graphic,new LinearLayout.LayoutParams(Dp(36),Dp(36)));
-            var label=Text(title,14);label.SetPadding(Dp(12),Dp(4),Dp(3),Dp(4));row.AddView(label,new LinearLayout.LayoutParams(0,-2,1));row.AddView(Text("‹",20,true));
-            row.Clickable=true;row.Focusable=true;row.ContentDescription=title;row.Click+=(_,_)=>{dialog.Dismiss();action();};sheet.AddView(row,new LinearLayout.LayoutParams(-1,Dp(50)));var line=new View(this);line.SetBackgroundColor(Line);sheet.AddView(line,new LinearLayout.LayoutParams(-1,Dp(1)));
+            var label=Text(title,14);label.SetPadding(Dp(12),Dp(4),Dp(3),Dp(4));row.AddView(label,new LinearLayout.LayoutParams(0,-2,1));var arrow=new ImageView(this);arrow.SetImageResource(Resource.Drawable.ui_forward);arrow.SetColorFilter(Muted);row.AddView(arrow,new LinearLayout.LayoutParams(Dp(18),Dp(18)));
+            row.Clickable=true;row.Focusable=true;row.ContentDescription=title;row.Click+=(_,_)=>{dialog.Dismiss();action();};sheet.AddView(row,new LinearLayout.LayoutParams(-1,Dp(48)));var line=new View(this);line.SetBackgroundColor(Line);sheet.AddView(line,new LinearLayout.LayoutParams(-1,Dp(1)));
         }
         Item(Resource.Drawable.ui_folder,"پروژه‌ها",()=>Show("home"));
         Item(Resource.Drawable.ui_git,"حساب GitHub",()=>OpenAccount(_page=="account"?_accountReturnPage:_page));
@@ -292,7 +292,7 @@ public sealed class DirectProjectsActivity:Activity
     private void Notice(string text,bool error=false)
     {
         _notice.RemoveAllViews();_notice.Background=Shape(error?Color.ParseColor("#a13a47"):(_dark?Color.ParseColor("#18483d"):Color.ParseColor("#d1f4e7")));
-        var message=Text(text,13); if(error)message.SetTextColor(Color.White);message.SetPadding(Dp(9),Dp(7),Dp(7),Dp(7));
+        var message=Text(text,12); if(error)message.SetTextColor(Color.White);message.SetPadding(Dp(9),Dp(7),Dp(7),Dp(7));
         _notice.AddView(message,new LinearLayout.LayoutParams(0,-2,1));var close=Button("×",()=>_notice.Visibility=ViewStates.Gone);close.ContentDescription="بستن پیام";close.Background=Shape(Color.Transparent,8);close.SetTextColor(error?Color.White:Ink);
         // Dismiss also while a different operation is running.
         close.Click+=(_,_)=>_notice.Visibility=ViewStates.Gone;
@@ -314,14 +314,14 @@ public sealed class DirectProjectsActivity:Activity
     private void OpenAccount(string returnPage){_accountReturnPage=returnPage;_page="account";Render();}
     private void AccountSettings()
     {
-        _body.AddView(Heading("حساب GitHub",21));
-        _body.AddView(Text("یک‌بار اتصال، برای همه پروژه‌ها",12,true));
+        _body.AddView(Heading("اتصال مشترک",19));
+        _body.AddView(Text("یک حساب برای همه پروژه‌ها",12,true));
         var status=Box(_body);
         var head=Row();head.AddView(Heading(_account?.Login??"اتصال تنظیم نشده",16),new LinearLayout.LayoutParams(0,-2,1));
         head.AddView(Tag(_accountConnected?"حساب ذخیره‌شده":"نیاز به اتصال",_accountConnected?Accent:Muted,Surface));status.AddView(head);
         status.AddView(Text("توکن در حافظه رمزگذاری‌شده گوشی می‌ماند و در تنظیمات پروژه تکرار نمی‌شود.",12,true));
         var card=Box(_body);card.AddView(Heading(_accountConnected?"تغییر توکن":"اتصال حساب",15));
-        var token=Field(card,"توکن شخصی GitHub (PAT)",secret:true);token.Hint="github_pat_…";
+        var token=Field(card,"توکن شخصی GitHub (PAT)",secret:true,paste:true);token.Hint="github_pat_…";
         AddButton(card,"↗  ساخت توکن در GitHub",()=>{
             try{StartActivity(new Intent(Intent.ActionView,global::Android.Net.Uri.Parse("https://github.com/settings/personal-access-tokens/new?name=Raaya+Git+Deploy&contents=read")));}
             catch(ActivityNotFoundException){Notice("مرورگری برای بازکردن لینک در دستگاه پیدا نشد.",true);}
@@ -349,8 +349,10 @@ public sealed class DirectProjectsActivity:Activity
         _body.AddView(Heading("پروژه‌های من",22));
         _body.AddView(Text("مخزن را انتخاب کنید و تغییرات را سریع منتشر کنید.",12,true));
         var accountCard=Box(_body);var accountRow=Row();accountCard.AddView(accountRow);
-        var accountLabel=Column();accountLabel.AddView(Heading("حساب GitHub",13));accountLabel.AddView(Text(_accountConnected?_account!.Login:"یک‌بار حساب خود را وصل کنید",11,true));accountRow.AddView(accountLabel,new LinearLayout.LayoutParams(0,-2,1));
-        accountRow.AddView(Button(_accountConnected?"مدیریت":"اتصال",()=>OpenAccount("home")),new LinearLayout.LayoutParams(Dp(90),Dp(44)));
+        var icon=new ImageView(this){Background=Shape(Surface,10)};icon.SetImageResource(Resource.Drawable.ui_git);icon.SetColorFilter(Accent);icon.SetPadding(Dp(7),Dp(7),Dp(7),Dp(7));accountRow.AddView(icon,new LinearLayout.LayoutParams(Dp(36),Dp(36)));
+        var accountLabel=Column();accountLabel.SetPadding(Dp(8),0,Dp(8),0);accountLabel.AddView(Heading("حساب GitHub",13));
+        var login=Text(_accountConnected?_account!.Login:"یک‌بار حساب خود را وصل کنید",11,true);login.TextDirection=_accountConnected?TextDirection.Ltr:TextDirection.Rtl;login.Gravity=GravityFlags.Right;accountLabel.AddView(login,new LinearLayout.LayoutParams(-1,-2));accountRow.AddView(accountLabel,new LinearLayout.LayoutParams(0,-2,1));
+        accountRow.AddView(Button(_accountConnected?"مدیریت":"اتصال",()=>OpenAccount("home")),new LinearLayout.LayoutParams(Dp(72),Dp(44)));
         var list=Column();
         if(_projects.Count>0)
         {
@@ -367,10 +369,10 @@ public sealed class DirectProjectsActivity:Activity
         list.RemoveAllViews();
         if(_projects.Count==0)
         {
-            var empty=Box(list);empty.SetGravity(GravityFlags.Center);empty.SetPadding(Dp(18),Dp(25),Dp(18),Dp(25));
-            var icon=new ImageView(this);icon.SetImageResource(Resource.Drawable.brand_mark);empty.AddView(icon,new LinearLayout.LayoutParams(Dp(58),Dp(58)));
-            var heading=Heading("اولین پروژه خود را اضافه کنید",16);heading.Gravity=GravityFlags.Center;empty.AddView(heading);
-            var lead=Text("مخزن GitHub و مقصد هاست را یک‌بار تنظیم کنید؛ سپس فایل‌ها را با چند لمس منتشر کنید.",12,true);lead.Gravity=GravityFlags.Center;empty.AddView(lead);
+            var empty=Box(list);empty.SetGravity(GravityFlags.Center);empty.SetPadding(Dp(16),Dp(19),Dp(16),Dp(19));
+            var icon=new ImageView(this);icon.SetImageResource(Resource.Drawable.brand_mark);empty.AddView(icon,new LinearLayout.LayoutParams(Dp(48),Dp(48)));
+            var heading=Heading("اولین پروژه خود را اضافه کنید",16);heading.TextAlignment=TextAlignment.Gravity;heading.Gravity=GravityFlags.Center;empty.AddView(heading);
+            var lead=Text("مخزن GitHub و مقصد هاست را یک‌بار تنظیم کنید؛ سپس فایل‌ها را با چند لمس منتشر کنید.",12,true);lead.TextAlignment=TextAlignment.Gravity;lead.Gravity=GravityFlags.Center;empty.AddView(lead);
             return;
         }
         var rows=_projects.Where(p=>p.Name.Contains(query,StringComparison.OrdinalIgnoreCase)||p.Repository.Contains(query,StringComparison.OrdinalIgnoreCase)).ToArray();
@@ -634,16 +636,83 @@ public sealed class DirectProjectsActivity:Activity
         }
     }
 
-    private EditText Field(LinearLayout parent,string label,string value="",bool secret=false,bool multi=false)
+    private void PasteInto(EditText field)
     {
-        var caption=Text(label,12,true);caption.SetPadding(Dp(2),Dp(8),Dp(2),Dp(4));parent.AddView(caption);
+        // Read plain clipboard text only in response to this user's explicit tap.
+        // Never coerce URIs, read the clipboard in the background, or show its value in messages.
+        try
+        {
+            var clipboard=GetSystemService(ClipboardService) as global::Android.Content.ClipboardManager;
+            var clip=clipboard?.PrimaryClip;
+            var value=clip is not null&&clip.ItemCount>0?clip.GetItemAt(0)?.Text:null;
+            if(!DirectHostFormPresentation.CanPaste(value)){Notice("متن تک‌خطی معتبری در کلیپ‌بورد نیست.",true);return;}
+            field.Text=value;field.SetSelection(field.Text?.Length??0);
+        }
+        catch(Exception){Notice("خواندن کلیپ‌بورد ممکن نبود.",true);}
+    }
+    private EditText Field(LinearLayout parent,string label,string value="",bool secret=false,bool multi=false,bool paste=false,bool technical=false)
+    {
+        var caption=Text(label,11,true);caption.SetPadding(Dp(2),Dp(7),Dp(2),Dp(3));parent.AddView(caption);
         var field=new EditText(this){Text=value,TextSize=13,SaveEnabled=!secret,Id=View.GenerateViewId()};caption.LabelFor=field.Id;field.SetTextColor(Ink);field.SetHintTextColor(Muted);
-        field.SetPadding(Dp(9),Dp(6),Dp(9),Dp(6));field.Background=Bordered(Bg,9);
-        if(secret){field.InputType=InputTypes.ClassText|InputTypes.TextVariationPassword;field.SetSingleLine(true);}else if(multi){field.InputType=InputTypes.ClassText|InputTypes.TextFlagMultiLine;field.SetMinLines(3);}else field.SetSingleLine(true);
-        if(secret||label.Contains("GitHub")||label.Contains("پورت")||label.Contains("هاست")||label.Contains("شاخه")||label.Contains("نگاشت")||multi)
-        {field.TextDirection=TextDirection.Ltr;field.Gravity=GravityFlags.Left|GravityFlags.CenterVertical;}
+        field.SetPadding(Dp(10),Dp(6),Dp(10),Dp(6));field.Background=Bordered(Bg,9);
+        if(multi){field.InputType=InputTypes.ClassText|InputTypes.TextFlagMultiLine;field.SetMinLines(3);}
+        else field.SetSingleLine(true);
+        if(secret)
+        {
+            // SetSingleLine can replace the transformation; apply password masking LAST.
+            field.InputType=InputTypes.ClassText|InputTypes.TextVariationPassword;
+            field.TransformationMethod=global::Android.Text.Method.PasswordTransformationMethod.Instance;
+        }
+        if(secret||technical||label.Contains("GitHub")||label.Contains("پورت")||label.Contains("هاست")||label.Contains("شاخه")||label.Contains("نگاشت")||multi)
+        {field.TextDirection=TextDirection.Ltr;field.TextAlignment=TextAlignment.Gravity;field.Gravity=GravityFlags.Left|GravityFlags.CenterVertical;}
         field.Typeface=Font();
-        parent.AddView(field,new LinearLayout.LayoutParams(-1,multi?-2:Dp(44)));return field;
+        if(paste)
+        {
+            var row=Row();row.LayoutDirection=global::Android.Views.LayoutDirection.Ltr;
+            row.AddView(field,new LinearLayout.LayoutParams(0,Dp(44),1));
+            var pasteButton=Button("Paste",()=>PasteInto(field));pasteButton.ContentDescription="چسباندن "+label;
+            pasteButton.TextSize=11;pasteButton.SetPadding(Dp(5),Dp(4),Dp(5),Dp(4));
+            var pasteIcon=GetDrawable(Resource.Drawable.ui_paste)?.Mutate();
+            if(pasteIcon is not null){pasteIcon.SetTint(Accent);pasteIcon.SetBounds(0,0,Dp(18),Dp(18));pasteButton.SetCompoundDrawables(pasteIcon,null,null,null);pasteButton.CompoundDrawablePadding=Dp(3);}
+            var lp=new LinearLayout.LayoutParams(Dp(76),Dp(44));lp.LeftMargin=Dp(5);row.AddView(pasteButton,lp);
+            parent.AddView(row,new LinearLayout.LayoutParams(-1,-2));
+        }
+        else parent.AddView(field,new LinearLayout.LayoutParams(-1,multi?-2:Dp(44)));
+        return field;
+    }
+    private void AddMappingDialog(EditText mappings,EditText root)
+    {
+        var dialog=new Dialog(this);
+        var shell=Column();shell.Background=Bordered(Card,18);shell.SetPadding(Dp(16),Dp(13),Dp(16),Dp(13));
+        var head=Row();head.AddView(Heading("افزودن مسیر انتشار",16),new LinearLayout.LayoutParams(0,-2,1));
+        head.AddView(IconButton(Resource.Drawable.ui_close,"بستن پنجره",dialog.Dismiss),new LinearLayout.LayoutParams(Dp(44),Dp(44)));shell.AddView(head);
+        var form=Column();var scroll=new ScrollView(this){FillViewport=false};scroll.AddView(form);
+        shell.AddView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+        form.AddView(Text("پوشه مبدأ داخل مخزن و مقصد مطلق روی هاست.",12,true));
+        var source=Field(form,"پوشه پروژه",technical:true);source.Hint="public";
+        var target=Field(form,"مسیر هاست",technical:true);target.Hint="/public_html";
+        form.AddView(Text("برای کل مخزن از . استفاده کنید. مقصد باید با / شروع شود.",11,true));
+        var error=Text("",12);error.SetTextColor(Color.ParseColor(_dark?"#ffb4bc":"#a1263c"));error.Visibility=ViewStates.Gone;form.AddView(error);
+        var buttons=Row();shell.AddView(buttons);
+        var add=Button("افزودن",()=>{
+            var row=(source.Text??"").Trim()+" => "+(target.Text??"").Trim();
+            var existing=(mappings.Text??"").TrimEnd();
+            var next=existing.Length==0?row:existing+"\n"+row;
+            var issue=DirectHostFormPresentation.MappingError(next,root.Text??"/");
+            if(issue is not null){error.Text=issue;error.Visibility=ViewStates.Visible;return;}
+            mappings.Text=next;dialog.Dismiss();
+        },true);
+        var cancel=Button("انصراف",dialog.Dismiss);
+        foreach(var b in new[]{add,cancel}){var lp=new LinearLayout.LayoutParams(0,Dp(44),1);lp.SetMargins(Dp(3),Dp(7),Dp(3),0);buttons.AddView(b,lp);}
+        dialog.SetContentView(shell);dialog.Show();
+        if(dialog.Window is Window window)
+        {
+            window.SetBackgroundDrawable(new global::Android.Graphics.Drawables.ColorDrawable(Color.Transparent));
+            window.SetSoftInputMode(SoftInput.AdjustResize);
+            var metrics=Resources!.DisplayMetrics!;
+            window.SetLayout(Math.Min(metrics.WidthPixels-Dp(32),Dp(440)),Math.Min(metrics.HeightPixels-Dp(72),Dp(345)));
+            window.SetDimAmount(.5f);
+        }
     }
     private void Settings()
     {
@@ -735,31 +804,30 @@ public sealed class DirectProjectsActivity:Activity
         var name=Field(c,"عنوان سرور",profile?.DisplayName??project.Name);var host=Field(c,"آدرس هاست",profile?.Host??"");
         c.AddView(Text("پروتکل",13,true));string[] protocols=["FTPS","FTP","SFTP / SSH"];
         int selectedProtocol=profile?.Transport switch{ServerTransportKind.Ftp=>1,ServerTransportKind.Sftp=>2,_=>0};
-        Button? protocolButton=null;EditText? port=null;
+        Button? protocolButton=null;EditText? port=null;Action? updateProtocolUi=null;
         protocolButton=Button(protocols[selectedProtocol],()=>DialogBuilder().SetTitle("پروتکل اتصال").SetItems(protocols,(_,e)=>{
-            selectedProtocol=e.Which;protocolButton!.Text=protocols[selectedProtocol];if(port is not null)port.Text=selectedProtocol==2?"22":"21";
+            selectedProtocol=e.Which;protocolButton!.Text=protocols[selectedProtocol];if(port is not null)port.Text=selectedProtocol==2?"22":"21";updateProtocolUi?.Invoke();
         }).Show());
         c.AddView(protocolButton,new LinearLayout.LayoutParams(-1,Dp(44)));
-        port=Field(c,"پورت",(profile?.Port??21).ToString());var user=Field(c,"نام کاربری",profile?.Username??"");
-        var password=Field(c,"رمز عبور / رمز کلید SSH",secret:true);password.Hint="خالی: حفظ رمز ذخیره‌شده در همان حساب";
-        var fingerprint=Field(c,"اثر انگشت SHA256 میزبان SSH (از مدیر سرور)");
+        port=Field(c,"پورت",(profile?.Port??21).ToString());var user=Field(c,"نام کاربری هاست",profile?.Username??"",paste:true,technical:true);
+        var password=Field(c,"رمز عبور / رمز کلید SSH",secret:true,paste:true);password.Hint="خالی: حفظ رمز ذخیره‌شده در همان حساب";
+        var sshFields=Column();c.AddView(sshFields);var fingerprint=Field(sshFields,"اثر انگشت SHA256 میزبان SSH (از مدیر سرور)");
         fingerprint.Hint="SHA256:…";
-        _keyLabel=Text(_pendingKey is null?"کلید خصوصی: انتخاب نشده / قبلی":"کلید انتخاب شد",12,true);c.AddView(_keyLabel);
-        AddButton(c,"انتخاب فایل PPK / OpenSSH",PickKey);
-        var plain=new CheckBox(this){Text="FTP بدون TLS را آگاهانه می‌پذیرم"};plain.SetTextColor(Ink);plain.Typeface=Font();plain.ButtonTintList=global::Android.Content.Res.ColorStateList.ValueOf(Accent);c.AddView(plain);
+        _keyLabel=Text(_pendingKey is null?"کلید خصوصی: انتخاب نشده / قبلی":"کلید انتخاب شد",12,true);sshFields.AddView(_keyLabel);
+        AddButton(sshFields,"انتخاب فایل PPK / OpenSSH",PickKey);
+        var plain=new CheckBox(this){Text="اتصال FTP بدون رمزگذاری را آگاهانه می‌پذیرم"};plain.SetTextColor(Ink);plain.Typeface=Font();plain.ButtonTintList=global::Android.Content.Res.ColorStateList.ValueOf(Accent);c.AddView(plain);
+        updateProtocolUi=()=>{sshFields.Visibility=selectedProtocol==2?ViewStates.Visible:ViewStates.Gone;plain.Visibility=selectedProtocol==1?ViewStates.Visible:ViewStates.Gone;plain.Checked=false;};updateProtocolUi();
         
-        var mappingCard=Box(_body);mappingCard.AddView(Heading("مسیرهای انتشار",15));var root=Field(mappingCard,"ریشه اتصال",profile?.RemoteRoot??"/");
+        var mappingCard=Box(_body);mappingCard.AddView(Heading("مسیرهای انتشار",15));var root=Field(mappingCard,"ریشه اتصال",profile?.RemoteRoot??"/",technical:true);
         var mappings=Field(mappingCard,"نگاشت‌ها؛ هر خط پوشه => مقصد",profile?.PathMappings is null?"":string.Join("\n",profile.PathMappings.Select(m=>$"{m.LocalPrefix} => {m.RemoteDirectory}")),multi:true);
         mappings.Hint="app => /core/app\npublic => /public_html";
-        AddButton(mappingCard,"+ افزودن مسیر",()=>{
-            var form=Column();var source=Field(form,"پوشه پروژه");var target=Field(form,"مسیر هاست");
-            DialogBuilder().SetTitle("نگاشت پوشه").SetView(form).SetPositiveButton("افزودن",(_,_)=>mappings.Text=(mappings.Text??"").TrimEnd()+"\n"+source.Text+" => "+target.Text).SetNegativeButton("انصراف",(_,_)=>{}).Show();
-        });
+        mappingCard.AddView(Text("هر مقصد باید با / شروع شود و در ریشه اتصال قابل دسترس باشد. برای کل مخزن از . استفاده کنید؛ مسیرهای خاص‌تر اولویت دارند.",11,true));
+        AddButton(mappingCard,"+ افزودن مسیر",()=>AddMappingDialog(mappings,root));
         if(profile is not null)AddButton(c,"تست اتصال ذخیره‌شده",()=>_=RunAsync("در حال تست اتصال",async ct=>{await _transport.ListAsync(profile,profile.RemoteRoot,ct);Result("اتصال و دسترسی مسیر تأیید شد.");},false));
         AddButton(_bottom,"ذخیره تنظیمات هاست",()=>_=RunAsync("ذخیره مقصد",async ct=>{
             var transport=selectedProtocol switch{1=>ServerTransportKind.Ftp,2=>ServerTransportKind.Sftp,_=>ServerTransportKind.Ftps};
             if(!int.TryParse(port.Text,out var number))throw new ArgumentException("پورت معتبر نیست.");
-            if(string.IsNullOrWhiteSpace(mappings.Text))throw new ArgumentException("حداقل یک نگاشت مسیر تعریف کنید. برای کل مخزن از . استفاده کنید.");
+            if(DirectHostFormPresentation.MappingError(mappings.Text??"",root.Text??"/") is string issue)throw new ArgumentException(issue);
             var draft=new DirectServerDraft(profile?.Id,name.Text??"",host.Text??"",number,user.Text??"",root.Text??"/",mappings.Text??"",transport);
             var pwd=password.Text;ServerProfile saved;
             if(transport==ServerTransportKind.Sftp)
