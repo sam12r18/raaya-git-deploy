@@ -19,8 +19,12 @@ public sealed class DirectProjectsActivity:Activity
     private readonly CancellationTokenSource _life=new();
     private DirectProjectWorkspace _workspace=null!;
     private DirectGitHubAccountManager _accounts=null!;
-    private DirectGitHubAccount? _account;
-    private bool _accountConnected;
+    private IReadOnlyList<DirectGitHubAccount> _connections=[];
+    private HashSet<long> _connectedIds=[];
+    private bool _accountConnected=>_connectedIds.Count>0;
+    private bool _accountEditing;
+    private long? _editingConnectionId;
+    private long? _settingsConnectionId;
     private string _accountReturnPage="home",_settingsReturnPage="project",_historyReturnPage="home";
     private DirectProject? _historyScope;
     private JsonServerProfileStore _profiles=null!;
@@ -237,7 +241,7 @@ public sealed class DirectProjectsActivity:Activity
         }
         var brandText=Column();brandText.SetPadding(Dp(9),0,Dp(9),0);brandText.SetGravity(GravityFlags.Right);
         brandText.AddView(Heading(_page switch{"home"=>"رایا گیت دیپلوی","settings"=>"تنظیمات پروژه","account"=>"مدیریت اتصال گیت","history"=>"تاریخچه انتقال‌ها",_=>_project?.Name??"پروژه"},15));
-        var subtitle=_page switch{"home"=>"Git → Host","settings"=>_project?.Name??"پروژه جدید","account"=>"مدیریت اتصال مشترک","history"=>_historyScope?.Name??"همه پروژه‌ها",_=>_project?.Repository??""};
+        var subtitle=_page switch{"home"=>"Git → Host","settings"=>_project?.Name??"پروژه جدید","account"=>"حساب‌ها و توکن‌های GitHub","history"=>_historyScope?.Name??"همه پروژه‌ها",_=>_project?.Repository??""};
         brandText.AddView(Text(subtitle,10,true),new LinearLayout.LayoutParams(-1,-2));_header.AddView(brandText,new LinearLayout.LayoutParams(0,-2,1));
         var menu=IconButton(Resource.Drawable.ui_menu,"منو",Menu);_header.AddView(menu,new LinearLayout.LayoutParams(Dp(44),Dp(44)));
         var headerLine=new View(this);headerLine.SetBackgroundColor(Line);_root.AddView(headerLine,new LinearLayout.LayoutParams(-1,Dp(1)));
@@ -259,7 +263,7 @@ public sealed class DirectProjectsActivity:Activity
     private void Back()
     {
         if(_busy)return;
-        if(_page=="account"){if(_accountReturnPage=="history")OpenHistory(_historyScope,_historyReturnPage);else Show(_accountReturnPage);return;}
+        if(_page=="account"){if(_accountEditing){_accountEditing=false;_editingConnectionId=null;Render();return;}if(_accountReturnPage=="history")OpenHistory(_historyScope,_historyReturnPage);else Show(_accountReturnPage);return;}
         if(_page=="history"){var previous=_historyReturnPage;_historyScope=null;Show(previous=="project"&&_project is null?"home":previous);return;}
         if(_pendingKey is not null){Array.Clear(_pendingKey);_pendingKey=null;}
         Show(_page=="settings"&&_project is not null?_settingsReturnPage:"home");
@@ -267,7 +271,7 @@ public sealed class DirectProjectsActivity:Activity
     private void OpenProjectSettings(DirectProject project,string returnPage)
     {
         if(returnPage=="home"){if(_pendingKey is not null){Array.Clear(_pendingKey);_pendingKey=null;}ResetCommitHistory();_files.Clear();_selected.Clear();_checks.Clear();}
-        _project=project;_settingsReturnPage=returnPage;_tab="git";Show("settings");
+        _project=project;_settingsConnectionId=project.GitHubAccountId;_settingsReturnPage=returnPage;_tab="git";Show("settings");
     }
     private void OpenHistory(DirectProject? scope,string returnPage)
     {
@@ -328,14 +332,14 @@ public sealed class DirectProjectsActivity:Activity
     }
     private async Task RunAsync(string caption,Func<CancellationToken,Task> action,bool rerender=true)
     {
-        if(_busy||_life.IsCancellationRequested)return;_busy=true;var wasConnected=_accountConnected;Progress(caption,null);
+        if(_busy||_life.IsCancellationRequested)return;_busy=true;Progress(caption,null);
         string? failure=null;
         try{await action(_life.Token);}
         catch(global::System.OperationCanceledException)when(_life.IsCancellationRequested){return;}
         catch(DirectGitHubAuthenticationException)
         {
             failure="توکن معتبر نیست یا منقضی شده. حساب GitHub را بررسی کنید.";_sessionCache.Clear();_files.Clear();ResetCommitHistory();
-            try{await RefreshAccountLocalAsync(_life.Token);}catch{_accountConnected=false;}
+            try{await RefreshAccountLocalAsync(_life.Token);}catch{_connectedIds.Clear();}
         }
         catch(ArgumentException ex){failure=ex.ParamName switch{
             "name"=>"نام پروژه را وارد کنید (حداکثر ۱۲۰ نویسه).",
@@ -349,7 +353,7 @@ public sealed class DirectProjectsActivity:Activity
             _=>"ارتباط با GitHub یا هاست برقرار نشد."};}
         catch(InvalidOperationException ex){failure=ex.Message;}
         catch(Exception){failure="عملیات انجام نشد. اتصال، دسترسی و تنظیمات پروژه را بررسی کنید.";}
-        finally{_busy=false;if(!_life.IsCancellationRequested){if(rerender&&(failure is null||(_page!="settings"&&(_page!="account"||wasConnected!=_accountConnected))))Render();_progress.Visibility=ViewStates.Gone;_progressCaption.Visibility=ViewStates.Gone;if(failure is not null){_queuedNotice=null;Notice(failure,true);}else if(_queuedNotice is not null){var message=_queuedNotice;_queuedNotice=null;Notice(message,warning:_queuedNoticeWarning);_queuedNoticeWarning=false;}}}
+        finally{_busy=false;if(!_life.IsCancellationRequested){if(rerender&&(failure is null||(_page!="settings"&&(_page!="account"||!_accountEditing))))Render();_progress.Visibility=ViewStates.Gone;_progressCaption.Visibility=ViewStates.Gone;if(failure is not null){_queuedNotice=null;Notice(failure,true);}else if(_queuedNotice is not null){var message=_queuedNotice;_queuedNotice=null;Notice(message,warning:_queuedNoticeWarning);_queuedNoticeWarning=false;}}}
     }
     private string? _queuedNotice;
     private bool _queuedNoticeWarning;
@@ -376,45 +380,84 @@ public sealed class DirectProjectsActivity:Activity
     }
     private async Task RefreshAccountLocalAsync(CancellationToken ct)
     {
-        var previousId=_account?.Id;var previousConnected=_accountConnected;
-        _account=await _accounts.LoadAsync(ct);
-        _accountConnected=_account is not null && await _accounts.HasTokenAsync(_account,ct);
-        if(previousId!=_account?.Id||(previousConnected&&!_accountConnected))_sessionCache.Clear();
+        var next=await _accounts.LoadAllAsync(ct);var connected=new HashSet<long>();
+        foreach(var account in next)if(await _accounts.HasTokenAsync(account,ct))connected.Add(account.Id);
+        if(!_connectedIds.SetEquals(connected))_sessionCache.Clear();
+        _connections=next;_connectedIds=connected;
     }
-    private bool ProjectLinked(DirectProject? project)=>_accountConnected&&project?.IsLinkedTo(_account)==true;
-    private DirectGitHubClient SharedGit()=>_accountConnected&&_account is not null?_accounts.Client(_account):
-        throw new InvalidOperationException("ابتدا در مدیریت حساب GitHub وصل شوید.");
-    private void OpenAccount(string returnPage){_accountReturnPage=returnPage;_page="account";Render();}
+    private DirectGitHubAccount? Connection(long? id)=>id is long key?_connections.FirstOrDefault(x=>x.Id==key):null;
+    private bool Connected(DirectGitHubAccount? account)=>account is not null&&_connectedIds.Contains(account.Id);
+    private bool ProjectLinked(DirectProject? project)=>Connected(Connection(project?.GitHubAccountId));
+    private DirectGitHubClient ConnectionGit(DirectGitHubAccount? account)=>Connected(account)?_accounts.Client(account!):
+        throw new InvalidOperationException("ابتدا اتصال GitHub موردنظر پروژه را برقرار کنید.");
+    private void OpenAccount(string returnPage){_accountReturnPage=returnPage;_accountEditing=false;_editingConnectionId=null;_page="account";Render();}
+    private void EditConnection(long? id){_accountEditing=true;_editingConnectionId=id;Render();}
+
     private void AccountSettings()
     {
-        _body.AddView(Heading("اتصال مشترک",19));
-        _body.AddView(Text("یک حساب برای همه پروژه‌ها",12,true));
-        var status=Box(_body);
-        var head=Row();head.AddView(Heading(_account?.Login??"اتصال تنظیم نشده",16),new LinearLayout.LayoutParams(0,-2,1));
-        head.AddView(Tag(_accountConnected?"حساب ذخیره‌شده":"نیاز به اتصال",_accountConnected?Accent:Muted,Surface));status.AddView(head);
-        status.AddView(Text("توکن در حافظه رمزگذاری‌شده گوشی می‌ماند و در تنظیمات پروژه تکرار نمی‌شود.",12,true));
-        var card=Box(_body);card.AddView(Heading(_accountConnected?"تغییر توکن":"اتصال حساب",15));
+        if(_accountEditing){ConnectionEditor();return;}
+        _body.AddView(Heading("اتصال‌های GitHub",19));
+        _body.AddView(Text("هر اتصال یک توکن مستقل دارد؛ حتی برای سازمان‌های مختلف با نام کاربری یکسان.",12,true));
+        if(_connections.Count==0)
+        {
+            var empty=Box(_body);empty.AddView(Heading("هنوز اتصالی ثبت نشده",15));
+            empty.AddView(Text("توکن GitHub را یک‌بار ذخیره کنید و در تنظیمات هر پروژه همان اتصال را انتخاب کنید.",12,true));
+        }
+        foreach(var account in _connections)
+        {
+            var connected=Connected(account);var group=Box(_body);var head=Row();group.AddView(head);
+            var identity=Column();identity.AddView(Heading(account.DisplayName,16));identity.AddView(Ltr("@"+account.Login,12,true));
+            head.AddView(identity,new LinearLayout.LayoutParams(0,-2,1));
+            head.AddView(Tag(connected?"توکن ذخیره‌شده":"نیاز به اتصال",connected?Accent:Muted,Surface));
+            var usage=_projects.Count(p=>p.GitHubAccountId==account.Id);
+            group.AddView(Text($"{usage} پروژه مرتبط",11,true));Rule(group);
+            var row=Row();group.AddView(row);
+            AddEqualAction(row,Button(connected?"ویرایش توکن":"اتصال مجدد",()=>EditConnection(account.Id)));
+            if(connected)
+            {
+                AddEqualAction(row,Button("بررسی اتصال",()=>_=RunAsync("بررسی "+account.DisplayName,async ct=>{
+                    var verified=await ConnectionGit(account).GetAuthenticatedUserAsync(ct);
+                    if(verified.ActualUserId!=account.ActualUserId)throw new InvalidOperationException("هویت توکن با حساب ذخیره‌شده سازگار نیست.");
+                    Result("اتصال "+account.DisplayName+" تأیید شد.");
+                })));
+                AddButton(group,"قطع اتصال",()=>DialogBuilder().SetTitle("قطع اتصال "+account.DisplayName)
+                    .SetMessage("فقط توکن همین اتصال پاک می‌شود؛ پروژه‌ها، تنظیمات هاست و سایر توکن‌ها باقی می‌مانند. برای ادامه این پروژه‌ها می‌توانید همین اتصال را مجدداً برقرار کنید.")
+                    .SetPositiveButton("قطع اتصال",(_,_)=>_=RunAsync("قطع اتصال",async ct=>{
+                        await _accounts.DisconnectConnectionAsync(account.Id,ct);_sessionCache.Clear();await RefreshAccountLocalAsync(ct);
+                        if(_project?.GitHubAccountId==account.Id){ResetCommitHistory();_selected.Clear();_files.Clear();_checks.Clear();}
+                        Result("اتصال "+account.DisplayName+" قطع شد.");
+                    })).SetNegativeButton("انصراف",(_,_)=>{}).Show());
+            }
+        }
+        var guidance=Box(_body);guidance.AddView(Heading("دسترسی مخزن‌های سازمانی",14));
+        guidance.AddView(Text("برای توکن Fine-grained در GitHub، Resource owner را روی سازمان موردنظر (مثل tak30pay یا ketabno) بگذارید، مخزن‌ها را انتخاب کنید و در صورت نیاز تأیید سازمان را بگیرید. Contents و Metadata فقط خواندنی کافی‌اند.",12,true));
+        AddButton(_bottom,"+ افزودن اتصال GitHub",()=>EditConnection(null),true);
+    }
+    private void ConnectionEditor()
+    {
+        var prior=Connection(_editingConnectionId);
+        _body.AddView(Heading(prior is null?"اتصال جدید":"ویرایش اتصال",19));
+        _body.AddView(Text("عنوان، توکن و مالک دسترسی را مشخص کنید. توکن فقط در حافظه رمزگذاری‌شده گوشی ذخیره می‌شود.",12,true));
+        var card=Box(_body);
+        if(prior is not null)card.AddView(Ltr("@"+prior.Login,13,true));
+        var title=Field(card,"عنوان اتصال *",prior?.DisplayName??"");title.Hint="مثلاً شخصی، تک‌سی یا کتابنو";
         var token=Field(card,"توکن شخصی GitHub (PAT)",secret:true,paste:true);token.Hint="github_pat_…";
         AddButton(card,"↗  ساخت توکن در GitHub",()=>{
             try{StartActivity(new Intent(Intent.ActionView,global::Android.Net.Uri.Parse("https://github.com/settings/personal-access-tokens/new?name=Raaya+Git+Deploy&contents=read")));}
             catch(ActivityNotFoundException){Notice("مرورگری برای بازکردن لینک در دستگاه پیدا نشد.",true);}
         });
-        card.AddView(Text("در GitHub مخزن‌های موردنیاز را انتخاب کنید. Contents و Metadata فقط خواندنی کافی‌اند؛ دسترسی نوشتن لازم نیست.",11,true));
-        AddButton(_bottom,_accountConnected?"ذخیره توکن جدید":"اتصال به GitHub",()=>_=RunAsync("بررسی حساب GitHub",async ct=>{
+        card.AddView(Text("در Resource owner مالک درست را انتخاب کنید. اگر برای چند سازمان توکن دارید، هرکدام را با عنوان مستقل اضافه کنید. دسترسی نوشتن لازم نیست.",12,true));
+        var buttons=Row();_bottom.AddView(buttons);
+        AddEqualAction(buttons,Button(prior is null?"اتصال و ذخیره":"ذخیره توکن",()=>_=RunAsync("تأیید هویت GitHub",async ct=>{
             var value=token.Text?.Trim()??"";if(value.Length==0)throw new InvalidOperationException("توکن GitHub را وارد کنید.");
-            _account=await _accounts.ConnectAsync(value,ct);_sessionCache.Clear();token.Text="";await RefreshAccountLocalAsync(ct);
-            Result("حساب "+_account!.Login+" متصل شد. اکنون مخزن پروژه را انتخاب کنید.");
-            if(_accountReturnPage=="settings"){_tab="git";_page="settings";}
-        }),true);
-        if(_accountConnected)AddButton(card,"بررسی اتصال",()=>_=RunAsync("بررسی حساب GitHub",async ct=>{
-            var verified=await SharedGit().GetAuthenticatedUserAsync(ct);
-            if(verified.Id!=_account?.Id)throw new InvalidOperationException("هویت توکن با حساب ذخیره‌شده سازگار نیست.");
-            Result("اتصال حساب "+verified.Login+" تأیید شد.");
-        }));
-        if(_account is not null)AddButton(card,"قطع اتصال حساب",()=>DialogBuilder().SetTitle("قطع اتصال GitHub")
-            .SetMessage("فقط توکن این حساب از گوشی پاک می‌شود. پروژه‌ها و تنظیمات هاست باقی می‌مانند؛ برای ادامه باید همان حساب را دوباره وصل کنید یا پروژه را به حساب جدید مرتبط کنید.")
-            .SetPositiveButton("قطع اتصال",(_,_)=>_=RunAsync("قطع اتصال",async ct=>{await _accounts.DisconnectAsync(ct);_sessionCache.Clear();await RefreshAccountLocalAsync(ct);ResetCommitHistory();_selected.Clear();_files.Clear();_checks.Clear();Result("اتصال قطع شد.");}))
-            .SetNegativeButton("انصراف",(_,_)=>{}).Show());
+            var saved=prior is null?await _accounts.AddAsync(title.Text??"",value,ct):await _accounts.ReplaceAsync(prior.Id,title.Text??"",value,ct);
+            _sessionCache.Clear();token.Text="";await RefreshAccountLocalAsync(ct);_accountEditing=false;_editingConnectionId=null;
+            if(_project?.GitHubAccountId==saved.Id){ResetCommitHistory();_selected.Clear();_files.Clear();_checks.Clear();}
+            // Newly added connection is only a local draft choice, never silently relinks an existing project.
+            if(_accountReturnPage=="settings"&&(_project is null||!ProjectLinked(_project)))_settingsConnectionId=saved.Id;
+            Result("اتصال "+saved.DisplayName+" تأیید و ذخیره شد.");
+        }),true));
+        AddEqualAction(buttons,Button("انصراف",()=>{_accountEditing=false;_editingConnectionId=null;Render();}));
     }
 
     private void Home()
@@ -427,7 +470,7 @@ public sealed class DirectProjectsActivity:Activity
             var accountCard=Box(_body);var accountRow=Row();accountCard.AddView(accountRow);
             var icon=new ImageView(this){Background=Shape(Surface,10)};icon.SetImageResource(Resource.Drawable.ui_git);icon.SetColorFilter(Accent);icon.SetPadding(Dp(7),Dp(7),Dp(7),Dp(7));accountRow.AddView(icon,new LinearLayout.LayoutParams(Dp(36),Dp(36)));
             var accountLabel=Column();accountLabel.SetPadding(Dp(8),0,Dp(8),0);accountLabel.AddView(Heading("اتصال GitHub",13));
-            accountLabel.AddView(Text("یک‌بار حساب خود را وصل کنید",11,true));accountRow.AddView(accountLabel,new LinearLayout.LayoutParams(0,-2,1));
+            accountLabel.AddView(Text("اتصال GitHub موردنیاز پروژه را اضافه کنید",11,true));accountRow.AddView(accountLabel,new LinearLayout.LayoutParams(0,-2,1));
             accountRow.AddView(Button("اتصال",()=>OpenAccount("home")),new LinearLayout.LayoutParams(Dp(72),Dp(44)));
         }
         var list=Column();
@@ -439,7 +482,7 @@ public sealed class DirectProjectsActivity:Activity
             search.TextChanged+=(_,_)=>RenderProjects(list,search.Text??"");
         }
         _body.AddView(list);RenderProjects(list,"");
-        AddButton(_bottom,"+  افزودن پروژه",()=>{_project=null;_settingsReturnPage="project";_tab="git";if(_accountConnected)Show("settings");else OpenAccount("settings");},true);
+        AddButton(_bottom,"+  افزودن پروژه",()=>{_project=null;_settingsConnectionId=null;_settingsReturnPage="project";_tab="git";if(_accountConnected)Show("settings");else OpenAccount("settings");},true);
     }
     private void RenderProjects(LinearLayout list,string query)
     {
@@ -471,7 +514,7 @@ public sealed class DirectProjectsActivity:Activity
             c.Clickable=true;c.Focusable=true;c.ContentDescription=project.Name+"، ورود به پروژه";c.Click+=(_,_)=>{if(!_busy)Open(project);};
         }
     }
-    private DirectGitHubClient Git()=>ProjectLinked(_project)?SharedGit():throw new InvalidOperationException("این پروژه را از تنظیمات به حساب GitHub متصل کنید.");
+    private DirectGitHubClient Git()=>ConnectionGit(Connection(_project?.GitHubAccountId));
     private DirectDeploymentService Deploy()=>new(Git(),_profiles,_transport,_history,Path.Combine(CachePath,"direct-deploy-stage"),_project?.ExcludedPaths,_project?.Id);
     private void Open(DirectProject project)
     {
@@ -488,9 +531,10 @@ public sealed class DirectProjectsActivity:Activity
         var p=_project!;var host=_servers.FirstOrDefault(x=>x.Id==p.ProfileId);
         var context=Box(_body);
         if(!ProjectLinked(p)){
-            context.AddView(Text("این پروژه هنوز به حساب فعال GitHub متصل نیست.",12,true));
+            context.AddView(Text("اتصال GitHub این پروژه در دسترس نیست؛ اتصال را از تنظیمات بررسی کنید.",12,true));
             AddButton(context,"اتصال پروژه",()=>OpenProjectSettings(p,"project"));
         }
+        if(Connection(p.GitHubAccountId) is DirectGitHubAccount connection)context.AddView(Text("اتصال گیت: "+connection.DisplayName,11,true));
         var gitContext=Row();gitContext.AddView(Tag(p.Branch,Blue,Surface));gitContext.AddView(Ltr($"HEAD {Short(p.PulledHead)}"),new LinearLayout.LayoutParams(0,-2,1));context.AddView(gitContext);
         Rule(context);
         var projectActions=Row();
@@ -926,50 +970,97 @@ public sealed class DirectProjectsActivity:Activity
         Tab("هاست و مسیرها","host",()=>{if(_project is null){Notice("ابتدا اطلاعات پروژه را ذخیره کنید.",true);return;}if(_tab!="host"){_tab="host";Render();}});
         if(_tab=="host"&&_project is not null)HostSettings();else GitSettings();
     }
-    private void ChooseRepository(EditText name,EditText repository,EditText branch)
+    private void ChooseRepository(DirectGitHubAccount account,EditText name,EditText repository,EditText branch)
     {
         _=RunAsync("خواندن مخزن‌های مجاز",async ct=>{
-            var repos=await SharedGit().GetRepositoriesAsync(ct);
-            var view=Column();view.SetPadding(Dp(12),Dp(5),Dp(12),Dp(10));
-            var search=Field(view,"جستجوی مخزن GitHub");search.Hint="owner/repo";
-            var scroll=new ScrollView(this);var rows=Column();scroll.AddView(rows);view.AddView(scroll,new LinearLayout.LayoutParams(-1,Dp(300)));
-            var dialog=DialogBuilder().SetTitle("انتخاب مخزن").SetView(view).SetNegativeButton("انصراف",(_,_)=>{}).Create();
+            var client=ConnectionGit(account);
+            DirectGitHubRepositoryCatalog catalog;
+            bool listUnavailable=false;
+            try{catalog=await client.GetRepositoryCatalogAsync(ct);}
+            catch(HttpRequestException){catalog=new([],false);listUnavailable=true;}
+            var dialog=new Dialog(this);
+            var shell=Column();shell.Background=Bordered(Card,18);shell.SetPadding(Dp(13),Dp(12),Dp(13),Dp(12));
+            var head=Row();head.AddView(Heading("انتخاب مخزن",17),new LinearLayout.LayoutParams(0,-2,1));
+            head.AddView(IconButton(Resource.Drawable.ui_close,"بستن پنجره",dialog.Dismiss),new LinearLayout.LayoutParams(Dp(44),Dp(44)));shell.AddView(head);
+            shell.AddView(Text("اتصال: "+account.DisplayName+" · @"+account.Login,12,true));
+            var search=Field(shell,"جستجوی مخزن GitHub",repository.Text??"",paste:true,technical:true);search.Hint="owner/repo";
+            var status=Text("",11,true);shell.AddView(status);
+            var scroll=new ScrollView(this){FillViewport=false};var rows=Column();scroll.AddView(rows);shell.AddView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+            var foot=Row();shell.AddView(foot);
+            DirectGitHubRepository? direct=null;
+            bool IsExact(string q){try{_ = DirectGitHubRepositoryIdentity.Normalize(q);return true;}catch(ArgumentException){return false;}}
+            Button? lookup=null;lookup=Button("بررسی مستقیم",()=>_=RunAsync("بررسی مخزن در GitHub",async token=>{
+                var query=search.Text??"";
+                if(!IsExact(query))return;
+                status.Text="در حال بررسی مستقیم…";
+                try{
+                    var found=await client.TryGetRepositoryAsync(query,token);
+                    if(!dialog.IsShowing||search.Text!=query)return;
+                    direct=found;Filter();
+                    if(found is null)status.Text="مخزن با این توکن پیدا نشد؛ مالک و دسترسی سازمان را بررسی کنید.";
+                    else status.Text="مخزن مستقیماً تأیید شد.";
+                }catch(DirectGitHubAuthenticationException){if(dialog.IsShowing)status.Text="توکن نامعتبر یا منقضی است؛ اتصال را بررسی کنید.";await RefreshAccountLocalAsync(token);}
+                catch(HttpRequestException){if(dialog.IsShowing)status.Text="بررسی مستقیم ممکن نشد؛ دسترسی سازمان یا اتصال اینترنت را بررسی کنید.";}
+            },false),true);
             void Filter()
             {
                 rows.RemoveAllViews();var query=search.Text??"";
-                var matches=repos.Where(r=>r.FullName.Contains(query,StringComparison.OrdinalIgnoreCase)).ToArray();
-                rows.AddView(Text($"{matches.Length} مخزن",12,true));
-                if(matches.Length==0){rows.AddView(Text("مخزنی پیدا نشد.",13,true));return;}
-                foreach(var repo in matches.Take(40))
+                lookup!.Enabled=IsExact(query)&&Connected(account);
+                var matches=catalog.Filter(query).ToList();
+                if(direct is not null&&!matches.Any(r=>r.FullName.Equals(direct.FullName,StringComparison.OrdinalIgnoreCase)))matches.Insert(0,direct);
+                status.Text=listUnavailable?"فهرست GitHub در دسترس نیست؛ نام کامل مخزن را مستقیماً بررسی کنید.":$"{matches.Count} مخزن مجاز"+(catalog.IsComplete?"":" · فهرست محدود است؛ از بررسی مستقیم استفاده کنید.");
+                foreach(var repo in matches.Take(60))
                 {
                     var item=Box(rows);item.AddView(Ltr(repo.FullName,13,false));item.AddView(Text((repo.IsPrivate?"خصوصی":"عمومی")+" • "+repo.DefaultBranch,11,true));
                     item.Clickable=true;item.Focusable=true;item.ContentDescription=repo.FullName;
-                    item.Click+=(_,_)=>{repository.Text=repo.FullName;branch.Text=repo.DefaultBranch;if(string.IsNullOrWhiteSpace(name.Text))name.Text=repo.FullName.Split('/')[1];dialog!.Dismiss();};
+                    item.Click+=(_,_)=>{if(_busy)return;repository.Text=repo.FullName;branch.Text=repo.DefaultBranch;if(string.IsNullOrWhiteSpace(name.Text))name.Text=repo.FullName.Split('/')[1];dialog.Dismiss();};
                 }
-                if(matches.Length>40)rows.AddView(Text("برای دیدن سایر مخزن‌ها جستجو را دقیق‌تر کنید.",12,true));
+                if(matches.Count==0)rows.AddView(Text("مخزن پیدا نشد. برای مخزن سازمانی توکن با Resource owner همان سازمان لازم است. نام کامل owner/repo یا لینک مخزن را وارد کنید و بررسی مستقیم بزنید.",12,true));
+                if(matches.Count>60)rows.AddView(Text("برای دیدن سایر مخزن‌ها نام یا مالک را دقیق‌تر جستجو کنید.",12,true));
             }
-            search.TextChanged+=(_,_)=>Filter();Filter();dialog!.Show();
+            AddEqualAction(foot,lookup!);AddEqualAction(foot,Button("انصراف",dialog.Dismiss));
+            search.TextChanged+=(_,_)=>{direct=null;Filter();};Filter();
+            dialog.SetContentView(shell);dialog.Show();
+            if(dialog.Window is Window window)
+            {
+                window.SetBackgroundDrawable(new global::Android.Graphics.Drawables.ColorDrawable(Color.Transparent));
+                window.SetSoftInputMode(SoftInput.AdjustResize|SoftInput.StateAlwaysHidden);
+                var metrics=Resources!.DisplayMetrics!;
+                window.SetLayout(Math.Min(metrics.WidthPixels-Dp(28),Dp(480)),Math.Min(metrics.HeightPixels-Dp(90),Dp(540)));
+                window.SetDimAmount(.5f);
+            }
         },false);
     }
 
     private void GitSettings()
     {
         var p=_project;
-        var accountCard=Box(_body);var connection=Row();accountCard.AddView(connection);
-        var label=Column();label.AddView(Heading("حساب متصل",14));label.AddView(Text(_accountConnected?_account!.Login:"ابتدا حساب GitHub را متصل کنید.",12,true));connection.AddView(label,new LinearLayout.LayoutParams(0,-2,1));
-        connection.AddView(Button("مدیریت",()=>OpenAccount("settings")),new LinearLayout.LayoutParams(Dp(82),Dp(44)));
-        if(!_accountConnected)return;
-        if(p is not null&&!ProjectLinked(p))accountCard.AddView(Text("با ذخیره این تنظیمات، پروژه به حساب فعال مرتبط می‌شود. توکن قبلی به‌طور خودکار منتقل یا پاک نمی‌شود.",11,true));
+        var available=_connections.Where(Connected).ToArray();
+        var chosen=Connection(_settingsConnectionId??p?.GitHubAccountId);
+        if(!Connected(chosen)&&p is null&&available.Length==1)chosen=available[0];
+        var accountCard=Box(_body);var heading=Row();accountCard.AddView(heading);
+        heading.AddView(Heading("اتصال GitHub پروژه",14),new LinearLayout.LayoutParams(0,-2,1));
+        heading.AddView(Button("مدیریت",()=>OpenAccount("settings")),new LinearLayout.LayoutParams(Dp(80),Dp(44)));
+        if(available.Length==0){accountCard.AddView(Text("ابتدا یک اتصال GitHub ذخیره کنید.",12,true));return;}
+        Button? choose=null;
+        string ChosenLabel()=>chosen is null?"انتخاب اتصال":chosen.DisplayName+" · @"+chosen.Login+(Connected(chosen)?"":" (قطع اتصال)");
+        choose=Button(ChosenLabel(),()=>DialogBuilder().SetTitle("انتخاب اتصال GitHub")
+            .SetItems(available.Select(a=>a.DisplayName+" · @"+a.Login).ToArray(),(_,e)=>{
+                chosen=available[e.Which];_settingsConnectionId=chosen.Id;choose!.Text=ChosenLabel();
+            }).SetNegativeButton("انصراف",(_,_)=>{}).Show());
+        accountCard.AddView(choose,new LinearLayout.LayoutParams(-1,Dp(48)));
+        accountCard.AddView(Text("انتخاب این اتصال فقط پس از ذخیره و تأیید دسترسی مخزن، روی همین پروژه اعمال می‌شود.",11,true));
+        DirectGitHubAccount RequireConnection()=>Connected(chosen)?chosen!:throw new InvalidOperationException("اتصال GitHub این پروژه را انتخاب کنید.");
         var c=Box(_body);c.AddView(Heading("مشخصات پروژه",15));
         var name=Field(c,"نام پروژه *",p?.Name??"");name.Hint="مثلاً بهار ادب";
         var repo=Field(c,"مخزن GitHub *",p?.Repository??"",paste:true,technical:true);repo.Hint="owner/repo";
         repo.FocusChange+=(_,e)=>{if(!e.HasFocus&&repo.Text is string input&&!string.IsNullOrWhiteSpace(input))try{repo.Text=DirectGitHubRepositoryIdentity.Normalize(input);}catch(ArgumentException){}};
         var branch=Field(c,"شاخه پیش‌فرض *",p?.Branch??"main");
         var pickers=Row();c.AddView(pickers);
-        var repoButton=Button("انتخاب مخزن",()=>ChooseRepository(name,repo,branch));
+        var repoButton=Button("انتخاب مخزن",()=>{if(!Connected(chosen)){Notice("ابتدا اتصال GitHub پروژه را انتخاب کنید.",true);return;}ChooseRepository(RequireConnection(),name,repo,branch);});
         var branchButton=Button("انتخاب شاخه",()=>_=RunAsync("خواندن شاخه‌ها",async ct=>{
             var canonical=DirectGitHubRepositoryIdentity.Normalize(repo.Text??"");
-            var list=await SharedGit().GetBranchesAsync(canonical,ct);
+            var list=await ConnectionGit(RequireConnection()).GetBranchesAsync(canonical,ct);
             if(list.Count==0)throw new InvalidOperationException("شاخه‌ای در مخزن پیدا نشد.");
             var names=list.Select(b=>b.Name).ToArray();
             DialogBuilder().SetTitle("انتخاب شاخه").SetItems(names,(_,e)=>branch.Text=names[e.Which]).SetNegativeButton("انصراف",(_,_)=>{}).Show();
@@ -993,17 +1084,17 @@ public sealed class DirectProjectsActivity:Activity
         options.AddView(Text("مسیرهای مستثنا منتقل نمی‌شوند؛ در وضعیت انتشار هم محاسبه نمی‌شوند.",11,true));
         options.AddView(Text("فایل‌های .env و .git همیشه محافظت می‌شوند.",11,true));
         AddButton(_bottom,"ذخیره پروژه",()=>_=RunAsync("بررسی مخزن و ذخیره پروژه",async ct=>{
-            var account=_account??throw new InvalidOperationException("ابتدا حساب GitHub را متصل کنید.");
+            var account=RequireConnection();
             var repository=DirectGitHubRepositoryIdentity.Normalize(repo.Text??"");var selectedBranch=(branch.Text??"").Trim();
             var initial=p is null?DirectProject.Create(name.Text??"",repository,selectedBranch,"unconfigured",account.Login):(p with{Name=(name.Text??"").Trim()});
             var next=initial.LinkGitHub(account,repository,selectedBranch);
             next=(next with{PreviewBeforeUpload=preview.Checked}).WithExcludedPaths((exclusions.Text??"").Split('\n',StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries));
-            var client=SharedGit();var actual=await client.GetRepositoryAsync(repository,ct);
+            var client=ConnectionGit(account);var actual=await client.GetRepositoryAsync(repository,ct);
             var branches=await client.GetBranchesAsync(actual.FullName,ct);
             if(!branches.Any(b=>StringComparer.Ordinal.Equals(b.Name,selectedBranch)))throw new InvalidOperationException("شاخه انتخاب‌شده در مخزن پیدا نشد.");
             next=next.LinkGitHub(account,actual.FullName,selectedBranch);
-            await _workspace.SaveAsync(next,ct);_project=next;await ReloadAsync(ct);ResetCommitHistory();_selected.Clear();_files.Clear();_checks.Clear();_tab="host";
-            Result("پروژه به حساب GitHub متصل شد؛ مقصد هاست را بررسی کنید.");
+            await _workspace.SaveAsync(next,ct);_project=next;_settingsConnectionId=account.Id;await ReloadAsync(ct);ResetCommitHistory();_selected.Clear();_files.Clear();_checks.Clear();_tab="host";
+            Result("پروژه به اتصال «"+account.DisplayName+"» متصل شد؛ مقصد هاست را بررسی کنید.");
         }),true);
     }
     private void HostSettings()

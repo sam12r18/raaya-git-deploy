@@ -9,6 +9,21 @@ using RaayaGitDeploy.Android.Core.Security;
 namespace RaayaGitDeploy.Android.Core.Direct;
 
 public sealed record DirectGitHubRepository(string FullName, bool IsPrivate, string DefaultBranch);
+
+/// <summary>Repositories GitHub returned for this credential, not an unrestricted public search.</summary>
+public sealed record DirectGitHubRepositoryCatalog(IReadOnlyList<DirectGitHubRepository> Repositories, bool IsComplete)
+{
+    public IReadOnlyList<DirectGitHubRepository> Filter(string? query)
+    {
+        var term=(query??"").Trim();
+        if(term.Length==0)return Repositories;
+        // Exact pasted identifiers and URLs use the same safe normalization as explicit lookup.
+        // Partial names are local text filters only; they never become an API path or broad search.
+        try{term=DirectGitHubRepositoryIdentity.Normalize(term);}catch(ArgumentException){}
+        return Repositories.Where(repo=>repo.FullName.Contains(term,StringComparison.OrdinalIgnoreCase)).ToArray();
+    }
+}
+
 public sealed record DirectGitHubBranch(string Name, string HeadSha);
 public sealed record DirectGitHubCommit(string Sha, string Subject, string Author, DateTimeOffset? AuthoredAt);
 public sealed record DirectGitHubFile(string Path, string Status, string? PreviousPath, int Additions, int Deletions, string? Patch, string? BlobSha = null);
@@ -42,6 +57,54 @@ public sealed class DirectGitHubClient(HttpClient http, IAccessTokenStore tokens
     public Task<IReadOnlyList<DirectGitHubRepository>> GetRepositoriesAsync(CancellationToken ct) =>
         ReadPagesAsync("user/repos", "&sort=updated", item => new DirectGitHubRepository(
             RequiredString(item, "full_name"), item.GetProperty("private").GetBoolean(), RequiredString(item, "default_branch")), ct);
+
+    /// <summary>
+    /// Enumerate the repositories visible to this token, including organization membership and
+    /// collaborator access. A bounded/unstable catalog is returned explicitly as incomplete,
+    /// so callers can still select visible entries or look up an exact missing repository.
+    /// </summary>
+    public async Task<DirectGitHubRepositoryCatalog> GetRepositoryCatalogAsync(CancellationToken ct)
+    {
+        var rows=new List<DirectGitHubRepository>();
+        var seen=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var duplicate=false;
+        for(var page=1;page<=MaxListPages;page++)
+        {
+            bool? hasNext=null;
+            // A stable alphabetical order reduces page movement when a repository is updated.
+            using var document=await GetAsync($"user/repos?per_page={PageSize}&page={page}&sort=full_name&direction=asc&visibility=all&affiliation=owner,collaborator,organization_member",
+                ct,response=>{
+                    if(response.Headers.TryGetValues("Link",out var values))
+                        hasNext=values.Any(value=>Regex.IsMatch(value,@"(?:^|;)\s*rel\s*=\s*""?next(?:["";,\s]|$)",RegexOptions.IgnoreCase));
+                }).ConfigureAwait(false);
+            var result=document.RootElement;
+            if(result.GetArrayLength()>PageSize)
+                throw new InvalidOperationException("GitHub returned an inconsistent repository page.");
+            foreach(var item in result.EnumerateArray())
+            {
+                var repository=new DirectGitHubRepository(RequiredString(item,"full_name"),item.GetProperty("private").GetBoolean(),RequiredString(item,"default_branch"));
+                if(seen.Add(repository.FullName))rows.Add(repository);
+                else duplicate=true;
+            }
+            // Never follow a server-supplied link URL. Only use its continuation signal and
+            // synthesize the next page on the fixed GitHub HTTPS origin. When Link is absent,
+            // a full page is treated conservatively as possibly having more results.
+            if(!(hasNext??(result.GetArrayLength()==PageSize)))
+                return new(rows.ToArray(),!duplicate);
+        }
+        return new(rows.ToArray(),false);
+    }
+
+    /// <summary>
+    /// Verify an explicitly named GitHub repository even if it is absent from the catalog.
+    /// Only 404 is "not found or not accessible"; 401, 403, rate limits and other failures
+    /// must remain distinguishable. Public repositories may be readable even if not listed.
+    /// </summary>
+    public async Task<DirectGitHubRepository?> TryGetRepositoryAsync(string repository,CancellationToken ct)
+    {
+        try{return await GetRepositoryAsync(repository,ct).ConfigureAwait(false);}
+        catch(HttpRequestException error) when(error.StatusCode==HttpStatusCode.NotFound){return null;}
+    }
 
     public Task<IReadOnlyList<DirectGitHubBranch>> GetBranchesAsync(string repository, CancellationToken ct) =>
         ReadPagesAsync(RepoPath(repository) + "/branches", "", item => new DirectGitHubBranch(
@@ -178,7 +241,7 @@ public sealed class DirectGitHubClient(HttpClient http, IAccessTokenStore tokens
         throw new InvalidOperationException("The GitHub list exceeded its safe pagination limit.");
     }
 
-    private async Task<JsonDocument> GetAsync(string relative, CancellationToken ct)
+    private async Task<JsonDocument> GetAsync(string relative, CancellationToken ct, Action<HttpResponseMessage>? inspectHeaders = null)
     {
         var token = await tokens.GetAccessTokenAsync(ct).ConfigureAwait(false);
         if (string.IsNullOrWhiteSpace(token) || token.Length > 8192 || token.Any(char.IsWhiteSpace) || token.Any(char.IsControl))
@@ -198,6 +261,7 @@ public sealed class DirectGitHubClient(HttpClient http, IAccessTokenStore tokens
         }
         // Do not mistake rate limiting or repository-level authorization for expired credentials.
         response.EnsureSuccessStatusCode();
+        inspectHeaders?.Invoke(response);
         await using var stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
         return await JsonDocument.ParseAsync(stream, cancellationToken: ct).ConfigureAwait(false);
     }
