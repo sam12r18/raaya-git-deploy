@@ -42,8 +42,8 @@ public sealed class GitRepositoryService : IGitRepositoryService
         ArgumentException.ThrowIfNullOrWhiteSpace(repositoryPath);
         if (limit is < 1 or > 200) throw new ArgumentOutOfRangeException(nameof(limit), limit, "Commit history limit must be between 1 and 200.");
         var root = await RunRequiredAsync(repositoryPath, ["rev-parse", "--show-toplevel"], cancellationToken);
-        var format = $"%H{CommitFieldSeparator}%s{CommitFieldSeparator}%an{CommitFieldSeparator}%aI{CommitRecordSeparator}";
-        var arguments = new[] { "log", $"--max-count={limit}", $"--format={format}" };
+        var format = $"%H{CommitFieldSeparator}%s{CommitFieldSeparator}%an{CommitFieldSeparator}%aI{CommitFieldSeparator}%P{CommitFieldSeparator}{CommitRecordSeparator}";
+        var arguments = new[] { "log", "--topo-order", $"--max-count={limit}", $"--format={format}" };
         var result = await _runner.RunAsync(root, arguments, cancellationToken);
         if (result.ExitCode != 0) throw new InvalidOperationException(BuildGitFailureMessage(arguments, result));
         return ParseCommitHistory(result.StandardOutput);
@@ -67,8 +67,8 @@ public sealed class GitRepositoryService : IGitRepositoryService
         if (limit is < 1 or > 200) throw new ArgumentOutOfRangeException(nameof(limit));
         var root = await RunRequiredAsync(repositoryPath, ["rev-parse", "--show-toplevel"], cancellationToken);
         var commit = await ResolveCommitAsync(root, reference, cancellationToken);
-        var format = $"%H{CommitFieldSeparator}%s{CommitFieldSeparator}%an{CommitFieldSeparator}%aI{CommitRecordSeparator}";
-        var arguments = new[] { "log", $"--max-count={limit}", $"--format={format}", commit, "--" };
+        var format = $"%H{CommitFieldSeparator}%s{CommitFieldSeparator}%an{CommitFieldSeparator}%aI{CommitFieldSeparator}%P{CommitFieldSeparator}{CommitRecordSeparator}";
+        var arguments = new[] { "log", "--topo-order", $"--max-count={limit}", $"--format={format}", commit, "--" };
         var result = await _runner.RunAsync(root, arguments, cancellationToken);
         if (result.ExitCode != 0) throw new InvalidOperationException(BuildGitFailureMessage(arguments, result));
         return ParseCommitHistory(result.StandardOutput);
@@ -87,8 +87,8 @@ public sealed class GitRepositoryService : IGitRepositoryService
         var root = await RunRequiredAsync(repositoryPath, ["rev-parse", "--show-toplevel"], cancellationToken);
         var baseCommit = await ResolveCommitAsync(root, baseRef, cancellationToken);
         var targetCommit = await ResolveCommitAsync(root, targetRef, cancellationToken);
-        var format = $"%H{CommitFieldSeparator}%s{CommitFieldSeparator}%an{CommitFieldSeparator}%aI{CommitRecordSeparator}";
-        var arguments = new[] { "log", $"--format={format}", $"{baseCommit}..{targetCommit}" };
+        var format = $"%H{CommitFieldSeparator}%s{CommitFieldSeparator}%an{CommitFieldSeparator}%aI{CommitFieldSeparator}%P{CommitFieldSeparator}{CommitRecordSeparator}";
+        var arguments = new[] { "log", "--topo-order", $"--format={format}", $"{baseCommit}..{targetCommit}" };
         var result = await _runner.RunAsync(root, arguments, cancellationToken);
         if (result.ExitCode != 0) throw new InvalidOperationException(BuildGitFailureMessage(arguments, result));
         return ParseCommitHistory(result.StandardOutput);
@@ -313,12 +313,13 @@ public sealed class GitRepositoryService : IGitRepositoryService
         foreach (var record in output.Split(CommitRecordSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
             var fields = record.TrimStart('\r', '\n').Split(CommitFieldSeparator);
-            if (fields.Length != 4) throw new InvalidOperationException("git log returned malformed commit metadata.");
+            if (fields.Length != 6 || fields[5].Length != 0) throw new InvalidOperationException("git log returned malformed commit metadata.");
             if (!DateTimeOffset.TryParse(fields[3].Trim(), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var authorDate)) throw new InvalidOperationException("git log returned an invalid author date.");
             var sha = fields[0];
-            commits.Add(new GitCommitInfo(sha, sha[..Math.Min(8, sha.Length)], fields[1], fields[2], authorDate));
+            commits.Add(new GitCommitInfo(sha, sha[..Math.Min(8, sha.Length)], fields[1], fields[2], authorDate)
+            { ParentShas = fields[4].Split(' ', StringSplitOptions.RemoveEmptyEntries) });
         }
-        return commits;
+        return CommitGraphLayout.Build(commits);
     }
 
     private async Task<string> ResolveCommitAsync(string repositoryRoot, string commitRef, CancellationToken cancellationToken)

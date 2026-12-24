@@ -51,7 +51,16 @@ public sealed partial class RepositoryWorkspacePage
 
     private async void CompareCommitPublication_Click(object sender,RoutedEventArgs args)
     {
-        if(sender is not Button {DataContext:GitCommitInfo commit}||HistorySelectionBusy||_deployClickInProgress||QuickTarget() is not {} target
+        if(sender is Button {DataContext:GitCommitInfo commit})
+            await CheckPublicationsAsync([commit]);
+    }
+
+    private async void CheckSelectedPublication_Click(object sender,RoutedEventArgs args) =>
+        await CheckPublicationsAsync(CommitsList.SelectedItems.OfType<GitCommitInfo>().ToArray());
+
+    private async Task CheckPublicationsAsync(IReadOnlyList<GitCommitInfo> commits)
+    {
+        if(commits.Count==0||HistorySelectionBusy||_deployClickInProgress||QuickTarget() is not {} target
             ||ViewModel.RepositoryPath is not {} root)return;
         try
         {
@@ -59,11 +68,15 @@ public sealed partial class RepositoryWorkspacePage
             var dialog=new ContentDialog
             {
                 XamlRoot=XamlRoot,Title="Check publication?",
-                Content=new TextBlock {Text=$"Compare commit {commit.ShortSha} with {target.DisplayName} on {target.Host}? Files will only be read, not uploaded or changed.",TextWrapping=TextWrapping.Wrap},
+                Content=new TextBlock {Text=$"Compare {commits.Count} selected commit(s) with {target.DisplayName} on {target.Host}? Files will only be read, not uploaded or changed.",TextWrapping=TextWrapping.Wrap},
                 PrimaryButtonText="Yes",CloseButtonText="No",DefaultButton=ContentDialogButton.Close
             };
             if(await dialog.ShowAsync()!=ContentDialogResult.Primary)return;
-            if(_deployClickInProgress||ViewModel.RepositoryPath!=root||!ReferenceEquals(QuickTarget(),target)||!ViewModel.Commits.Contains(commit))return;
+            // Profile objects are reloaded by project/target refresh. Compare identity, not reference.
+            if(_deployClickInProgress||!string.Equals(ViewModel.RepositoryPath,root,StringComparison.OrdinalIgnoreCase)
+                ||QuickTarget() is not {} saved||saved.Id!=target.Id||saved.KeyReference!=target.KeyReference
+                ||ServerTargetIdentity.Fingerprint(saved)!=fingerprint||commits.Any(c=>!ViewModel.Commits.Contains(c)))
+                throw new InvalidOperationException("Project or saved destination changed. Select commits and check again.");
             if(!TryBeginGitMutation("Comparing committed files with the saved host…"))return;
             var comparing=true;
             try
@@ -75,13 +88,15 @@ public sealed partial class RepositoryWorkspacePage
                     QuickOperationProgress.Maximum=Math.Max(1,p.Total);
                     QuickOperationProgress.Value=Math.Min(p.Completed,Math.Max(1,p.Total));
                 });
-                var result=await service.CompareAsync(root,commit.Sha,target,CancellationToken.None,progress);
-                if(ViewModel.RepositoryPath!=root||QuickTarget() is not {} current||ServerTargetIdentity.Fingerprint(current)!=fingerprint)
+                var results=await service.VerifySelectedAsync(root,commits.Select(c=>c.Sha).ToArray(),saved,_projects,CancellationToken.None,progress);
+                if(!string.Equals(ViewModel.RepositoryPath,root,StringComparison.OrdinalIgnoreCase)||QuickTarget() is not {} current||current.Id!=saved.Id||ServerTargetIdentity.Fingerprint(current)!=fingerprint)
                     throw new InvalidOperationException("The project destination changed during comparison.");
-                await _projects.RecordPublicationAsync(root,commit.Sha,result,CancellationToken.None);
-                _currentProject=(await _projects.LoadAsync(CancellationToken.None)).Single(x=>x.RepositoryPath==root);
-                ShowQuickNotice($"Host check: {result.State}. {result.Matched} matched, {result.Different} different, {result.Skipped} skipped, {result.Uncertain} uncertain.",
-                    result.State!=CommitPublicationState.Published);
+                _currentProject=(await _projects.LoadAsync(CancellationToken.None)).Single(x=>string.Equals(x.RepositoryPath,root,StringComparison.OrdinalIgnoreCase));
+                RefreshPublicationBadges();
+                var summary=results.Count==1
+                    ? $"Host check: {results[0].Result.State}. {results[0].Result.Matched} matched, {results[0].Result.Different} different, {results[0].Result.Skipped} skipped, {results[0].Result.Uncertain} uncertain. {results[0].Result.Detail}"
+                    : $"Host check: {results.Count(c=>c.Result.State==CommitPublicationState.Published)} published, {results.Count(c=>c.Result.State==CommitPublicationState.Partial)} partial, {results.Count(c=>c.Result.State==CommitPublicationState.NotPublished)} not published, {results.Count(c=>c.Result.State==CommitPublicationState.Unknown)} unknown. Hover a badge for details.";
+                ShowQuickNotice(summary,results.Any(c=>c.Result.State!=CommitPublicationState.Published));
             }
             finally{comparing=false;EndGitMutation();}
         }

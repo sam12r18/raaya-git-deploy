@@ -129,6 +129,54 @@ public sealed class DesktopCommitPublicationTests
         }finally{Directory.Delete(folder,true);}
     }
 
+    [Fact]
+    public async Task ManualVerificationUpdatesExactSavedTargetAndExplainsUnknown()
+    {
+        var ct=TestContext.Current.CancellationToken;
+        var folder=Path.Combine(Path.GetTempPath(), $"rgd-manual-{Guid.NewGuid():N}");
+        var root=Path.Combine(folder,"repo");Directory.CreateDirectory(root);
+        var runner=new GitProcessRunner();
+        async Task<string> Git(params string[] args)
+        {
+            var result=await runner.RunAsync(root,args,ct);
+            Assert.True(result.ExitCode==0,result.StandardError);return result.StandardOutput.Trim();
+        }
+        try
+        {
+            await Git("init","-b","main");await Git("config","user.name","Test");await Git("config","user.email","test@example.invalid");
+            await File.WriteAllBytesAsync(Path.Combine(root,"x.bin"),[1,2],ct);
+            await Git("add",".");await Git("commit","-m","fixture");
+            var sha=await Git("rev-parse","HEAD");
+            var target=new ServerProfile("target","test","example.invalid",21,"user","/",ServerAuthenticationMode.ExternalCredentialReference,"test",ServerTransportKind.Ftps);
+            var catalog=new JsonDesktopProjectCatalog(Path.Combine(folder,"projects.json"));
+            await catalog.RememberAsync(root,ct);await catalog.BindAsync(root,target,false,ct);
+            var unavailable=new FakeReader(new Dictionary<string,RemoteBlobRead>{["/x.bin"]=new(RemoteBlobReadKind.Unknown,null)});
+            var checks=await new DesktopCommitPublicationService(new GitRepositoryService(runner),unavailable)
+                .VerifySelectedAsync(root,[sha],target,catalog,ct);
+            Assert.Equal(CommitPublicationState.Unknown,checks[0].Result.State);
+            Assert.Contains("could not",checks[0].Result.Detail,StringComparison.OrdinalIgnoreCase);
+            var published=new FakeReader(new Dictionary<string,RemoteBlobRead>{["/x.bin"]=new(RemoteBlobReadKind.Content,[1,2])});
+            checks=await new DesktopCommitPublicationService(new GitRepositoryService(runner),published)
+                .VerifySelectedAsync(root,[sha],target with {DisplayName="renamed"},catalog,ct);
+            Assert.Equal(CommitPublicationState.Published,checks[0].Result.State);
+            Assert.Equal(CommitPublicationState.Published,(await catalog.LoadAsync(ct)).Single().PublicationFor(sha,target)?.State);
+        }
+        finally
+        {
+            foreach(var file in Directory.EnumerateFiles(folder,"*",SearchOption.AllDirectories))File.SetAttributes(file,FileAttributes.Normal);
+            Directory.Delete(folder,true);
+        }
+    }
+
+    [Fact]
+    public void FtpListingMatchesExactBasenameWhenServerUsesDifferentAbsolutePrefix()
+    {
+        var remote=new FluentFTP.FtpListItem {FullName="/physical/home/site/x.bin",Name="x.bin",Type=FluentFTP.FtpObjectType.File};
+        Assert.Same(remote,RaayaGitDeploy.Infrastructure.Deployment.FtpPublicationListing.FindExactFile("/site/x.bin",[remote]));
+        Assert.Null(RaayaGitDeploy.Infrastructure.Deployment.FtpPublicationListing.FindExactFile("/site/X.bin",[remote]));
+        Assert.Null(RaayaGitDeploy.Infrastructure.Deployment.FtpPublicationListing.FindExactFile("/site/x.bin",[remote,remote]));
+    }
+
     private sealed class FakeReader(Dictionary<string,RemoteBlobRead> bytes):IRemoteBlobReader
     {
         public List<string> Paths {get;}=[];

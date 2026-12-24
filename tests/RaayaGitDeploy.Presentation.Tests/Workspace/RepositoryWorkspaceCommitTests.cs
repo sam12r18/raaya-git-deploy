@@ -122,6 +122,30 @@ public sealed class RepositoryWorkspaceCommitTests
         Assert.Empty(vm.CommitChanges);
     }
 
+    [Fact]
+    public async Task SelectionChangesDuringFirstReadLoadLatestUnion()
+    {
+        var vm = new RepositoryWorkspaceViewModel(new CommitGitService { Multiple = true });
+        var token=TestContext.Current.CancellationToken;
+        await vm.OpenRepositoryAsync(@"I:\Projects\sample",token);
+        var all=vm.Commits.ToArray();
+        GitCommitInfo[] selected=[all[0]];
+        var started=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reads=0;
+        var loading=LatestHistorySelection.ReconcileAsync(()=>selected,async commits=>{
+            if(++reads==1){started.SetResult();await release.Task;}
+            await vm.SelectCommitsAsync(commits,token);
+        });
+        await started.Task;
+        selected=all;
+        release.SetResult();
+        await loading;
+        Assert.Equal(2,reads);
+        Assert.True(vm.HistorySelectionMatches(all));
+        Assert.Equal(new[]{"only-new.php","only-old.php","src/App.cs"},vm.CommitChanges.Select(c=>c.Path).Order(StringComparer.Ordinal));
+    }
+
     private sealed class CommitGitService : IGitRepositoryService
     {
         private readonly GitCommitInfo _commit = new(

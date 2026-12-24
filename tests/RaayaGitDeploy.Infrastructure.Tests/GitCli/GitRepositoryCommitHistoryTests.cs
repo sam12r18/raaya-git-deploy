@@ -77,6 +77,53 @@ public sealed class GitRepositoryCommitHistoryTests
         finally { DeleteDirectory(root); }
     }
 
+    [Fact]
+    public async Task HistoryCarriesRealParentEdgesAcrossMergeAndHistoryBoundary()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var root = Path.Combine(Path.GetTempPath(), $"rgd-graph-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(root);
+        var runner = new GitProcessRunner();
+        async Task<string> Git(params string[] args)
+        {
+            var result = await runner.RunAsync(root, args, token);
+            Assert.True(result.ExitCode == 0, result.StandardError);
+            return result.StandardOutput.Trim();
+        }
+        try
+        {
+            await Git("init", "-b", "main");
+            await Git("config", "user.name", "Test");
+            await Git("config", "user.email", "test@example.invalid");
+            await Git("commit", "--allow-empty", "-m", "root");
+            var rootSha = await Git("rev-parse", "HEAD");
+            await Git("switch", "-c", "side");
+            await Git("commit", "--allow-empty", "-m", "side");
+            var side = await Git("rev-parse", "HEAD");
+            await Git("switch", "main");
+            await Git("commit", "--allow-empty", "-m", "main");
+            var main = await Git("rev-parse", "HEAD");
+            await Git("merge", "--no-ff", "side", "-m", "merge");
+            var service = new GitRepositoryService(runner);
+            var commits = await service.GetRecentCommitsAsync(root, 10, token);
+            Assert.Equal(4, commits.Count);
+            Assert.Equal(new[]{main,side}, commits[0].ParentShas);
+            Assert.Equal(rootSha, commits[^1].Sha);
+            Assert.Empty(commits[^1].ParentShas);
+            Assert.Equal(2, commits[0].Graph.Lines.Count(l=>l.FromY==0.5 && l.ToY==1));
+            Assert.True(commits.Max(c=>c.Graph.LaneCount)>=2);
+            for (var i=0;i<commits.Count-1;i++)
+            {
+                var bottom=commits[i].Graph.Lines.Where(l=>l.ToY==1).Select(l=>(l.ToLane,l.ColorIndex)).Distinct().Order().ToArray();
+                var top=commits[i+1].Graph.Lines.Where(l=>l.FromY==0).Select(l=>(l.FromLane,l.ColorIndex)).Distinct().Order().ToArray();
+                Assert.Equal(bottom,top);
+            }
+            var limited = await service.GetRecentCommitsAsync(root, 1, token);
+            Assert.Equal(2, limited[0].Graph.Lines.Count(l=>l.ToY==1));
+        }
+        finally { DeleteDirectory(root); }
+    }
+
     [Theory]
     [InlineData(0)]
     [InlineData(201)]

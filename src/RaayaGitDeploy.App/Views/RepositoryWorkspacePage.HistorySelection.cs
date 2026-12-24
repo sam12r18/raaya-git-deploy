@@ -12,6 +12,7 @@ public sealed partial class RepositoryWorkspacePage
 {
     private HistorySelectionDraft? _historyDraft;
     private bool _historyDiffOpen;
+    private bool _historySelectionLoading;
 
     private void ResetHistorySelection()
     {
@@ -31,7 +32,7 @@ public sealed partial class RepositoryWorkspacePage
         return _historyDraft;
     }
 
-    private bool HistorySelectionBusy => ViewModel.IsBusy || _gitMutationInProgress || _serverFormBusy || _deployment.IsExecuting;
+    private bool HistorySelectionBusy => _historySelectionLoading || ViewModel.IsBusy || _gitMutationInProgress || _serverFormBusy || _deployment.IsExecuting;
 
     private void HistoryRefPicker_SelectionChanged(object sender, SelectionChangedEventArgs e) => UpdateHistoryRefActions();
 
@@ -137,7 +138,7 @@ public sealed partial class RepositoryWorkspacePage
         var loaded = ViewModel.SelectedHistoryCommits;
         HistoryCommitCount.Text = $"{selected.Length} selected / {ViewModel.Commits.Count} commits";
         HistoryCommitPathsTitle.Text = selected.Length == 0 ? "Select one or more commits" :
-            !ViewModel.HistorySelectionMatches(selected) ? (ViewModel.IsBusy ? "Loading selected commit paths…" : "Changed paths unavailable; reselect commits") :
+            !ViewModel.HistorySelectionMatches(selected) ? (_historySelectionLoading || ViewModel.IsBusy ? "Loading selected commit paths…" : "Changed paths unavailable; reselect commits") :
             loaded.Count == 1 ? $"{loaded[0].ShortSha} • {ViewModel.CommitChanges.Count} changed paths" :
             $"{loaded.Count} commits • {ViewModel.CommitChanges.Count} unique changed paths";
         ToolTipService.SetToolTip(HistoryCommitPathsTitle, string.Join("\n", loaded.Select(commit => $"{commit.ShortSha} • {commit.Subject}")));
@@ -148,25 +149,31 @@ public sealed partial class RepositoryWorkspacePage
 
     private async void CommitsList_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (HistorySelectionBusy || CommitFilesList is null || HistoryCommitPathsTitle is null) return;
-        var commits = CommitsList.SelectedItems.OfType<GitCommitInfo>().ToArray();
-        if (ViewModel.HistorySelectionMatches(commits)) { UpdateHistoryCounts(); return; }
-        CommitFilesList.SelectedItems.Clear(); // a new commit set changes the provenance of overlapping paths
-        CommitsList.IsEnabled = false;
+        if (CommitFilesList is null || HistoryCommitPathsTitle is null) return;
+        if (_historySelectionLoading) { UpdateHistoryCounts(); return; } // the active read will reconcile the newest selection
+        if (HistorySelectionBusy) return;
+        GitCommitInfo[] Snapshot() => CommitsList.SelectedItems.OfType<GitCommitInfo>().ToArray();
+        if (ViewModel.HistorySelectionMatches(Snapshot())) { UpdateHistoryCounts(); return; }
+        _historySelectionLoading = true;
+        CommitFilesList.SelectedItems.Clear();
         CommitFilesList.IsEnabled = false;
         _collapsedHistoryPaths.Clear();
+        UpdateHistoryCounts();
         try
         {
-            await ViewModel.SelectCommitsAsync(commits, CancellationToken.None);
-            // Programmatic history resets can occur while the Git read is in flight.
-            if (!ViewModel.HistorySelectionMatches(CommitsList.SelectedItems.OfType<GitCommitInfo>()))
-                ViewModel.ClearCommitFocus();
+            await LatestHistorySelection.ReconcileAsync(Snapshot, async commits =>
+            {
+                await ViewModel.SelectCommitsAsync(commits, CancellationToken.None);
+                if (!ViewModel.HistorySelectionMatches(Snapshot()))
+                    ViewModel.ClearCommitFocus();
+            });
         }
         catch (Exception ex) { ViewModel.ClearCommitFocus(); ShowError(ex.Message); }
         finally
         {
-            CommitsList.IsEnabled = true;
+            _historySelectionLoading = false;
             CommitFilesList.IsEnabled = true;
+            UpdateHistoryRefActions();
             UpdateHistoryCounts();
         }
     }

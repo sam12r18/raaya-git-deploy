@@ -9,7 +9,7 @@ namespace RaayaGitDeploy.Infrastructure.GitCli;
 public enum CommitPublicationState { Unknown, Published, Partial, NotPublished }
 
 public sealed record CommitPublicationResult(CommitPublicationState State,int Matched,int Different,int Skipped,int Uncertain,
-    string TargetFingerprint,DateTimeOffset CheckedAt);
+    string TargetFingerprint,DateTimeOffset CheckedAt,string? Detail=null);
 
 /// <summary>Read-only comparison of exact committed content with an explicitly bound destination.</summary>
 public sealed class DesktopCommitPublicationService(IGitRepositoryService git,IRemoteBlobReader remote)
@@ -25,7 +25,7 @@ public sealed class DesktopCommitPublicationService(IGitRepositoryService git,IR
         var changes=await git.GetCommitChangesAsync(repository,commit,ct).ConfigureAwait(false);
         if(changes.Count>1000)throw new InvalidOperationException("Too many paths to compare at once.");
         var candidates=new Dictionary<string,string>(StringComparer.Ordinal);
-        int skipped=0, matched=0,different=0,uncertain=0;
+        int skipped=0, matched=0,different=0,uncertain=0,limit=0,unavailable=0;
         foreach(var change in changes)
         {
             var path=change.Path;
@@ -48,7 +48,7 @@ public sealed class DesktopCommitPublicationService(IGitRepositoryService git,IR
             if(!blobs.TryGetValue(path,out var blob)) {skipped++;continue;} // e.g. symlink or submodule
             if(blob.ObjectSha.Length is not (40 or 64)||!blob.ObjectSha.All(Uri.IsHexDigit)
                 ||blob.Size<0||blob.Size>BoundedRemoteBlob.MaxBytes||total+blob.Size>MaxBatchBytes)
-            {uncertain++;continue;}
+            {uncertain++;limit++;continue;}
             total+=blob.Size;
             eligible.Add((blob,destination));
         }
@@ -65,17 +65,21 @@ public sealed class DesktopCommitPublicationService(IGitRepositoryService git,IR
                         if(Matches(blob,result.Bytes))matched++;else different++;
                         break;
                     case RemoteBlobReadKind.Missing or RemoteBlobReadKind.DifferentSize:different++;break;
-                    default:uncertain++;break;
+                    default:uncertain++;unavailable++;break;
                 }
             }
             catch(OperationCanceledException) when(ct.IsCancellationRequested){throw;}
-            catch{uncertain++;}
+            catch{uncertain++;unavailable++;}
             progress?.Report((++completed,eligible.Count));
         }
         var state=uncertain>0||matched+different==0?CommitPublicationState.Unknown
             :different==0?CommitPublicationState.Published
             :matched==0?CommitPublicationState.NotPublished:CommitPublicationState.Partial;
-        return new(state,matched,different,skipped,uncertain,fingerprint,DateTimeOffset.UtcNow);
+        var detail=new List<string>();
+        if(limit>0)detail.Add($"{limit} path(s) exceeded the bounded verification limit.");
+        if(unavailable>0)detail.Add($"{unavailable} path(s) could not be read reliably from the configured host; check connectivity, credentials, mappings and file access, then recheck.");
+        if(matched+different==0&&uncertain==0)detail.Add("No comparable mapped regular files in this commit.");
+        return new(state,matched,different,skipped,uncertain,fingerprint,DateTimeOffset.UtcNow,string.Join(" ",detail));
     }
 
     /// <summary>Recheck selected commits after an actual upload. Persist evidence for the same bound host only.</summary>
@@ -84,6 +88,14 @@ public sealed class DesktopCommitPublicationService(IGitRepositoryService git,IR
         CancellationToken ct,IProgress<(int Completed,int Total)>? progress=null)
     {
         if(transfer.Stopped||transfer.UploadedCount==0||commits.Count==0)return [];
+        return await VerifySelectedAsync(repository,commits,profile,catalog,ct,progress).ConfigureAwait(false);
+    }
+
+    /// <summary>Explicit read-only manual comparison; external uploads can be detected without any local upload history.</summary>
+    public async Task<IReadOnlyList<DesktopCommitPublication>> VerifySelectedAsync(string repository,
+        IReadOnlyList<string> commits,ServerProfile profile,JsonDesktopProjectCatalog catalog,
+        CancellationToken ct,IProgress<(int Completed,int Total)>? progress=null)
+    {
         var selected=commits.Distinct(StringComparer.OrdinalIgnoreCase).Take(100).ToArray();
         if(selected.Any(sha=>sha.Length is not (40 or 64)||!sha.All(Uri.IsHexDigit)))
             throw new ArgumentException("Expected exact commit SHAs.");
@@ -101,10 +113,14 @@ public sealed class DesktopCommitPublicationService(IGitRepositoryService git,IR
             CommitPublicationResult result;
             try {result=await verifier.CompareAsync(root,sha,profile,ct).ConfigureAwait(false);}
             catch(OperationCanceledException) when(ct.IsCancellationRequested){throw;}
-            catch {result=new(CommitPublicationState.Unknown,0,0,0,1,fingerprint,DateTimeOffset.UtcNow);}
+            catch {result=new(CommitPublicationState.Unknown,0,0,0,1,fingerprint,DateTimeOffset.UtcNow,"Commit metadata or mapped host verification could not complete.");}
             results.Add(new(sha,result));
             progress?.Report((results.Count,selected.Length));
         }
+        var current=(await catalog.LoadAsync(ct).ConfigureAwait(false)).SingleOrDefault(p=>string.Equals(p.RepositoryPath,root,
+            OperatingSystem.IsWindows()?StringComparison.OrdinalIgnoreCase:StringComparison.Ordinal));
+        if(current?.ResolveTarget([profile]) is null)
+            throw new InvalidOperationException("The saved project destination changed during verification.");
         await catalog.RecordPublicationsAsync(root,results,ct).ConfigureAwait(false);
         return results;
     }

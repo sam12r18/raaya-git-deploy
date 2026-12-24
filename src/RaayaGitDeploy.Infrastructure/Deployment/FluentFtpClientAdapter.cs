@@ -117,13 +117,29 @@ public sealed class FluentFtpClientAdapter(string? verifiedCertificateSha256 = n
         if (expectedSize<0 || expectedSize>BoundedRemoteBlob.MaxBytes) return new(RemoteBlobReadKind.Unknown,null);
         var client=GetConnectedClient();
         var parent=path[..Math.Max(1,path.LastIndexOf('/'))];
-        var listing=await WithCertificateDiagnosticsAsync(()=>client.GetListing(parent,ct)).ConfigureAwait(false);
-        var item=listing.SingleOrDefault(x=>string.Equals(x.FullName,path,StringComparison.Ordinal));
-        if(item is null) return new(listing.Length==0?RemoteBlobReadKind.Unknown:RemoteBlobReadKind.Missing,null);
+        FtpListItem? item=null;
+        if(client.HasFeature(FtpCapability.MLST))
+            item=await WithCertificateDiagnosticsAsync(()=>client.GetObjectInfo(path,false,ct)).ConfigureAwait(false);
+        if(item is null)
+        {
+            var listing=await WithCertificateDiagnosticsAsync(()=>client.GetListing(parent,ct)).ConfigureAwait(false);
+            item=FtpPublicationListing.FindExactFile(path,listing);
+            if(item is null)
+            {
+                // A missing/unreliable or ambiguous listing isn't proof that an item is missing.
+                if(listing.Length==0||FtpPublicationListing.HasExactName(path,listing))
+                    return new(RemoteBlobReadKind.Unknown,null);
+                var exactSize=await WithCertificateDiagnosticsAsync(()=>client.GetFileSize(path,-1,ct)).ConfigureAwait(false);
+                return new(exactSize>=0?RemoteBlobReadKind.Unknown:RemoteBlobReadKind.Missing,null);
+            }
+        }
+        // Never follow a listed symlink; compare only regular files from the exact mapped path.
         if(item.Type!=FtpObjectType.File) return new(RemoteBlobReadKind.Unknown,null);
-        if(item.Size>=0 && item.Size!=expectedSize) return new(RemoteBlobReadKind.DifferentSize,null);
+        var size=await WithCertificateDiagnosticsAsync(()=>client.GetFileSize(path,-1,ct)).ConfigureAwait(false);
+        if(size>=0 && size!=expectedSize) return new(RemoteBlobReadKind.DifferentSize,null);
         return await WithCertificateDiagnosticsAsync(async()=>{
-            await using var stream=await client.OpenRead(path,FtpDataType.Binary,0,false,ct).ConfigureAwait(false);
+            // LIST/MLST size is not relied on; RETR is binary and the reader is strictly bounded.
+            await using var stream=await client.OpenRead(path,FtpDataType.Binary,0,-1L,ct).ConfigureAwait(false);
             return await BoundedRemoteBlob.ReadAsync(stream,expectedSize,ct).ConfigureAwait(false);
         }).ConfigureAwait(false);
     }

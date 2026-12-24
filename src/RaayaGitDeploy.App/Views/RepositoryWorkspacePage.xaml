@@ -336,9 +336,12 @@
         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
         <StackPanel Spacing="2" VerticalAlignment="Center">
           <TextBlock Text="Commits" FontWeight="SemiBold" FontSize="16"/>
-          <TextBlock x:Name="HistoryCommitCount" Text="Click commits to select or deselect" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+          <TextBlock x:Name="HistoryCommitCount" Text="Select rows • Ctrl for multiple • Shift for range" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
         </StackPanel>
-        <Button Grid.Column="1" x:Name="QuickUploadButton" Content="Upload commits…" Click="DirectCommitsUpload_Click" Style="{StaticResource AccentButtonStyle}" ToolTipService.ToolTip="Upload selected commit paths from the current checked-out HEAD to the saved destination"/>
+        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
+          <Button x:Name="QuickCheckHostButton" Content="Check host…" Click="CheckSelectedPublication_Click" ToolTipService.ToolTip="Compare selected commits with the saved host (read-only)" IsEnabled="False"/>
+          <Button x:Name="QuickUploadButton" Content="Upload commits…" Click="DirectCommitsUpload_Click" Style="{StaticResource AccentButtonStyle}" ToolTipService.ToolTip="Upload selected commit paths from the current checked-out HEAD to the saved destination"/>
+        </StackPanel>
       </Grid>
       <Border Grid.Row="1" Background="{ThemeResource WorkbenchSoftFillBrush}" CornerRadius="4" Padding="6,5">
         <Grid ColumnSpacing="8">
@@ -349,87 +352,27 @@
           <TextBlock Grid.Column="3" Text="SHA" FontSize="12" FontWeight="SemiBold"/>
         </Grid>
       </Border>
-      <ListView Grid.Row="2" x:Name="CommitsList" ItemsSource="{x:Bind ViewModel.Commits}" SelectionMode="Multiple" SelectionChanged="CommitsList_SelectionChanged">
-        <!-- Override only the native multi-selection presenter palette; input and automation stay native. -->
+      <ListView Grid.Row="2" x:Name="CommitsList" ItemsSource="{x:Bind ViewModel.Commits}" SelectionMode="Extended" IsMultiSelectCheckBoxEnabled="False" SelectionChanged="CommitsList_SelectionChanged">
+        <!-- Extended row selection uses native Ctrl/Shift and UI automation without checkboxes. -->
         <ListView.Resources>
           <ResourceDictionary>
             <ResourceDictionary.ThemeDictionaries>
               <ResourceDictionary x:Key="Light">
-                <SolidColorBrush x:Key="ListViewItemCheckBrush" Color="#FFFFFF"/>
-                <SolidColorBrush x:Key="ListViewItemCheckPressedBrush" Color="#FFFFFF"/>
-                <SolidColorBrush x:Key="ListViewItemCheckDisabledBrush" Color="#FFFFFF"/>
-                <SolidColorBrush x:Key="ListViewItemCheckBoxBrush" Color="#FFFFFF"/>
-                <SolidColorBrush x:Key="ListViewItemCheckBoxPointerOverBrush" Color="#E6F3F7"/>
-                <SolidColorBrush x:Key="ListViewItemCheckBoxPressedBrush" Color="#D1E8EE"/>
-                <SolidColorBrush x:Key="ListViewItemCheckBoxDisabledBrush" Color="#EAF0F3"/>
-                <SolidColorBrush x:Key="ListViewItemCheckBoxSelectedBrush" Color="#12627C"/>
-                <SolidColorBrush x:Key="ListViewItemCheckBoxSelectedPointerOverBrush" Color="#10566E"/>
-                <SolidColorBrush x:Key="ListViewItemCheckBoxSelectedPressedBrush" Color="#0C485D"/>
-                <SolidColorBrush x:Key="ListViewItemCheckBoxSelectedDisabledBrush" Color="#496B79"/>
-                <SolidColorBrush x:Key="ListViewItemCheckBoxBorderBrush" Color="#566E7B"/>
-                <SolidColorBrush x:Key="ListViewItemCheckBoxPointerOverBorderBrush" Color="#12627C"/>
-                <SolidColorBrush x:Key="ListViewItemCheckBoxPressedBorderBrush" Color="#0C485D"/>
-                <SolidColorBrush x:Key="ListViewItemCheckBoxDisabledBorderBrush" Color="#687F8D"/>
-                <SolidColorBrush x:Key="ListViewItemBackgroundSelected" Color="#E2F0F5"/>
-                <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPointerOver" Color="#D5EAF1"/>
-                <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPressed" Color="#C7E2EA"/>
+                <SolidColorBrush x:Key="ListViewItemBackgroundSelected" Color="#AEE1ED"/>
+                <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPointerOver" Color="#9AD5E5"/>
+                <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPressed" Color="#86C7DA"/>
               </ResourceDictionary>
               <ResourceDictionary x:Key="Default">
-                <SolidColorBrush x:Key="ListViewItemCheckBrush" Color="#112C39"/>
-                <SolidColorBrush x:Key="ListViewItemCheckPressedBrush" Color="#112C39"/>
-                <SolidColorBrush x:Key="ListViewItemCheckDisabledBrush" Color="#112C39"/>
-                <SolidColorBrush x:Key="ListViewItemCheckBoxBrush" Color="#243543"/>
-                <SolidColorBrush x:Key="ListViewItemCheckBoxPointerOverBrush" Color="#314C5B"/>
-                <SolidColorBrush x:Key="ListViewItemCheckBoxPressedBrush" Color="#385768"/>
-                <SolidColorBrush x:Key="ListViewItemCheckBoxDisabledBrush" Color="#293C49"/>
-                <SolidColorBrush x:Key="ListViewItemCheckBoxSelectedBrush" Color="#96DAEA"/>
-                <SolidColorBrush x:Key="ListViewItemCheckBoxSelectedPointerOverBrush" Color="#B9E4EE"/>
-                <SolidColorBrush x:Key="ListViewItemCheckBoxSelectedPressedBrush" Color="#80C4D5"/>
-                <SolidColorBrush x:Key="ListViewItemCheckBoxSelectedDisabledBrush" Color="#82AAB5"/>
-                <SolidColorBrush x:Key="ListViewItemCheckBoxBorderBrush" Color="#A1B6C5"/>
-                <SolidColorBrush x:Key="ListViewItemCheckBoxPointerOverBorderBrush" Color="#96DAEA"/>
-                <SolidColorBrush x:Key="ListViewItemCheckBoxPressedBorderBrush" Color="#B9E4EE"/>
-                <SolidColorBrush x:Key="ListViewItemCheckBoxDisabledBorderBrush" Color="#8196A3"/>
-                <SolidColorBrush x:Key="ListViewItemBackgroundSelected" Color="#324F5A"/>
-                <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPointerOver" Color="#395B68"/>
-                <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPressed" Color="#426777"/>
+                <SolidColorBrush x:Key="ListViewItemBackgroundSelected" Color="#286783"/>
+                <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPointerOver" Color="#30748E"/>
+                <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPressed" Color="#38839E"/>
               </ResourceDictionary>
               <ResourceDictionary x:Key="Dark">
-                <SolidColorBrush x:Key="ListViewItemCheckBrush" Color="#112C39"/>
-                <SolidColorBrush x:Key="ListViewItemCheckPressedBrush" Color="#112C39"/>
-                <SolidColorBrush x:Key="ListViewItemCheckDisabledBrush" Color="#112C39"/>
-                <SolidColorBrush x:Key="ListViewItemCheckBoxBrush" Color="#243543"/>
-                <SolidColorBrush x:Key="ListViewItemCheckBoxPointerOverBrush" Color="#314C5B"/>
-                <SolidColorBrush x:Key="ListViewItemCheckBoxPressedBrush" Color="#385768"/>
-                <SolidColorBrush x:Key="ListViewItemCheckBoxDisabledBrush" Color="#293C49"/>
-                <SolidColorBrush x:Key="ListViewItemCheckBoxSelectedBrush" Color="#96DAEA"/>
-                <SolidColorBrush x:Key="ListViewItemCheckBoxSelectedPointerOverBrush" Color="#B9E4EE"/>
-                <SolidColorBrush x:Key="ListViewItemCheckBoxSelectedPressedBrush" Color="#80C4D5"/>
-                <SolidColorBrush x:Key="ListViewItemCheckBoxSelectedDisabledBrush" Color="#82AAB5"/>
-                <SolidColorBrush x:Key="ListViewItemCheckBoxBorderBrush" Color="#A1B6C5"/>
-                <SolidColorBrush x:Key="ListViewItemCheckBoxPointerOverBorderBrush" Color="#96DAEA"/>
-                <SolidColorBrush x:Key="ListViewItemCheckBoxPressedBorderBrush" Color="#B9E4EE"/>
-                <SolidColorBrush x:Key="ListViewItemCheckBoxDisabledBorderBrush" Color="#8196A3"/>
-                <SolidColorBrush x:Key="ListViewItemBackgroundSelected" Color="#324F5A"/>
-                <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPointerOver" Color="#395B68"/>
-                <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPressed" Color="#426777"/>
+                <SolidColorBrush x:Key="ListViewItemBackgroundSelected" Color="#286783"/>
+                <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPointerOver" Color="#30748E"/>
+                <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPressed" Color="#38839E"/>
               </ResourceDictionary>
               <ResourceDictionary x:Key="HighContrast">
-                <SolidColorBrush x:Key="ListViewItemCheckBrush" Color="{ThemeResource SystemColorHighlightTextColor}"/>
-                <SolidColorBrush x:Key="ListViewItemCheckPressedBrush" Color="{ThemeResource SystemColorHighlightTextColor}"/>
-                <SolidColorBrush x:Key="ListViewItemCheckDisabledBrush" Color="{ThemeResource SystemColorHighlightTextColor}"/>
-                <SolidColorBrush x:Key="ListViewItemCheckBoxBrush" Color="{ThemeResource SystemColorWindowColor}"/>
-                <SolidColorBrush x:Key="ListViewItemCheckBoxPointerOverBrush" Color="{ThemeResource SystemColorWindowColor}"/>
-                <SolidColorBrush x:Key="ListViewItemCheckBoxPressedBrush" Color="{ThemeResource SystemColorWindowColor}"/>
-                <SolidColorBrush x:Key="ListViewItemCheckBoxDisabledBrush" Color="{ThemeResource SystemColorWindowColor}"/>
-                <SolidColorBrush x:Key="ListViewItemCheckBoxSelectedBrush" Color="{ThemeResource SystemColorHighlightColor}"/>
-                <SolidColorBrush x:Key="ListViewItemCheckBoxSelectedPointerOverBrush" Color="{ThemeResource SystemColorHighlightColor}"/>
-                <SolidColorBrush x:Key="ListViewItemCheckBoxSelectedPressedBrush" Color="{ThemeResource SystemColorHighlightColor}"/>
-                <SolidColorBrush x:Key="ListViewItemCheckBoxSelectedDisabledBrush" Color="{ThemeResource SystemColorHighlightColor}"/>
-                <SolidColorBrush x:Key="ListViewItemCheckBoxBorderBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
-                <SolidColorBrush x:Key="ListViewItemCheckBoxPointerOverBorderBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
-                <SolidColorBrush x:Key="ListViewItemCheckBoxPressedBorderBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
-                <SolidColorBrush x:Key="ListViewItemCheckBoxDisabledBorderBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
                 <SolidColorBrush x:Key="ListViewItemBackgroundSelected" Color="{ThemeResource SystemColorHighlightColor}"/>
                 <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPointerOver" Color="{ThemeResource SystemColorHighlightColor}"/>
                 <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPressed" Color="{ThemeResource SystemColorHighlightColor}"/>
@@ -439,15 +382,18 @@
         </ListView.Resources>
         <ListView.ItemContainerStyle><Style TargetType="ListViewItem"><Setter Property="HorizontalContentAlignment" Value="Stretch"/><Setter Property="MinHeight" Value="30"/><Setter Property="Padding" Value="0"/></Style></ListView.ItemContainerStyle>
         <ListView.ItemTemplate><DataTemplate>
-          <Grid Padding="6,3" ColumnSpacing="8" RowSpacing="2">
+          <Grid Padding="6,0" ColumnSpacing="8" RowSpacing="2">
             <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="100"/><ColumnDefinition Width="112"/><ColumnDefinition Width="70"/></Grid.ColumnDefinitions>
-            <TextBlock Text="{Binding Subject}" FontSize="13" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding Subject}" VerticalAlignment="Center"/>
-            <TextBlock Grid.Column="1" Text="{Binding AuthorName}" FontSize="12" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding AuthorName}" VerticalAlignment="Center"/>
-            <TextBlock Grid.Column="2" Text="{Binding AuthorDateDisplay}" FontSize="12" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding AuthorDateTooltip}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center"/>
-            <TextBlock Grid.Column="3" Text="{Binding ShortSha}" FontFamily="Consolas" FontSize="12" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding Sha}" VerticalAlignment="Center"/>
-            <Button Grid.Row="1" Grid.ColumnSpan="4" Tag="CommitPublicationBadge" Content="Unknown" Style="{StaticResource CommitBadgeUnknownStyle}"
-                    HorizontalAlignment="Left" VerticalAlignment="Center" Loaded="CommitPublicationBadge_Loaded"
+            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="100"/><ColumnDefinition Width="112"/><ColumnDefinition Width="70"/></Grid.ColumnDefinitions>
+            <Canvas Grid.RowSpan="2" Width="{Binding Graph.Width}" IsHitTestVisible="False"
+                    Loaded="CommitGraph_Loaded" SizeChanged="CommitGraph_SizeChanged" DataContextChanged="CommitGraph_DataContextChanged"
+                    ActualThemeChanged="CommitGraph_ActualThemeChanged"/>
+            <TextBlock Grid.Column="1" Text="{Binding Subject}" FontSize="13" Margin="0,3,0,0" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding Subject}" VerticalAlignment="Center"/>
+            <TextBlock Grid.Column="2" Text="{Binding AuthorName}" FontSize="12" Margin="0,3,0,0" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding AuthorName}" VerticalAlignment="Center"/>
+            <TextBlock Grid.Column="3" Text="{Binding AuthorDateDisplay}" FontSize="12" Margin="0,3,0,0" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding AuthorDateTooltip}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center"/>
+            <TextBlock Grid.Column="4" Text="{Binding ShortSha}" FontFamily="Consolas" FontSize="12" Margin="0,3,0,0" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding Sha}" VerticalAlignment="Center"/>
+            <Button Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="4" Tag="CommitPublicationBadge" Content="Unknown" Style="{StaticResource CommitBadgeUnknownStyle}"
+                    Margin="0,0,0,3" HorizontalAlignment="Left" VerticalAlignment="Center" Loaded="CommitPublicationBadge_Loaded"
                     DataContextChanged="CommitPublicationBadge_DataContextChanged" Click="CompareCommitPublication_Click"/>
           </Grid>
         </DataTemplate></ListView.ItemTemplate>

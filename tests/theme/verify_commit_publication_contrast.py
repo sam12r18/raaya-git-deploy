@@ -8,7 +8,8 @@ UI = "{http://schemas.microsoft.com/winfx/2006/xaml/presentation}"
 XAML = "{http://schemas.microsoft.com/winfx/2006/xaml}"
 workspace = ET.parse(ROOT / "Views/RepositoryWorkspacePage.xaml").getroot()
 commits = next(x for x in workspace.iter(UI+"ListView") if x.attrib.get(XAML+"Name")=="CommitsList")
-assert commits.attrib["SelectionMode"] == "Multiple"
+assert commits.attrib["SelectionMode"] == "Extended"
+assert commits.attrib["IsMultiSelectCheckBoxEnabled"] == "False"
 assert commits.attrib["SelectionChanged"] == "CommitsList_SelectionChanged"
 badge = next(x for x in commits.iter(UI+"Button") if x.attrib.get("Tag")=="CommitPublicationBadge")
 assert badge.attrib["Click"]=="CompareCommitPublication_Click"
@@ -68,18 +69,15 @@ for theme,base in (("Light","#FFFFFF"),("Dark","#243543")):
                     for surface in backgrounds for alpha in (1,.96,.90,.88))
         assert minimum>=4.5,(theme,state,minimum)
         print(f"{theme} {state}: min text contrast {minimum:.2f}:1")
-    for suffix in ("","PointerOver","Pressed","Disabled"):
-        check=t["ListViewItemCheckDisabledBrush" if suffix=="Disabled" else "ListViewItemCheckPressedBrush" if suffix=="Pressed" else "ListViewItemCheckBrush"]
-        selected=t["ListViewItemCheckBoxSelected"+suffix+"Brush"]
-        assert contrast(rgb(check),rgb(selected))>=4.5,(theme,suffix)
-        border=t["ListViewItemCheckBox"+suffix+"BorderBrush"]
-        fill=t["ListViewItemCheckBox"+suffix+"Brush"]
-        assert contrast(rgb(border),rgb(fill))>=3,(theme,suffix)
-        print(f"{theme} checkbox {suffix or 'Normal'}: check {contrast(rgb(check),rgb(selected)):.2f}:1, outline {contrast(rgb(border),rgb(fill)):.2f}:1")
+    # Strong selected fill must differ substantially from the normal row while preserving text contrast.
+    unselected=rgb(base)
+    selected=rgb(t["ListViewItemBackgroundSelected"])
+    assert sum(abs(a-b) for a,b in zip(unselected,selected))>.35
+    assert contrast(rgb("#1A1A1A" if theme=="Light" else "#FFFFFF"),selected)>=4.5
 
 helper=(ROOT/"Views/RepositoryWorkspacePage.PublicationStyle.cs").read_text()
 assert "CommitPublicationState state" in helper
 for state in ("Published","Partial","NotPublished"):
     assert f'CommitPublicationState.{state} => "CommitBadge{state}Style"' in helper
 assert '_ => "CommitBadgeUnknownStyle"' in helper
-print("Native multi-selection, state mapping, high contrast and semantic palette verified.")
+print("Native extended row selection (no checkbox), state mapping, high contrast and semantic palette verified.")
