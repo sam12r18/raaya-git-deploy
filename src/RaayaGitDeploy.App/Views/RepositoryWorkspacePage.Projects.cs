@@ -1,6 +1,8 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 using RaayaGitDeploy.Core.Deployment;
 using RaayaGitDeploy.Core.Git;
 using RaayaGitDeploy.Infrastructure.GitCli;
@@ -66,14 +68,62 @@ public sealed partial class RepositoryWorkspacePage
         RefreshQuickProjectSurface();
     }
 
-    private async void ProjectsList_ItemClick(object sender,ItemClickEventArgs args)
+    private bool _openingProjectCard;
+    private bool _projectSettingsDialogOpen;
+
+    private void ProjectCard_PointerEntered(object sender, PointerRoutedEventArgs args)
     {
-        if(args.ClickedItem is not DesktopProjectEntry project||!CanOpenProject())return;
-        try{
-            var version=_openCoordinator.OpenedVersion;
-            await _openCoordinator.OpenSavedRepositoryAsync(project.RepositoryPath,CancellationToken.None);
-            if(_openCoordinator.OpenedVersion!=version)await RememberCurrentProjectAsync(openWorkspace:true);
-        }catch(Exception ex){ShowError(ex.Message);}
+        if (sender is Border { Tag: Brush hover } card) card.Background = hover;
+    }
+
+    private void ProjectCard_PointerExited(object sender, PointerRoutedEventArgs args)
+    {
+        if (sender is Border card) card.ClearValue(Border.BackgroundProperty);
+    }
+
+    private void ProjectCard_DataContextChanged(FrameworkElement sender, DataContextChangedEventArgs args)
+    {
+        // Recycled containers must not carry a previous row's hover fill.
+        if (sender is Border card) card.ClearValue(Border.BackgroundProperty);
+    }
+
+    private async Task<bool> OpenProjectCardAsync(DesktopProjectEntry project, bool openWorkspace)
+    {
+        if (_openingProjectCard || _projectSettingsDialogOpen || _projectInitializing || HistorySelectionBusy || _deployClickInProgress) return false;
+        var sameProject = string.Equals(ViewModel.RepositoryPath, project.RepositoryPath, StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(_currentProject?.RepositoryPath, project.RepositoryPath, StringComparison.OrdinalIgnoreCase);
+        if (!sameProject && !CanOpenProject()) return false;
+        _openingProjectCard = true;
+        try
+        {
+            if (sameProject)
+            {
+                if (openWorkspace) NavigateToSection(WorkspaceSection.Commits);
+                return true;
+            }
+            var version = _openCoordinator.OpenedVersion;
+            await _openCoordinator.OpenSavedRepositoryAsync(project.RepositoryPath, CancellationToken.None);
+            if (_openCoordinator.OpenedVersion == version ||
+                !string.Equals(ViewModel.RepositoryPath, project.RepositoryPath, StringComparison.OrdinalIgnoreCase)) return false;
+            await RememberCurrentProjectAsync(openWorkspace);
+            return string.Equals(_currentProject?.RepositoryPath, project.RepositoryPath, StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception ex) { ShowError(ex.Message); return false; }
+        finally { _openingProjectCard = false; }
+    }
+
+    private async void ProjectCardOpen_Click(object sender, RoutedEventArgs args)
+    {
+        if (sender is FrameworkElement { DataContext: DesktopProjectEntry project })
+            await OpenProjectCardAsync(project, openWorkspace: true);
+    }
+
+    private async void ProjectCardSettings_Click(object sender, RoutedEventArgs args)
+    {
+        if (sender is not FrameworkElement { DataContext: DesktopProjectEntry project }) return;
+        if (await OpenProjectCardAsync(project, openWorkspace: false) &&
+            string.Equals(ViewModel.RepositoryPath, project.RepositoryPath, StringComparison.OrdinalIgnoreCase))
+            await ShowProjectSettingsAsync();
     }
 
     private void BackToProjects_Click(object sender,RoutedEventArgs e)
@@ -136,9 +186,12 @@ public sealed partial class RepositoryWorkspacePage
         RefreshQuickProjectSurface();
     }
 
-    private async void QuickProjectSettings_Click(object sender,RoutedEventArgs e)
+    private async void QuickProjectSettings_Click(object sender,RoutedEventArgs e) => await ShowProjectSettingsAsync();
+
+    private async Task ShowProjectSettingsAsync()
     {
-        if(HistorySelectionBusy||_deployClickInProgress||ViewModel.RepositoryPath is null)return;
+        if(_projectSettingsDialogOpen||HistorySelectionBusy||_deployClickInProgress||ViewModel.RepositoryPath is null)return;
+        _projectSettingsDialogOpen=true;
         try{
             var root=RequiredRepository();
             await _deployment.LoadServersAsync(CancellationToken.None);
@@ -179,6 +232,7 @@ public sealed partial class RepositoryWorkspacePage
             RefreshDeploymentSurface();await RefreshProjectsAsync();
             ShowQuickNotice($"Project settings saved. {rules.Count} exclusion rule(s).",false);
         }catch(Exception ex){ShowError(ex.Message);}
+        finally{_projectSettingsDialogOpen=false;}
     }
 
     private async void QuickPush_Click(object sender,RoutedEventArgs e)

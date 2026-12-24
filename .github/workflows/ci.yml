@@ -85,8 +85,10 @@ jobs:
       - name: Install Android workload
         run: dotnet workload install android
 
-      - name: Verify Android certificate network policy
-        run: python3 scripts/verify-android-certificate-network-policy.py
+      - name: Verify platform network policy and desktop project surface contracts
+        run: |
+          python3 scripts/verify-android-certificate-network-policy.py
+          python3 scripts/verify-windows-project-surfaces.py
 
       - name: Restore Android platform host
         run: dotnet restore src/RaayaGitDeploy.Android/RaayaGitDeploy.Android.csproj

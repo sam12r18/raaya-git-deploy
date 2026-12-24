@@ -3,6 +3,7 @@
     <ResourceDictionary>
       <ResourceDictionary.ThemeDictionaries>
         <ResourceDictionary x:Key="Light">
+          <SolidColorBrush x:Key="ProjectCardHoverBrush" Color="#E4E8EC"/>
           <SolidColorBrush x:Key="ChangedPathModifiedBrush" Color="#0757A6"/>
           <SolidColorBrush x:Key="ChangedPathAddedBrush" Color="#17652F"/>
           <SolidColorBrush x:Key="ChangedPathDeletedBrush" Color="#A62838"/>
@@ -20,6 +21,7 @@
           <SolidColorBrush x:Key="CommitBadgeNotPublishedStrokeBrush" Color="#BF5562"/>
         </ResourceDictionary>
         <ResourceDictionary x:Key="Dark">
+          <SolidColorBrush x:Key="ProjectCardHoverBrush" Color="#344552"/>
           <SolidColorBrush x:Key="ChangedPathModifiedBrush" Color="#8FCBFF"/>
           <SolidColorBrush x:Key="ChangedPathAddedBrush" Color="#85E7A8"/>
           <SolidColorBrush x:Key="ChangedPathDeletedBrush" Color="#FF9DA5"/>
@@ -37,6 +39,7 @@
           <SolidColorBrush x:Key="CommitBadgeNotPublishedStrokeBrush" Color="#DA8993"/>
         </ResourceDictionary>
         <ResourceDictionary x:Key="Default">
+          <SolidColorBrush x:Key="ProjectCardHoverBrush" Color="#344552"/>
           <SolidColorBrush x:Key="ChangedPathModifiedBrush" Color="#8FCBFF"/>
           <SolidColorBrush x:Key="ChangedPathAddedBrush" Color="#85E7A8"/>
           <SolidColorBrush x:Key="ChangedPathDeletedBrush" Color="#FF9DA5"/>
@@ -54,6 +57,7 @@
           <SolidColorBrush x:Key="CommitBadgeNotPublishedStrokeBrush" Color="#DA8993"/>
         </ResourceDictionary>
         <ResourceDictionary x:Key="HighContrast">
+          <SolidColorBrush x:Key="ProjectCardHoverBrush" Color="{ThemeResource SystemColorWindowColor}"/>
           <SolidColorBrush x:Key="ChangedPathModifiedBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
           <SolidColorBrush x:Key="ChangedPathAddedBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
           <SolidColorBrush x:Key="ChangedPathDeletedBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
@@ -71,6 +75,22 @@
           <SolidColorBrush x:Key="CommitBadgeNotPublishedStrokeBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
         </ResourceDictionary>
       </ResourceDictionary.ThemeDictionaries>
+      <Style x:Key="ProjectCardOpenButtonStyle" TargetType="Button">
+        <Setter Property="Background" Value="Transparent"/><Setter Property="BorderThickness" Value="0"/>
+        <Setter Property="Padding" Value="0"/><Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+        <Setter Property="UseSystemFocusVisuals" Value="True"/>
+        <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+          <ContentPresenter x:Name="ProjectCardContent" Background="Transparent" Content="{TemplateBinding Content}"
+            ContentTemplate="{TemplateBinding ContentTemplate}" Foreground="{TemplateBinding Foreground}"
+            Padding="{TemplateBinding Padding}" HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+            VerticalContentAlignment="Center" AutomationProperties.AccessibilityView="Raw" Control.IsTemplateFocusTarget="True">
+            <VisualStateManager.VisualStateGroups><VisualStateGroup x:Name="CommonStates">
+              <VisualState x:Name="Normal"/><VisualState x:Name="PointerOver"/>
+              <VisualState x:Name="Pressed"><VisualState.Setters><Setter Target="ProjectCardContent.Opacity" Value="0.85"/></VisualState.Setters></VisualState>
+              <VisualState x:Name="Disabled"><VisualState.Setters><Setter Target="ProjectCardContent.Opacity" Value="0.5"/></VisualState.Setters></VisualState>
+            </VisualStateGroup></VisualStateManager.VisualStateGroups>
+          </ContentPresenter></ControlTemplate></Setter.Value></Setter>
+      </Style>
       <Style x:Key="ChangedPathNormalTextStyle" TargetType="TextBlock">
         <Setter Property="Foreground" Value="{ThemeResource TextFillColorPrimaryBrush}"/>
       </Style>
@@ -265,12 +285,39 @@
   <Border Grid.Row="1" Style="{StaticResource WorkbenchCardBorderStyle}">
     <Grid RowSpacing="6"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
       <TextBlock x:Name="ProjectsEmptyText" Text="No projects yet. Add a local Git repository." TextWrapping="Wrap"/>
-      <ListView Grid.Row="1" x:Name="ProjectsList" IsItemClickEnabled="True" ItemClick="ProjectsList_ItemClick" SelectionMode="None">
-        <ListView.ItemContainerStyle><Style TargetType="ListViewItem"><Setter Property="HorizontalContentAlignment" Value="Stretch"/></Style></ListView.ItemContainerStyle>
-        <ListView.ItemTemplate><DataTemplate><Border Style="{StaticResource WorkbenchCardBorderStyle}" Margin="0,5" Padding="14"><Grid ColumnSpacing="12"><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-          <SymbolIcon Symbol="Folder" VerticalAlignment="Center"/>
-          <StackPanel Grid.Column="1" Spacing="5"><TextBlock Text="{Binding Name}" FontSize="17" FontWeight="SemiBold"/><TextBlock Text="{Binding RepositoryPath}" FontSize="12" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/><TextBlock Text="{Binding GitSummary}" FontSize="12"/><TextBlock Text="{Binding Destination}" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/></StackPanel>
-        </Grid></Border></DataTemplate></ListView.ItemTemplate>
+      <ListView Grid.Row="1" x:Name="ProjectsList" IsItemClickEnabled="False" SelectionMode="None">
+        <ListView.Resources>
+          <SolidColorBrush x:Key="ListViewItemBackgroundPointerOver" Color="Transparent"/>
+          <SolidColorBrush x:Key="ListViewItemBackgroundPressed" Color="Transparent"/>
+        </ListView.Resources>
+        <ListView.ItemContainerStyle><Style TargetType="ListViewItem">
+          <Setter Property="HorizontalContentAlignment" Value="Stretch"/><Setter Property="Padding" Value="0"/><Setter Property="MinHeight" Value="0"/>
+        </Style></ListView.ItemContainerStyle>
+        <ListView.ItemTemplate><DataTemplate>
+          <Border Style="{StaticResource WorkbenchCardBorderStyle}" Margin="0,3" Padding="10,6"
+            Tag="{ThemeResource ProjectCardHoverBrush}" PointerEntered="ProjectCard_PointerEntered" PointerExited="ProjectCard_PointerExited" DataContextChanged="ProjectCard_DataContextChanged">
+            <Grid ColumnSpacing="10">
+              <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+              <Button Style="{StaticResource ProjectCardOpenButtonStyle}" Click="ProjectCardOpen_Click" HorizontalAlignment="Stretch"
+                AutomationProperties.Name="{Binding Name}" ToolTipService.ToolTip="{Binding RepositoryPath}">
+                <Grid ColumnSpacing="10">
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="3*"/><ColumnDefinition Width="2*"/></Grid.ColumnDefinitions>
+                  <Border Width="32" Height="32" CornerRadius="7" Background="{ThemeResource WorkbenchSoftFillBrush}" VerticalAlignment="Center"><SymbolIcon Symbol="Folder"/></Border>
+                  <StackPanel Grid.Column="1" Spacing="2">
+                    <TextBlock Text="{Binding Name}" FontSize="15" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                    <TextBlock Text="{Binding RepositoryPath}" FontSize="12" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                  </StackPanel>
+                  <StackPanel Grid.Column="2" Spacing="2" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding GitSummary}" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding GitSummary}"/>
+                    <TextBlock Text="{Binding Destination}" FontSize="12" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TextFillColorSecondaryBrush}" ToolTipService.ToolTip="{Binding Destination}"/>
+                  </StackPanel>
+                </Grid>
+              </Button>
+              <Button Grid.Column="1" Width="36" Height="34" Padding="0" Click="ProjectCardSettings_Click" VerticalAlignment="Center"
+                AutomationProperties.Name="Project settings" AutomationProperties.HelpText="{Binding Name}" ToolTipService.ToolTip="Project settings"><FontIcon Glyph="&#xE713;" FontSize="16"/></Button>
+            </Grid>
+          </Border>
+        </DataTemplate></ListView.ItemTemplate>
       </ListView>
     </Grid>
   </Border>
@@ -282,7 +329,7 @@
   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
   <StackPanel Spacing="6">
     <TextBlock Text="Project files" Style="{ThemeResource TitleTextBlockStyle}"/>
-    <TextBlock Text="Browse all local files, including untracked files, hidden files and build outputs. Use arrows to browse and checkboxes to select files or entire folders. Ctrl/Shift selects several files; hidden selections stay selected. No Git operation or upload occurs until you explicitly request it." TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+    <TextBlock Text="Browse local and generated files. Expand folders, select files with checkboxes or Ctrl/Shift, and double-click a file to open it in a code editor. Selections in collapsed folders are preserved." TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
     <StackPanel Orientation="Horizontal" Spacing="8">
       <Button x:Name="ProjectFilesUploadButton" Content="Upload selected…" IsEnabled="False" Click="ProjectFilesUpload_Click" Style="{StaticResource AccentButtonStyle}"/>
       <Button x:Name="ProjectFilesAddButton" Content="Add selected to Deploy" IsEnabled="False" Click="ProjectFilesAdd_Click"/>
@@ -294,13 +341,26 @@
   </StackPanel>
   <Border Grid.Row="1" Style="{StaticResource WorkbenchCardBorderStyle}">
     <ListView x:Name="ProjectFilesList" SelectionMode="Extended" SelectionChanged="ProjectFiles_SelectionChanged" DoubleTapped="ProjectFiles_DoubleTapped" RightTapped="ProjectFiles_RightTapped">
-      <ListView.ItemContainerStyle><Style TargetType="ListViewItem"><Setter Property="HorizontalContentAlignment" Value="Stretch"/></Style></ListView.ItemContainerStyle>
-      <ListView.ItemTemplate><DataTemplate><Grid Padding="6,3" ColumnSpacing="12"><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-        <Button Width="28" Height="28" Padding="0" Content="{Binding ExpandGlyph}" IsEnabled="{Binding IsFolder}" Click="ProjectFilesExpand_Click" ToolTipService.ToolTip="Expand or collapse folder"/>
-        <CheckBox Grid.Column="1" MinWidth="0" Padding="0" VerticalAlignment="Center" IsChecked="{Binding IsChecked, Mode=OneWay}" IsThreeState="{Binding IsFolder}" Click="ProjectFilesCheckbox_Click" AutomationProperties.Name="{Binding RelativePath}"/>
-        <TextBlock Grid.Column="2" VerticalAlignment="Center" Text="{Binding Label}" FontFamily="Consolas" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding RelativePath}"/>
-        <TextBlock Grid.Column="3" VerticalAlignment="Center" Text="{Binding Kind}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="12"/>
-      </Grid></DataTemplate></ListView.ItemTemplate>
+      <ListView.ItemContainerStyle><Style TargetType="ListViewItem">
+        <Setter Property="HorizontalContentAlignment" Value="Stretch"/><Setter Property="Padding" Value="0"/><Setter Property="MinHeight" Value="32"/>
+      </Style></ListView.ItemContainerStyle>
+      <ListView.ItemTemplate><DataTemplate>
+        <Grid Padding="5,1" ColumnSpacing="4" MinHeight="32">
+          <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="23"/><ColumnDefinition Width="22"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="29"/></Grid.ColumnDefinitions>
+          <Border Width="{Binding Indent}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="0,0,1,0" Opacity="{Binding IndentOpacity}"/>
+          <Button Grid.Column="1" Width="23" Height="25" MinWidth="0" MinHeight="0" Padding="0" Background="Transparent" BorderThickness="0"
+            Content="{Binding ExpandGlyph}" IsEnabled="{Binding IsFolder}" Opacity="{Binding ExpandOpacity}" Click="ProjectFilesExpand_Click" ToolTipService.ToolTip="Expand or collapse folder"/>
+          <CheckBox Grid.Column="2" MinWidth="0" Padding="0" VerticalAlignment="Center" IsChecked="{Binding IsChecked, Mode=OneWay}" IsThreeState="{Binding IsFolder}" Click="ProjectFilesCheckbox_Click" AutomationProperties.Name="{Binding RelativePath}"/>
+          <FontIcon Grid.Column="3" Glyph="{Binding IconGlyph}" FontSize="15" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center"/>
+          <TextBlock Grid.Column="4" VerticalAlignment="Center" Text="{Binding Name}" FontSize="13" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding RelativePath}"/>
+          <StackPanel Grid.Column="5" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+            <TextBlock Text="{Binding TypeBadge}" FontSize="11" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+            <TextBlock Text="{Binding SensitiveLabel}" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+          </StackPanel>
+          <Button Grid.Column="6" Width="28" Height="26" Padding="0" MinWidth="0" MinHeight="0" Background="Transparent" BorderThickness="0"
+            IsEnabled="{Binding IsFile}" Opacity="{Binding EditorOpacity}" Click="ProjectFilesOpenEditor_Click" AutomationProperties.Name="Open full file in code editor" ToolTipService.ToolTip="Open full file in code editor"><FontIcon Glyph="&#xE8A7;" FontSize="14"/></Button>
+        </Grid>
+      </DataTemplate></ListView.ItemTemplate>
     </ListView>
   </Border>
 </Grid>

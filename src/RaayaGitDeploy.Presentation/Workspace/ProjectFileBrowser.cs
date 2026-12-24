@@ -18,6 +18,23 @@ public sealed record ProjectFileRow(string RelativePath, string Name, int Depth,
     public string Label => new string(' ', Depth * 3) + Name;
     public string ExpandGlyph => IsFolder ? (IsExpanded ? "▾" : "▸") : "";
     public string Kind => IsFolder ? "Folder" : IsSensitive ? "Sensitive file" : "File";
+    public bool IsFile => !IsFolder;
+    public double Indent => Math.Clamp(Depth, 0, 15) * 14d;
+    public double IndentOpacity => Depth > 0 ? 0.65 : 0;
+    public double ExpandOpacity => IsFolder ? 1 : 0;
+    public double EditorOpacity => IsFile ? 1 : 0;
+    public string IconGlyph => IsFolder ? "\uE8B7" : "\uE8A5";
+    public string SensitiveLabel => IsSensitive ? "Sensitive" : "";
+    public string TypeBadge => IsFolder ? "" : Path.GetExtension(Name).ToLowerInvariant() switch
+    {
+        ".php" => "PHP", ".cs" => "C#", ".js" or ".mjs" or ".cjs" => "JS", ".ts" or ".tsx" => "TS",
+        ".jsx" => "JSX", ".vue" => "VUE", ".html" or ".htm" => "HTML", ".css" or ".scss" or ".sass" => "CSS",
+        ".json" => "JSON", ".xml" or ".xaml" => "XML", ".py" => "PY", ".java" => "JAVA", ".kt" or ".kts" => "KT",
+        ".sql" => "SQL", ".md" => "MD", ".yml" or ".yaml" => "YAML", ".ps1" => "PS",
+        ".png" or ".jpg" or ".jpeg" or ".webp" or ".svg" or ".ico" => "IMG",
+        ".pdf" => "PDF", ".zip" or ".rar" or ".7z" => "ZIP",
+        _ => ""
+    };
 }
 
 public sealed class ProjectFileBrowser

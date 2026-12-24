@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
@@ -162,31 +163,80 @@ public sealed partial class RepositoryWorkspacePage
         catch (Exception ex) { ShowError(ex.Message); }
     }
 
-    private void ProjectFiles_DoubleTapped(object sender, DoubleTappedRoutedEventArgs args)
+    private async void ProjectFiles_DoubleTapped(object sender, DoubleTappedRoutedEventArgs args)
     {
-        if (HistorySelectionBusy || _projectBrowser is null || FindProjectFileRow(args.OriginalSource) is not { IsFolder: true } row) return;
-        try { _projectBrowser.Toggle(row); RefreshProjectFilesSurface(); }
-        catch (Exception ex) { ShowError(ex.Message); }
+        if (HistorySelectionBusy || _projectBrowser is null || FindProjectFileRow(args.OriginalSource) is not { } row) return;
+        // A checkbox or row action already handles the gesture. Do not double-toggle or open another editor.
+        for (var element = args.OriginalSource as DependencyObject; element is not null && element != ProjectFilesList; element = VisualTreeHelper.GetParent(element))
+            if (element is Button or CheckBox) return;
         args.Handled = true;
+        try
+        {
+            if (row.IsFolder) { _projectBrowser.Toggle(row); RefreshProjectFilesSurface(); }
+            else await OpenProjectFileInEditorAsync(row);
+        }
+        catch (Exception ex) { ShowError(ex.Message); }
+    }
+
+    private async void ProjectFilesOpenEditor_Click(object sender, RoutedEventArgs args)
+    {
+        if (sender is FrameworkElement { DataContext: ProjectFileRow { IsFolder: false } row })
+            await OpenProjectFileInEditorAsync(row);
+    }
+
+    private bool _openingProjectFileEditor;
+    private async Task OpenProjectFileInEditorAsync(ProjectFileRow row)
+    {
+        if (_openingProjectFileEditor || HistorySelectionBusy || _projectBrowser is not { } browser || row.IsFolder) return;
+        _openingProjectFileEditor = true;
+        try
+        {
+            var root = RequiredRepository();
+            if (!string.Equals(browser.Root, System.IO.Path.GetFullPath(root), StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("The selected repository changed.");
+            var editor = ProjectFileEditor.FindInstalled()
+                ?? throw new InvalidOperationException("Install Visual Studio Code, Cursor or Notepad++ to open local source files.");
+            if (row.IsSensitive || ProjectFileBrowser.IsSensitivePath(row.RelativePath))
+            {
+                var confirm = new ContentDialog { XamlRoot = XamlRoot, Title = "Open sensitive file?",
+                    Content = "This file may contain credentials or private data. Open it locally in " + editor.Name + " only if you trust that editor and its extensions.",
+                    PrimaryButtonText = "Open locally", CloseButtonText = "Cancel", DefaultButton = ContentDialogButton.Close };
+                if (await confirm.ShowAsync() != ContentDialogResult.Primary) return;
+            }
+            if (!ReferenceEquals(browser, _projectBrowser) || !string.Equals(ViewModel.RepositoryPath, root, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("The selected repository changed.");
+            using var process = Process.Start(ProjectFileEditor.Prepare(root, row, editor));
+            if (process is null) throw new InvalidOperationException("The code editor did not start.");
+        }
+        catch (Exception error) { ShowError(error.Message); }
+        finally { _openingProjectFileEditor = false; }
     }
 
     private void ProjectFiles_RightTapped(object sender, RightTappedRoutedEventArgs args)
     {
         if (HistorySelectionBusy || _projectBrowser is null || FindProjectFileRow(args.OriginalSource) is not { IsFolder: false } row) return;
-        if (!_projectBrowser.Selected.Contains(row.RelativePath))
+        // Opening the menu or choosing the editor must not change the transfer selection.
+        var browser = _projectBrowser;
+        bool SelectForTransfer()
         {
-            _projectBrowser.ClearSelection();
-            _refreshingProjectFiles = true;
-            ProjectFilesList.SelectedItems.Clear();
-            _refreshingProjectFiles = false;
-            ProjectFilesList.SelectedItems.Add(row);
+            if (!ReferenceEquals(browser, _projectBrowser) || HistorySelectionBusy) return false;
+            if (!browser.Selected.Contains(row.RelativePath))
+            {
+                browser.ClearSelection();
+                browser.SetSelected(row, true);
+                RefreshProjectFilesSurface();
+            }
+            return true;
         }
         var upload = new MenuFlyoutItem { Text = "Upload selected…" };
-        upload.Click += ProjectFilesUpload_Click;
+        upload.Click += (source, eventArgs) => { if (SelectForTransfer()) ProjectFilesUpload_Click(source, eventArgs); };
         var menu = new MenuFlyout();
+        var open = new MenuFlyoutItem { Text = "Open full file in code editor" };
+        open.Click += async (_, _) => await OpenProjectFileInEditorAsync(row);
+        menu.Items.Add(open);
         menu.Items.Add(upload);
         var add = new MenuFlyoutItem { Text = "Add selected to Deploy" };
-        add.Click += ProjectFilesAdd_Click;
+        add.Click += (source, eventArgs) => { if (SelectForTransfer()) ProjectFilesAdd_Click(source, eventArgs); };
         menu.Items.Add(add);
         menu.ShowAt(ProjectFilesList, new Microsoft.UI.Xaml.Controls.Primitives.FlyoutShowOptions { Position = args.GetPosition(ProjectFilesList) });
         args.Handled = true;
