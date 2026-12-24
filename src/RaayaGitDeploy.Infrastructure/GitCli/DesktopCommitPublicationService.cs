@@ -6,18 +6,19 @@ using RaayaGitDeploy.Core.Git;
 
 namespace RaayaGitDeploy.Infrastructure.GitCli;
 
-public enum CommitPublicationState { Unknown, Published, Partial, NotPublished }
+public enum CommitPublicationState { Unknown, Published, Partial, NotPublished, Excluded }
 
 public sealed record CommitPublicationResult(CommitPublicationState State,int Matched,int Different,int Skipped,int Uncertain,
-    string TargetFingerprint,DateTimeOffset CheckedAt,string? Detail=null,int Superseded=0,int CheckoutMatches=0,string? ComparedHead=null);
+    string TargetFingerprint,DateTimeOffset CheckedAt,string? Detail=null,int Superseded=0,int CheckoutMatches=0,string? ComparedHead=null,int PolicyExcluded=0);
 
 /// <summary>Read-only comparison of committed paths with historical blobs and reachable, clean checked-out deployment versions.</summary>
 public sealed class DesktopCommitPublicationService(IGitRepositoryService git,IRemoteBlobReader remote)
 {
     private const long MaxBatchBytes=100*1024*1024;
     public async Task<CommitPublicationResult> CompareAsync(string repository,string commit,ServerProfile profile,
-        CancellationToken ct,IProgress<(int Completed,int Total)>? progress=null)
+        CancellationToken ct,IProgress<(int Completed,int Total)>? progress=null,IReadOnlyList<string>? exclusions=null)
     {
+        var excluded=ProjectPathExclusions.Normalize(exclusions);
         if(commit.Length is not (40 or 64)||!commit.All(Uri.IsHexDigit))throw new ArgumentException("An exact commit SHA is required.");
         var context=await git.GetContextAsync(repository,ct).ConfigureAwait(false);
         var fingerprint=ServerTargetIdentity.Fingerprint(profile);
@@ -26,10 +27,11 @@ public sealed class DesktopCommitPublicationService(IGitRepositoryService git,IR
         var changes=await git.GetCommitChangesAsync(repository,commit,ct).ConfigureAwait(false);
         if(changes.Count>1000)throw new InvalidOperationException("Too many paths to compare at once.");
         var candidates=new Dictionary<string,string>(StringComparer.Ordinal);
-        int skipped=0, matched=0,different=0,uncertain=0,limit=0,unavailable=0,superseded=0,checkoutMatches=0;
+        int skipped=0, matched=0,different=0,uncertain=0,limit=0,unavailable=0,superseded=0,checkoutMatches=0,policyExcluded=0;
         foreach(var change in changes)
         {
             var path=change.Path;
+            if(ProjectPathExclusions.Match(excluded,path) is not null){skipped++;policyExcluded++;continue;}
             if(change.Kind is not (GitChangeKind.Added or GitChangeKind.Modified or GitChangeKind.Renamed)
                 || IsProtected(path) || path.Contains('\\')) {skipped++;continue;}
             string? destination;
@@ -103,7 +105,8 @@ public sealed class DesktopCommitPublicationService(IGitRepositoryService git,IR
         }
         if(await git.GetContextAsync(repository,ct).ConfigureAwait(false)!=context)
             throw new InvalidOperationException("The checked-out HEAD changed during publication verification.");
-        var state=uncertain>0||matched+different==0?CommitPublicationState.Unknown
+        var state=uncertain==0&&matched+different==0&&policyExcluded>0?CommitPublicationState.Excluded
+            :uncertain>0||matched+different==0?CommitPublicationState.Unknown
             :different==0?CommitPublicationState.Published
             :matched==0?CommitPublicationState.NotPublished:CommitPublicationState.Partial;
         var detail=new List<string>();
@@ -112,8 +115,9 @@ public sealed class DesktopCommitPublicationService(IGitRepositoryService git,IR
         if(matched+different==0&&uncertain==0)detail.Add("No comparable mapped regular files in this commit.");
         if(superseded>0)detail.Add($"{superseded} path(s) match a newer version from the checked-out HEAD, not the historical commit bytes.");
         if(checkoutMatches>0)detail.Add($"{checkoutMatches} path(s) match verified clean checkout bytes (including Git line-ending conversion).");
+        if(policyExcluded>0)detail.Add($"{policyExcluded} path(s) intentionally excluded by project rules; never compared with the host.");
         if(skipped>0)detail.Add($"{skipped} path(s) excluded (unmapped, protected, deletion, or not a regular file).");
-        return new(state,matched,different,skipped,uncertain,fingerprint,DateTimeOffset.UtcNow,string.Join(" ",detail),superseded,checkoutMatches,context.HeadSha);
+        return new(state,matched,different,skipped,uncertain,fingerprint,DateTimeOffset.UtcNow,string.Join(" ",detail),superseded,checkoutMatches,context.HeadSha,policyExcluded);
     }
 
     private static bool ValidBlob(GitCommitBlobEntry blob)=>
@@ -161,16 +165,18 @@ public sealed class DesktopCommitPublicationService(IGitRepositoryService git,IR
         IReadOnlyList<string> commits,ServerProfile profile,DeploymentResult transfer,JsonDesktopProjectCatalog catalog,
         CancellationToken ct,IProgress<(int Completed,int Total)>? progress=null,string? uploadedHead=null)
     {
-        if(transfer.Stopped||transfer.UploadedCount==0||commits.Count==0)return [];
+        if(transfer.Stopped||commits.Count==0)return [];
+        var excludedOnly=transfer.UploadedCount==0&&transfer.Items.Count>0&&transfer.Items.Any(i=>i.Operation.ProjectExcluded)&&transfer.Items.All(i=>i.Status==DeploymentItemStatus.Skipped);
+        if(transfer.UploadedCount==0&&!excludedOnly)return [];
         if(uploadedHead is not null&&(await git.GetContextAsync(repository,ct).ConfigureAwait(false)).HeadSha!=uploadedHead)
             throw new InvalidOperationException("The checked-out HEAD changed after upload. Recheck the intended version explicitly.");
-        return await VerifySelectedAsync(repository,commits,profile,catalog,ct,progress).ConfigureAwait(false);
+        return await VerifySelectedAsync(repository,commits,profile,catalog,ct,progress,allowRemoteRead:!excludedOnly).ConfigureAwait(false);
     }
 
     /// <summary>Explicit read-only manual comparison; external uploads can be detected without any local upload history.</summary>
     public async Task<IReadOnlyList<DesktopCommitPublication>> VerifySelectedAsync(string repository,
         IReadOnlyList<string> commits,ServerProfile profile,JsonDesktopProjectCatalog catalog,
-        CancellationToken ct,IProgress<(int Completed,int Total)>? progress=null)
+        CancellationToken ct,IProgress<(int Completed,int Total)>? progress=null,bool allowRemoteRead=true)
     {
         var selected=commits.Distinct(StringComparer.OrdinalIgnoreCase).Take(100).ToArray();
         if(selected.Any(sha=>sha.Length is not (40 or 64)||!sha.All(Uri.IsHexDigit)))
@@ -181,14 +187,15 @@ public sealed class DesktopCommitPublicationService(IGitRepositoryService git,IR
         var fingerprint=ServerTargetIdentity.Fingerprint(profile);
         if(project?.ResolveTarget([profile]) is null)
             throw new InvalidOperationException("The saved project destination changed before verification.");
+        var exclusions=project!.ExclusionRules();
         var checkedContext=await git.GetContextAsync(root,ct).ConfigureAwait(false);
-        var verifier=new DesktopCommitPublicationService(git,new BatchReader(remote));
+        var verifier=new DesktopCommitPublicationService(git,new BatchReader(allowRemoteRead?remote:new NoRemoteRead()));
         var results=new List<DesktopCommitPublication>(selected.Length);
         foreach(var sha in selected)
         {
             ct.ThrowIfCancellationRequested();
             CommitPublicationResult result;
-            try {result=await verifier.CompareAsync(root,sha,profile,ct).ConfigureAwait(false);}
+            try {result=await verifier.CompareAsync(root,sha,profile,ct,exclusions:exclusions).ConfigureAwait(false);}
             catch(OperationCanceledException) when(ct.IsCancellationRequested){throw;}
             catch {result=new(CommitPublicationState.Unknown,0,0,0,1,fingerprint,DateTimeOffset.UtcNow,"Commit metadata or mapped host verification could not complete.");}
             results.Add(new(sha,result));
@@ -196,13 +203,19 @@ public sealed class DesktopCommitPublicationService(IGitRepositoryService git,IR
         }
         var current=(await catalog.LoadAsync(ct).ConfigureAwait(false)).SingleOrDefault(p=>string.Equals(p.RepositoryPath,root,
             OperatingSystem.IsWindows()?StringComparison.OrdinalIgnoreCase:StringComparison.Ordinal));
-        if(current?.ResolveTarget([profile]) is null)
+        if(current?.ResolveTarget([profile]) is null||!current.ExclusionRules().SequenceEqual(exclusions,StringComparer.OrdinalIgnoreCase))
             throw new InvalidOperationException("The saved project destination changed during verification.");
         if(await git.GetContextAsync(root,ct).ConfigureAwait(false)!=checkedContext||
             results.Any(r=>r.Result.ComparedHead is not null&&r.Result.ComparedHead!=checkedContext.HeadSha))
             throw new InvalidOperationException("The checked-out HEAD changed during publication verification.");
-        await catalog.RecordPublicationsAsync(root,results,ct).ConfigureAwait(false);
+        await catalog.RecordPublicationsAsync(root,results,ct,expectedExclusions:exclusions).ConfigureAwait(false);
         return results;
+    }
+
+    private sealed class NoRemoteRead:IRemoteBlobReader
+    {
+        public Task<RemoteBlobRead> ReadBlobAsync(ServerProfile profile,string path,long expectedSize,CancellationToken ct)=>
+            Task.FromResult(new RemoteBlobRead(RemoteBlobReadKind.Unknown,null));
     }
 
     // One bounded, request-local snapshot for overlapping paths across the selected commits.

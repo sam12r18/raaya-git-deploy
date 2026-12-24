@@ -68,12 +68,14 @@ public sealed class DeploymentPlanner
     }
 
     public DeploymentPlan Plan(
-        string repositoryRoot, ServerProfile profile, IEnumerable<DeploymentQueueItem> items, bool dryRun = false)
+        string repositoryRoot, ServerProfile profile, IEnumerable<DeploymentQueueItem> items, bool dryRun = false,
+        IReadOnlyList<string>? exclusions = null)
     {
         ArgumentNullException.ThrowIfNull(profile);
         ArgumentNullException.ThrowIfNull(items);
         var rules = DeploymentPathMappings.Normalize(profile.PathMappings, profile.RemoteRoot);
-        if (rules.Count == 0) return Plan(repositoryRoot, profile.RemoteRoot, items, dryRun);
+        var excluded=ProjectPathExclusions.Normalize(exclusions);
+        if (rules.Count == 0&&excluded.Count==0) return Plan(repositoryRoot, profile.RemoteRoot, items, dryRun);
         var root = Path.GetFullPath(repositoryRoot);
         // Validate every local path with the existing containment planner, then apply the chosen mapping.
         var queued = items.ToArray();
@@ -83,6 +85,16 @@ public sealed class DeploymentPlanner
         for (var i=0;i<queued.Length;i++)
         {
             var relative = Path.GetRelativePath(root, unmapped.Operations[i].LocalPath);
+            if(ProjectPathExclusions.Match(excluded,relative) is {} exclusion)
+            {
+                mapped.Add(new(DeploymentOperationKind.Skip,unmapped.Operations[i].LocalPath,string.Empty,ProjectPathExclusions.Reason(exclusion),ProjectExcluded:true));
+                continue;
+            }
+            if(rules.Count==0)
+            {
+                mapped.Add(Plan(root,profile.RemoteRoot,[queued[i]],dryRun).Operations[0]);
+                continue;
+            }
             var (destination, protectedReason) = DeploymentPathMappings.ResolveForPlan(rules, relative);
             if (protectedReason is not null)
             {

@@ -11,7 +11,8 @@ public sealed record DeploymentOperation(
     DeploymentOperationKind Kind,
     string LocalPath,
     string RemotePath,
-    string? SkipReason = null);
+    string? SkipReason = null,
+    bool ProjectExcluded = false);
 
 public sealed record DeploymentPlan(
     IReadOnlyList<DeploymentOperation> Operations,

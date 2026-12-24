@@ -201,6 +201,7 @@ public sealed partial class RepositoryWorkspacePage : Page
         try
         {
             var root = ViewModel.RepositoryPath ?? throw new InvalidOperationException("Open a repository first.");
+            await LoadProjectExclusionsAsync(root);
             if (_deployment.Queue.HistoryContext is { } history)
                 await _deployment.RefreshPendingDryRunAsync(root, history.Range, history.TargetFingerprint, CancellationToken.None);
             else if (_deployment.Queue.Items.All(item => item.Source == DeploymentQueueSource.ProjectBrowser))
@@ -232,6 +233,7 @@ public sealed partial class RepositoryWorkspacePage : Page
         {
             if (ViewModel.IsBusy || _gitMutationInProgress || _serverFormBusy || _deployment.IsExecuting || _stopDeployment is not null) throw new InvalidOperationException("Wait for the active Git/server/deployment operation.");
             if (string.IsNullOrWhiteSpace(ViewModel.RepositoryPath)) throw new InvalidOperationException("Open a repository first.");
+            await LoadProjectExclusionsAsync(RequiredRepository());
             if (_deployment.PreviewPlan is null) throw new InvalidOperationException("Run Dry Run before deployment.");
             var review = _deployment.PreviewReview ?? throw new InvalidOperationException("Dry Run review is missing or stale. Run Dry Run again before deployment.");
             var sensitive = review.Operations.Where(operation => operation.Kind == DeploymentOperationKind.Upload)

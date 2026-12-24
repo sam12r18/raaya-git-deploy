@@ -157,6 +157,7 @@ public sealed partial class RepositoryWorkspacePage
         try
         {
             var selection = await readSelection();
+            await LoadProjectExclusionsAsync(selection.Context.RootPath);
             await _deployment.LoadServersAsync(CancellationToken.None);
             if (_deployment.Servers.Profiles.Count == 0) throw new InvalidOperationException("Add a deployment target in Targets & mappings first.");
             // The project workspace uses its explicitly saved destination, never an inherited server.
@@ -302,7 +303,7 @@ public sealed partial class RepositoryWorkspacePage
             var failed=result.Items.Count(x=>x.Status==DeploymentItemStatus.Failed||x.Status==DeploymentItemStatus.Blocked);
             var outcome=$"{result.UploadedCount} uploaded • {result.SkippedCount} skipped • {failed} failed/blocked.";
             ShowQuickNotice(outcome+" See deployment history for details.",failed>0||result.Stopped);
-            if(result.UploadedCount==0||result.Stopped||commits.Count==0)return;
+            if(result.Stopped||commits.Count==0||(result.UploadedCount==0&&!result.Items.Any(i=>i.Operation.ProjectExcluded)))return;
             var verifying=true;
             try
             {
@@ -327,9 +328,10 @@ public sealed partial class RepositoryWorkspacePage
                 var partial=checks.Count(c=>c.Result.State==CommitPublicationState.Partial);
                 var unknown=checks.Count(c=>c.Result.State==CommitPublicationState.Unknown);
                 var notPublished=checks.Count(c=>c.Result.State==CommitPublicationState.NotPublished);
+                var excluded=checks.Count(c=>c.Result.State==CommitPublicationState.Excluded);
                 HistorySyncStatus.Text="Publication check completed.";
-                ShowQuickNotice($"{outcome} Host check: {published} published, {partial} partial, {notPublished} not published, {unknown} unknown.",
-                    failed>0||published!=checks.Count);
+                ShowQuickNotice($"{outcome} Host check: {published} published, {partial} partial, {notPublished} not published, {excluded} excluded, {unknown} unknown.",
+                    failed>0||published+excluded!=checks.Count);
             }
             catch(Exception)
             {

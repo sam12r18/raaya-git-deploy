@@ -9,7 +9,7 @@ public sealed class DeploymentDryRunViewModel(DeploymentPlanner planner)
     public DeploymentPlan Preview(
         string repositoryRoot,
         ServerProfile? selectedProfile,
-        IEnumerable<DeploymentQueueItem> queueItems)
+        IEnumerable<DeploymentQueueItem> queueItems,IReadOnlyList<string>? exclusions=null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(repositoryRoot);
         ArgumentNullException.ThrowIfNull(queueItems);
@@ -31,6 +31,6 @@ public sealed class DeploymentDryRunViewModel(DeploymentPlanner planner)
             repositoryRoot,
             selectedProfile,
             items,
-            dryRun: true);
+            dryRun: true,exclusions:exclusions);
     }
 }

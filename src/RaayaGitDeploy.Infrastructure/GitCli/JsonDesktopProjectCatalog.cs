@@ -4,8 +4,9 @@ using RaayaGitDeploy.Core.Deployment;
 namespace RaayaGitDeploy.Infrastructure.GitCli;
 
 /// <summary>Local path and explicit destination binding only; never credentials.</summary>
-public sealed record DesktopProjectEntry(string RepositoryPath,string? TargetId=null,string? TargetFingerprint=null,bool PreviewBeforeUpload=false,string? TargetLabel=null,string? BranchName=null,int? Ahead=null,int? Behind=null,IReadOnlyList<DesktopCommitPublication>? Publications=null)
+public sealed record DesktopProjectEntry(string RepositoryPath,string? TargetId=null,string? TargetFingerprint=null,bool PreviewBeforeUpload=false,string? TargetLabel=null,string? BranchName=null,int? Ahead=null,int? Behind=null,IReadOnlyList<DesktopCommitPublication>? Publications=null,IReadOnlyList<string>? ExcludedPaths=null)
 {
+    public IReadOnlyList<string> ExclusionRules()=>ProjectPathExclusions.Normalize(ExcludedPaths);
     public CommitPublicationResult? PublicationFor(string commit,ServerProfile profile)
     {
         var result=Publications?.FirstOrDefault(p=>p.CommitSha==commit&&p.Result.TargetFingerprint==ServerTargetIdentity.Fingerprint(profile))?.Result;
@@ -38,12 +39,14 @@ public sealed class JsonDesktopProjectCatalog(string storagePath)
     }
 
     public Task RememberAsync(string path,CancellationToken ct)=>UpdateAsync(path,existing=>existing??new DesktopProjectEntry(Normalize(path)),ct);
-    public Task BindAsync(string path,ServerProfile profile,bool preview,CancellationToken ct)
+    public Task BindAsync(string path,ServerProfile profile,bool preview,CancellationToken ct,IReadOnlyList<string>? exclusions=null)
     {
         ArgumentNullException.ThrowIfNull(profile);
         return UpdateAsync(path,existing=>{
             if(existing is null)throw new InvalidOperationException("Open the project before binding a server.");
-            return existing with{TargetId=profile.Id,TargetFingerprint=ServerTargetIdentity.Fingerprint(profile),
+            var rules=exclusions is null?existing.ExclusionRules():ProjectPathExclusions.Normalize(exclusions);
+            var same=existing.ExclusionRules().SequenceEqual(rules,StringComparer.OrdinalIgnoreCase);
+            return existing with{ExcludedPaths=rules,Publications=same?existing.Publications:[],TargetId=profile.Id,TargetFingerprint=ServerTargetIdentity.Fingerprint(profile),
                 TargetLabel=$"{profile.DisplayName} • {profile.Transport} {profile.Host}:{profile.Port}",PreviewBeforeUpload=preview};
         },ct);
     }
@@ -55,9 +58,10 @@ public sealed class JsonDesktopProjectCatalog(string storagePath)
     public Task RecordPublicationAsync(string path,string commit,CommitPublicationResult result,CancellationToken ct) =>
         RecordPublicationsAsync(path,[new(commit,result)],ct);
 
-    public Task RecordPublicationsAsync(string path,IReadOnlyList<DesktopCommitPublication> results,CancellationToken ct) =>
+    public Task RecordPublicationsAsync(string path,IReadOnlyList<DesktopCommitPublication> results,CancellationToken ct,IReadOnlyList<string>? expectedExclusions=null) =>
         UpdateAsync(path,existing=>{
-            if(existing is null||results.Any(p=>p.Result.TargetFingerprint!=existing.TargetFingerprint))
+            if(existing is null||results.Any(p=>p.Result.TargetFingerprint!=existing.TargetFingerprint)||
+                (expectedExclusions is not null&&!existing.ExclusionRules().SequenceEqual(expectedExclusions,StringComparer.OrdinalIgnoreCase)))
                 throw new InvalidOperationException("The saved project destination changed during comparison.");
             if(results.Any(p=>p.CommitSha.Length is not (40 or 64)||!p.CommitSha.All(Uri.IsHexDigit)))
                 throw new ArgumentException("Expected an exact commit SHA.");
@@ -106,6 +110,7 @@ public sealed class JsonDesktopProjectCatalog(string storagePath)
         if(entries.Length>500||entries.Any(e=>!Same(Normalize(e.RepositoryPath),e.RepositoryPath))||
             entries.Select(e=>e.RepositoryPath).Distinct(OperatingSystem.IsWindows()?StringComparer.OrdinalIgnoreCase:StringComparer.Ordinal).Count()!=entries.Length)
             throw new InvalidDataException("Project catalog invalid.");
+        foreach(var entry in entries) _=entry.ExclusionRules(); // fail closed on malformed persisted settings
         return entries;
     }
 }

@@ -18,7 +18,7 @@ public sealed record DeploymentItemResult(
 
 public sealed record DeploymentResult(IReadOnlyList<DeploymentItemResult> Items, bool Stopped = false)
 {
-    public bool Succeeded => !Stopped && Items.Count > 0 && Items.All(item => item.Succeeded);
+    public bool Succeeded => !Stopped && Items.Any(item => item.Succeeded) && Items.All(item => item.Succeeded || (item.Status==DeploymentItemStatus.Skipped&&item.Operation.ProjectExcluded));
     public int UploadedCount => Items.Count(item => item.Operation.Kind == DeploymentOperationKind.Upload && item.Status == DeploymentItemStatus.Succeeded);
     public int SkippedCount => Items.Count(item => item.Status == DeploymentItemStatus.Skipped);
 }

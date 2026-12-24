@@ -834,6 +834,40 @@ public sealed class DeploymentWorkspaceViewModelTests
         finally { Directory.Delete(root,true); }
     }
 
+    [Fact]
+    public async Task ProjectRulesApplyToDirectCommitManualAndAdvancedQueueAndInvalidateStaleReview()
+    {
+        var root=Path.Combine(Path.GetTempPath(),$"rgd-excluded-queue-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(Path.Combine(root,"docs"));
+        Directory.CreateDirectory(Path.Combine(root,"docs2"));
+        try
+        {
+            File.WriteAllText(Path.Combine(root,"docs","test.md"),"excluded");
+            File.WriteAllText(Path.Combine(root,"docs2","app.php"),"deployable");
+            var target=new ServerProfile("target","Target","example.test",22,"user","/",ServerAuthenticationMode.SshKey,"key",PathMappings:[new(".","/site")]);
+            var planner=new DeploymentPlanner();var transport=new FakeTransport();var history=new FakeHistoryStore();
+            var git=new ReviewGitStub(new GitRepositoryContext(root,"master","target")){Status=[new("docs/test.md",GitChangeKind.Modified,null,false,true)],HeadClean=path=>path=="docs2/app.php"};
+            var sut=new DeploymentWorkspaceViewModel(new DeploymentQueueViewModel(),new ServersViewModel(new FakeStore(target),transport),new DeploymentDryRunViewModel(planner),planner,new DeploymentExecutor(transport),history,git);
+            await sut.LoadServersAsync(CancellationToken.None);sut.ConfigureProjectExclusions(["docs"]);
+            var direct=await sut.PrepareDirectUploadAsync(new HistoryDeploymentPreview(git.Context,[new("docs/test.md",GitChangeKind.Modified),new("docs2/app.php",GitChangeKind.Modified)],1,true),target,CancellationToken.None);
+            Assert.Equal(1,direct.PreviewReview!.UploadCount);Assert.True(Assert.Single(direct.PreviewReview.SkippedOperations).ProjectExcluded);
+            var result=await sut.ExecuteQuickDirectUploadAsync(direct,root,false,CancellationToken.None);
+            Assert.True(result.Succeeded);Assert.Equal("/site/docs2/app.php",Assert.Single(transport.Uploads).RemotePath);
+            Assert.Contains((await history.LoadAsync(CancellationToken.None)).Single().Items,x=>x.Operation.ProjectExcluded&&x.Status==DeploymentItemStatus.Skipped);
+            var manual=await sut.PrepareProjectFilesUploadAsync(root,["docs/test.md"],target,CancellationToken.None);
+            result=await sut.ExecuteProjectFilesUploadAsync(manual,root,false,CancellationToken.None);
+            Assert.False(result.Succeeded);Assert.Equal(1,result.SkippedCount);Assert.Single(transport.Uploads);
+            sut.Queue.AddProjectFiles(root,["docs/test.md","docs2/app.php"]);sut.RefreshDryRunPreview(root);
+            Assert.Equal(1,sut.PreviewReview!.UploadCount);
+            sut.ConfigureProjectExclusions(["docs","docs2"]);Assert.Null(sut.PreviewReview);
+            await Assert.ThrowsAsync<InvalidOperationException>(()=>sut.ExecuteQuickDirectUploadAsync(direct,root,false,CancellationToken.None));
+            sut.RefreshDryRunPreview(root);
+            result=await sut.ExecuteAsync(root,CancellationToken.None);
+            Assert.Equal(2,result.SkippedCount);Assert.Single(transport.Uploads);
+        }
+        finally{Directory.Delete(root,true);}
+    }
+
     private sealed class ReviewGitStub(GitRepositoryContext context) : IGitRepositoryService
     {
         public GitRepositoryContext Context {get;set;}=context;

@@ -42,12 +42,13 @@ public sealed partial class RepositoryWorkspacePage
             CommitPublicationState.Published=>"Published",
             CommitPublicationState.Partial=>"Partial",
             CommitPublicationState.NotPublished=>"Not published",
+            CommitPublicationState.Excluded=>"Excluded",
             _=>"Unknown"
         };
         ApplyPublicationBadgeStyle(button,result?.State??CommitPublicationState.Unknown);
         button.IsEnabled=target is not null&&!HistorySelectionBusy&&!_deployClickInProgress;
         ToolTipService.SetToolTip(button,result is null?"Compare committed paths and clean checked-out versions with the saved host (read-only)."
-            :$"Last check: {result.CheckedAt.ToLocalTime():g}. Matched {result.Matched}, different {result.Different}, excluded {result.Skipped}, uncertain {result.Uncertain}, newer HEAD {result.Superseded}, checkout bytes {result.CheckoutMatches}. {result.Detail} Click to recheck.");
+            :$"Last check: {result.CheckedAt.ToLocalTime():g}. Matched {result.Matched}, different {result.Different}, skipped {result.Skipped} ({result.PolicyExcluded} project exclusions), uncertain {result.Uncertain}, newer HEAD {result.Superseded}, checkout bytes {result.CheckoutMatches}. {result.Detail} Click to recheck.");
     }
 
     private async void CompareCommitPublication_Click(object sender,RoutedEventArgs args)
@@ -96,8 +97,8 @@ public sealed partial class RepositoryWorkspacePage
                 RefreshPublicationBadges();
                 var summary=results.Count==1
                     ? $"Host check: {results[0].Result.State}. {results[0].Result.Matched} matched, {results[0].Result.Different} different, {results[0].Result.Skipped} skipped, {results[0].Result.Uncertain} uncertain. {results[0].Result.Detail}"
-                    : $"Host check: {results.Count(c=>c.Result.State==CommitPublicationState.Published)} published, {results.Count(c=>c.Result.State==CommitPublicationState.Partial)} partial, {results.Count(c=>c.Result.State==CommitPublicationState.NotPublished)} not published, {results.Count(c=>c.Result.State==CommitPublicationState.Unknown)} unknown. Hover a badge for details.";
-                ShowQuickNotice(summary,results.Any(c=>c.Result.State!=CommitPublicationState.Published));
+                    : $"Host check: {results.Count(c=>c.Result.State==CommitPublicationState.Published)} published, {results.Count(c=>c.Result.State==CommitPublicationState.Partial)} partial, {results.Count(c=>c.Result.State==CommitPublicationState.NotPublished)} not published, {results.Count(c=>c.Result.State==CommitPublicationState.Excluded)} excluded, {results.Count(c=>c.Result.State==CommitPublicationState.Unknown)} unknown. Hover a badge for details.";
+                ShowQuickNotice(summary,results.Any(c=>c.Result.State is not (CommitPublicationState.Published or CommitPublicationState.Excluded)));
             }
             finally{comparing=false;EndGitMutation();}
         }

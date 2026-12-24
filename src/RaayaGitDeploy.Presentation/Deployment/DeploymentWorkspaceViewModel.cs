@@ -21,6 +21,17 @@ public sealed class DeploymentWorkspaceViewModel
     private IReadOnlyList<string>? _manualBrowserFiles;
     private bool _manualBrowserSensitiveApproved;
     private IReadOnlyList<DeploymentOperation> _directExclusions = [];
+    private IReadOnlyList<string> _projectExclusions=[];
+
+    public void ConfigureProjectExclusions(IEnumerable<string>? rules)
+    {
+        if(IsExecuting)throw new InvalidOperationException("Wait until deployment finishes before changing exclusion rules.");
+        var normalized=ProjectPathExclusions.Normalize(rules);
+        if(_projectExclusions.SequenceEqual(normalized,StringComparer.OrdinalIgnoreCase))return;
+        _projectExclusions=normalized;InvalidateReview();
+    }
+
+    private bool SameProjectExclusions(DeploymentWorkspaceViewModel other)=>_projectExclusions.SequenceEqual(other._projectExclusions,StringComparer.OrdinalIgnoreCase);
 
     public DeploymentWorkspaceViewModel(DeploymentQueueViewModel queue, ServersViewModel servers, DeploymentDryRunViewModel dryRun, DeploymentPlanner planner, DeploymentExecutor executor, IDeploymentHistoryStore historyStore, IGitRepositoryService? git = null)
     {
@@ -65,8 +76,9 @@ public sealed class DeploymentWorkspaceViewModel
         if (uploads.Length == 0) throw new InvalidOperationException("No uploadable files selected. Remote deletion is available only in the advanced queue.");
         var direct = new DeploymentWorkspaceViewModel(new DeploymentQueueViewModel(), Servers.ForReview(target),
             _dryRun, _planner, _executor, _historyStore, _git);
+        direct.ConfigureProjectExclusions(_projectExclusions);
         direct.Queue.AddHistorySelection(selection with { Changes = uploads }, ServerTargetIdentity.Fingerprint(target));
-        direct._directExclusions = DirectDeletionExclusions(selection.Context.RootPath,
+        direct._directExclusions = direct.DirectDeletionExclusions(selection.Context.RootPath,
             selection.Changes.Where(change => change.Kind == GitChangeKind.Deleted).Select(change => change.Path));
         var pin = direct.Queue.HistoryContext!;
         await direct.RefreshPendingDryRunAsync(selection.Context.RootPath, pin.Range, pin.TargetFingerprint, token, includeDirectExclusions: true, verifySelectedHeadFilesOnly: selection.VerifySelectedHeadFilesOnly);
@@ -83,13 +95,14 @@ public sealed class DeploymentWorkspaceViewModel
         token.ThrowIfCancellationRequested();
         var direct = new DeploymentWorkspaceViewModel(new DeploymentQueueViewModel(), Servers.ForReview(target),
             _dryRun, _planner, _executor, _historyStore, _git);
+        direct.ConfigureProjectExclusions(_projectExclusions);
         direct._manualBrowserRoot = Path.GetFullPath(root);
         direct._manualBrowserFiles = selected.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         direct.Queue.AddManualBrowserFiles(direct._manualBrowserRoot, direct._manualBrowserFiles);
         var errors = new List<string>();
         foreach (var item in direct.Queue.Items)
         {
-            try { _planner.Plan(root, target, new[] { item }, dryRun: true); }
+            try { _planner.Plan(root, target, new[] { item }, dryRun: true,exclusions:_projectExclusions); }
             catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
             { errors.Add($"{Path.GetRelativePath(root, item.LocalPath)}: {ex.Message}"); }
         }
@@ -108,7 +121,7 @@ public sealed class DeploymentWorkspaceViewModel
             throw new InvalidOperationException("A deployment is already in progress.");
         try
         {
-            if (!direct.CanDeploy || direct._manualBrowserFiles is not { } files || direct._manualBrowserRoot != Path.GetFullPath(repositoryRoot) ||
+            if (!SameProjectExclusions(direct)||!direct.CanDeploy || direct._manualBrowserFiles is not { } files || direct._manualBrowserRoot != Path.GetFullPath(repositoryRoot) ||
                 direct.PreviewReview?.Operations.Any(operation => operation.Kind == DeploymentOperationKind.Delete) != false || direct.Servers.SelectedProfile is not { } target || !Servers.Profiles.Contains(target))
                 throw new InvalidOperationException("Project file or target review is stale. Review again.");
             if (!sensitiveConfirmed && direct.PreviewReview!.Operations.Any(operation => operation.Kind == DeploymentOperationKind.Upload &&
@@ -142,7 +155,7 @@ public sealed class DeploymentWorkspaceViewModel
         var errors = new List<string>();
         foreach (var item in uploads)
         {
-            try { _planner.Plan(context.RootPath, target, new[] { item }, dryRun: true); }
+            try { _planner.Plan(context.RootPath, target, new[] { item }, dryRun: true,exclusions:_projectExclusions); }
             catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
             { errors.Add($"{Path.GetRelativePath(context.RootPath, Path.GetFullPath(item.LocalPath, context.RootPath))}: {ex.Message}"); }
         }
@@ -150,6 +163,7 @@ public sealed class DeploymentWorkspaceViewModel
             throw new InvalidOperationException("Selected paths cannot be mapped. Cancel and deselect these rows or update Targets & mappings, then try again.\n" + string.Join("\n", errors));
         var direct = new DeploymentWorkspaceViewModel(new DeploymentQueueViewModel(), Servers.ForReview(target),
             _dryRun, _planner, _executor, _historyStore, _git);
+        direct.ConfigureProjectExclusions(_projectExclusions);
         direct._directExclusions = DirectDeletionExclusions(context.RootPath,
             selected.Where(item => item.Action == DeploymentQueueAction.Delete).Select(item => item.LocalPath));
         if (Queue.HistoryContext is null && uploads.All(item => item.Source == DeploymentQueueSource.ProjectBrowser))
@@ -179,7 +193,7 @@ public sealed class DeploymentWorkspaceViewModel
         try
         {
             var uploads = selected.Where(item => item.Action == DeploymentQueueAction.Upload).Distinct().ToArray();
-            if (Queue.Version != expectedVersion || selected.Any(item => !Queue.Items.Contains(item)) ||
+            if (!SameProjectExclusions(direct)||Queue.Version != expectedVersion || selected.Any(item => !Queue.Items.Contains(item)) ||
                 !direct.CanDeploy || direct.PreviewReview?.Operations.Any(operation => operation.Kind == DeploymentOperationKind.Delete) != false ||
                 direct.Servers.SelectedProfile is not { } target || !Servers.Profiles.Contains(target))
                 throw new InvalidOperationException("Queue or target changed after review. Review again.");
@@ -211,7 +225,7 @@ public sealed class DeploymentWorkspaceViewModel
         if(Interlocked.CompareExchange(ref _executionInProgress,1,0)!=0)
             throw new InvalidOperationException("A deployment is already in progress.");
         try{
-            if(!direct.CanDeploy || direct.Queue.HistoryContext is not { } pin ||
+            if(!SameProjectExclusions(direct)||!direct.CanDeploy || direct.Queue.HistoryContext is not { } pin ||
                 !string.Equals(Path.GetFullPath(repositoryRoot),Path.GetFullPath(pin.Range.RepositoryPath),StringComparison.OrdinalIgnoreCase)||
                 direct.PreviewReview?.Operations.Any(operation=>operation.Kind==DeploymentOperationKind.Delete)!=false||
                 direct.Servers.SelectedProfile is not { } target || !Servers.Profiles.Contains(target))
@@ -229,7 +243,7 @@ public sealed class DeploymentWorkspaceViewModel
     /// <summary>Adopt exactly the reviewed file snapshot; do not capture changed files after user confirmation.</summary>
     public void AdoptDirectUpload(DeploymentWorkspaceViewModel direct, bool replaceQueue)
     {
-        if (IsExecuting || direct.IsExecuting || !direct.CanDeploy || direct.Queue.HistoryContext is not { } pin ||
+        if (IsExecuting || direct.IsExecuting || !SameProjectExclusions(direct)||!direct.CanDeploy || direct.Queue.HistoryContext is not { } pin ||
             direct.PreviewReview?.Operations.Any(operation => operation.Kind == DeploymentOperationKind.Delete) != false || direct.PreviewPlan is null ||
             direct.Servers.SelectedProfile is not { } target || !Servers.Profiles.Contains(target))
             throw new InvalidOperationException("Direct upload review is stale. Review again.");
@@ -247,7 +261,7 @@ public sealed class DeploymentWorkspaceViewModel
     }
 
     public async Task LoadHistoryAsync(CancellationToken cancellationToken) => History = await _historyStore.LoadAsync(cancellationToken);
-    private static IReadOnlyList<DeploymentOperation> DirectDeletionExclusions(string root, IEnumerable<string> paths)
+    private IReadOnlyList<DeploymentOperation> DirectDeletionExclusions(string root, IEnumerable<string> paths)
     {
         return paths.Distinct(StringComparer.OrdinalIgnoreCase).Select(path =>
         {
@@ -255,16 +269,18 @@ public sealed class DeploymentWorkspaceViewModel
             var relative = Path.GetRelativePath(root, full);
             if (relative is "." or ".." || Path.IsPathRooted(relative) || relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal))
                 throw new InvalidOperationException("The selected deletion path is outside the repository.");
-            return new DeploymentOperation(DeploymentOperationKind.Skip, full, "", "Direct upload does not delete remote files.");
+            var rule=ProjectPathExclusions.Match(_projectExclusions,relative);
+            return rule is null?new DeploymentOperation(DeploymentOperationKind.Skip, full, "", "Direct upload does not delete remote files."):
+                new DeploymentOperation(DeploymentOperationKind.Skip,full,"",ProjectPathExclusions.Reason(rule),ProjectExcluded:true);
         }).ToArray();
     }
     private DeploymentPlan IncludeDirectExclusions(DeploymentPlan plan) => _directExclusions.Count == 0 ? plan :
         plan with { Operations = plan.Operations.Concat(_directExclusions).ToArray() };
-    public DeploymentPlan CreateDryRunPreview(string repositoryRoot) => IncludeDirectExclusions(_dryRun.Preview(repositoryRoot, Servers.SelectedProfile, Queue.Items));
+    public DeploymentPlan CreateDryRunPreview(string repositoryRoot) => IncludeDirectExclusions(_dryRun.Preview(repositoryRoot, Servers.SelectedProfile, Queue.Items,_projectExclusions));
 
     private void ValidateProjectBrowserQueueFiles(string repositoryRoot)
     {
-        foreach (var item in Queue.Items.Where(item => item.Source == DeploymentQueueSource.ProjectBrowser))
+        foreach (var item in Queue.Items.Where(item => item.Source == DeploymentQueueSource.ProjectBrowser&&ProjectPathExclusions.Match(_projectExclusions,Path.GetRelativePath(repositoryRoot,item.LocalPath)) is null))
             ProjectFileBrowser.ValidateFile(repositoryRoot, Path.GetRelativePath(repositoryRoot, item.LocalPath).Replace('\\', '/'));
     }
 
@@ -309,7 +325,7 @@ public sealed class DeploymentWorkspaceViewModel
         var coversAll = false;
         try
         {
-            var expected = _planner.Plan(repositoryRoot, profile, range.RequiredItems, dryRun: true);
+            var expected = _planner.Plan(repositoryRoot, profile, range.RequiredItems, dryRun: true,exclusions:_projectExclusions);
             var selected = plan.Operations.ToHashSet();
             coversAll = !verifySelectedHeadFilesOnly && range.CanAdvanceBaseline && !expected.Operations.Any(operation => operation.Kind == DeploymentOperationKind.Skip) &&
                 !plan.Operations.Any(operation => operation.Kind == DeploymentOperationKind.Skip) && !Queue.Items.Any(item => item.Source == DeploymentQueueSource.ProjectBrowser) && expected.Operations.Count > 0 && expected.Operations.All(selected.Contains);
@@ -371,7 +387,7 @@ public sealed class DeploymentWorkspaceViewModel
         if (Queue.HistoryContext is not null)
         {
             var fileComparer = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-            foreach (var deletion in Queue.Items.Where(item => item.Action == DeploymentQueueAction.Delete))
+            foreach (var deletion in Queue.Items.Where(item => item.Action == DeploymentQueueAction.Delete&&ProjectPathExclusions.Match(_projectExclusions,Path.GetRelativePath(context.RepositoryPath,item.LocalPath)) is null))
             {
                 var relative = Path.GetRelativePath(context.RepositoryPath, deletion.LocalPath).Replace('\\', '/');
                 if (File.Exists(deletion.LocalPath) || Directory.Exists(deletion.LocalPath) ||
@@ -379,7 +395,7 @@ public sealed class DeploymentWorkspaceViewModel
                         change.Path.StartsWith(relative + "/", fileComparer) || relative.StartsWith(change.Path + "/", fileComparer)))
                     throw new InvalidOperationException($"A local file or directory now occupies the selected deletion path: {deletion.LocalPath}. Clear the queue and review again.");
             }
-            foreach (var upload in Queue.Items.Where(item => item.Action == DeploymentQueueAction.Upload))
+            foreach (var upload in Queue.Items.Where(item => item.Action == DeploymentQueueAction.Upload&&ProjectPathExclusions.Match(_projectExclusions,Path.GetRelativePath(context.RepositoryPath,item.LocalPath)) is null))
             {
                 var relative = Path.GetRelativePath(context.RepositoryPath, upload.LocalPath);
                 var local = context.RepositoryPath;
@@ -401,6 +417,7 @@ public sealed class DeploymentWorkspaceViewModel
     {
         if (IsExecuting) throw new InvalidOperationException("Wait for the active deployment to finish before switching repositories.");
         Queue.Clear();
+        _projectExclusions=[];
         _directExclusions = [];
         InvalidateReview();
         LastResult = null;
@@ -455,7 +472,7 @@ public sealed class DeploymentWorkspaceViewModel
             if (!IsReviewCurrent) throw new InvalidOperationException("Deployment inputs changed after Dry Run. Run Dry Run again and review the updated plan before deploying.");
 
             LastBaselineAdvanced = false;
-            var plan = IncludeDirectExclusions(_planner.Plan(repositoryRoot, profile, Queue.Items, dryRun: false));
+            var plan = IncludeDirectExclusions(_planner.Plan(repositoryRoot, profile, Queue.Items, dryRun: false,exclusions:_projectExclusions));
             if (!sensitiveConfirmed && plan.Operations.Any(operation => operation.Kind == DeploymentOperationKind.Upload &&
                 ProjectFileBrowser.IsSensitivePath(Path.GetRelativePath(repositoryRoot, operation.LocalPath))))
                 throw new InvalidOperationException("Explicitly confirm sensitive-file transfer.");
@@ -477,7 +494,7 @@ public sealed class DeploymentWorkspaceViewModel
                 if (!_manualBrowserSensitiveApproved && plan.Operations.Any(operation => operation.Kind == DeploymentOperationKind.Upload &&
                     ProjectFileBrowser.IsSensitivePath(Path.GetRelativePath(repositoryRoot, operation.LocalPath))))
                     throw new InvalidOperationException("Explicitly confirm sensitive-file transfer.");
-                foreach (var file in manualFiles) ProjectFileBrowser.ValidateFile(repositoryRoot, file);
+                foreach (var file in manualFiles.Where(file=>ProjectPathExclusions.Match(_projectExclusions,file) is null)) ProjectFileBrowser.ValidateFile(repositoryRoot, file);
             }
             IDisposable lease;
             try { lease = (_previewFiles ?? throw new InvalidOperationException("Run Dry Run again.")).AcquireValidated(cancellationToken); }

@@ -254,6 +254,86 @@ public sealed class DesktopCommitPublicationTests
         Assert.Equal(current,(project with{Publications=[new(sha,current)]}).PublicationFor(sha,target));
     }
 
+    [Fact]
+    public void LiteralProjectRulesSkipUploadsAndDeletesButNotSimilarlyNamedPaths()
+    {
+        var root=Path.GetFullPath(Path.Combine(Path.GetTempPath(),"project-exclusions"));
+        var profile=new ServerProfile("target","test","example.invalid",21,"user","/",ServerAuthenticationMode.ExternalCredentialReference,"test",ServerTransportKind.Ftps,[new(".","/site")]);
+        var rules=ProjectPathExclusions.Normalize(["docs\\","tests/","config/local.json","DOCS"]);
+        Assert.Equal(3,rules.Count);
+        Assert.Equal("docs",ProjectPathExclusions.Match(rules,"docs/nested/readme.md"));
+        Assert.Null(ProjectPathExclusions.Match(rules,"docs2/readme.md"));
+        Assert.Null(ProjectPathExclusions.Match(rules,"config/local.json.bak"));
+        var plan=new DeploymentPlanner().Plan(root,profile,[
+            new("docs/readme.md",DeploymentQueueSource.GitSelection),
+            new("tests/example.php",DeploymentQueueSource.GitSelection,Action:DeploymentQueueAction.Delete),
+            new("docs2/page.php",DeploymentQueueSource.GitSelection),
+            new("config/local.json",DeploymentQueueSource.GitSelection)
+        ],true,rules);
+        Assert.Equal(3,plan.Operations.Count(x=>x.ProjectExcluded&&x.Kind==DeploymentOperationKind.Skip&&x.RemotePath==""));
+        Assert.Equal("/site/docs2/page.php",Assert.Single(plan.Operations,x=>x.Kind==DeploymentOperationKind.Upload).RemotePath);
+        var results=plan.Operations.Select(op=>new DeploymentItemResult(op,op.ProjectExcluded?DeploymentItemStatus.Skipped:DeploymentItemStatus.Succeeded)).ToArray();
+        Assert.True(new DeploymentResult(results).Succeeded);
+        Assert.False(new DeploymentResult(results.Where(x=>x.Operation.ProjectExcluded).ToArray()).Succeeded);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("/docs")]
+    [InlineData("C:\\docs")]
+    [InlineData("../docs")]
+    [InlineData("app/../docs")]
+    [InlineData(".")]
+    [InlineData("docs/*")]
+    public void UnsafeProjectExclusionRulesFailClosed(string rule)=>Assert.Throws<ArgumentException>(()=>ProjectPathExclusions.Normalize([rule]));
+
+    [Fact]
+    public async Task ProjectExclusionsPersistInvalidateBadgesAndNeverReadExcludedHostPaths()
+    {
+        var ct=TestContext.Current.CancellationToken;
+        var folder=Path.Combine(Path.GetTempPath(),$"rgd-exclusions-{Guid.NewGuid():N}");
+        var root=Path.Combine(folder,"repo");Directory.CreateDirectory(root);
+        var runner=new GitProcessRunner();
+        async Task<string> Git(params string[] args)
+        {
+            var result=await runner.RunAsync(root,args,ct);
+            Assert.True(result.ExitCode==0,result.StandardError);return result.StandardOutput.Trim();
+        }
+        try
+        {
+            await Git("init","-b","main");await Git("config","user.name","Test");await Git("config","user.email","test@example.invalid");
+            Directory.CreateDirectory(Path.Combine(root,"docs"));Directory.CreateDirectory(Path.Combine(root,"tests"));
+            await File.WriteAllBytesAsync(Path.Combine(root,"app.php"),[1,2],ct);
+            await File.WriteAllTextAsync(Path.Combine(root,"docs","note.md"),"not deployed",ct);
+            await File.WriteAllTextAsync(Path.Combine(root,"tests","test.php"),"not deployed",ct);
+            await Git("add",".");await Git("commit","-m","fixture");var sha=await Git("rev-parse","HEAD");
+            var target=new ServerProfile("target","test","example.invalid",21,"user","/",ServerAuthenticationMode.ExternalCredentialReference,"test",ServerTransportKind.Ftps);
+            var catalog=new JsonDesktopProjectCatalog(Path.Combine(folder,"projects.json"));
+            await catalog.RememberAsync(root,ct);await catalog.BindAsync(root,target,false,ct,["docs/","tests"]);
+            var remote=new FakeReader(new Dictionary<string,RemoteBlobRead>{["/app.php"]=new(RemoteBlobReadKind.Content,[1,2])});
+            var service=new DesktopCommitPublicationService(new GitRepositoryService(runner),remote);
+            var results=await service.VerifySelectedAsync(root,[sha],target,catalog,ct);
+            Assert.Equal(CommitPublicationState.Published,results[0].Result.State);
+            Assert.Equal(2,results[0].Result.PolicyExcluded);
+            Assert.Equal(new[]{"/app.php"},remote.Paths);
+            var saved=Assert.Single(await new JsonDesktopProjectCatalog(Path.Combine(folder,"projects.json")).LoadAsync(ct));
+            Assert.Equal(new[]{"docs","tests"},saved.ExclusionRules());
+            Assert.NotNull(saved.PublicationFor(sha,target));
+            await catalog.BindAsync(root,target,false,ct,["docs","tests","app.php"]);
+            Assert.Null((await catalog.LoadAsync(ct)).Single().PublicationFor(sha,target));
+            var transfer=new DeploymentResult([new(new(DeploymentOperationKind.Skip,Path.Combine(root,"app.php"),"",ProjectPathExclusions.Reason("app.php"),true),DeploymentItemStatus.Skipped)]);
+            results=await service.VerifyAfterUploadAsync(root,[sha],target,transfer,catalog,ct);
+            Assert.Equal(CommitPublicationState.Excluded,results[0].Result.State);
+            Assert.Equal(3,results[0].Result.PolicyExcluded);
+            Assert.Single(remote.Paths); // no extra host read
+        }
+        finally
+        {
+            foreach(var file in Directory.EnumerateFiles(folder,"*",SearchOption.AllDirectories))File.SetAttributes(file,FileAttributes.Normal);
+            Directory.Delete(folder,true);
+        }
+    }
+
     private sealed class FakeReader(Dictionary<string,RemoteBlobRead> bytes):IRemoteBlobReader
     {
         public List<string> Paths {get;}=[];
