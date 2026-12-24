@@ -10,5 +10,6 @@ public enum WorkspaceSection
     Servers,
     History,
     ProjectFiles,
-    Projects
+    Projects,
+    ProjectSettings
 }

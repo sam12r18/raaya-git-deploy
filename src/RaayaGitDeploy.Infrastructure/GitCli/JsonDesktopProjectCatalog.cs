@@ -25,6 +25,16 @@ public sealed record DesktopProjectEntry(string RepositoryPath,string? TargetId=
     public string Name => Path.GetFileName(Path.TrimEndingDirectorySeparator(RepositoryPath));
     public string Destination => TargetLabel ?? "No target bound";
     public string GitSummary => $"{BranchName??"Branch not read"} • {(Behind.HasValue?$"{Behind} incoming / {Ahead} ahead":"incoming unknown")}";
+    public bool MatchesProjectSettings(DesktopProjectEntry original, ServerProfile? chosen, bool preview,
+        IReadOnlyList<string> exclusions, string? iconFile, IReadOnlyList<ProjectTestRule> testRules)
+    {
+        var expectedId=chosen?.Id??original.TargetId;
+        var expectedFingerprint=chosen is null?original.TargetFingerprint:ServerTargetIdentity.Fingerprint(chosen);
+        return string.Equals(RepositoryPath,original.RepositoryPath,OperatingSystem.IsWindows()?StringComparison.OrdinalIgnoreCase:StringComparison.Ordinal)
+            && TargetId==expectedId && TargetFingerprint==expectedFingerprint && PreviewBeforeUpload==preview && IconFile==iconFile
+            && ExclusionRules().SequenceEqual(ProjectPathExclusions.Normalize(exclusions),StringComparer.OrdinalIgnoreCase)
+            && ValidatedTestRules().Select(r=>r.Fingerprint).SequenceEqual(testRules.Select(ProjectTestRule.Normalize).Select(r=>r.Fingerprint),StringComparer.Ordinal);
+    }
     public ServerProfile? ResolveTarget(IEnumerable<ServerProfile> profiles) =>
         TargetId is null || TargetFingerprint is null ? null : profiles.SingleOrDefault(p=>p.Id==TargetId&&
             string.Equals(ServerTargetIdentity.Fingerprint(p),TargetFingerprint,StringComparison.Ordinal));

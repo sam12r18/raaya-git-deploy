@@ -1,0 +1,8 @@
+# Windows project settings workspace
+
+- Project gear in My projects and Project workspace opens a dedicated application surface rather than a scrolling ContentDialog. General/destination and deployment/test rules are separate cards; narrow windows stack the cards. The project path and fixed settings action/status area stay visible.
+- Save is an explicit action. It validates test rules and exclusions, imports the selected local icon, saves the catalog for the pinned repository, reloads it and compares icon, destination ID/fingerprint, preview preference, normalized exclusion paths and test-rule fingerprints. A write failure and a subsequent verification/refresh failure are distinguished. The loaded destination is not silently rebound when no target is selected.
+- Save keeps this page open with visible success or error; Back/Cancel returns to the original surface. Manage targets asks before discarding a modified draft. Project switching is disabled while editing settings; the populated advanced queue retains its active target.
+- New untouched blank test-rule drafts cannot block saving unrelated settings due to delayed WinUI control notifications. Invalid edited rules still require correction, with the reason in the fixed status area, not only inside the expander.
+- No deployment, network credential changes or transfer is initiated by saving project settings.
+- Verification: structural regression checks (page, two panes and save/readback flow), XAML event matching, catalog persistence test for icon + exact binding + preview + exclusions + test rules. Native UI interaction requires a Windows run.

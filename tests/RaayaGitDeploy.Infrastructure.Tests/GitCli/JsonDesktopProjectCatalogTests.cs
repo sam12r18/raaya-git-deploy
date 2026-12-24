@@ -33,6 +33,37 @@ public sealed class JsonDesktopProjectCatalogTests
     }
 
     [Fact]
+    public async Task SettingsSaveReadbackVerifiesIconDestinationAndRulesTogether()
+    {
+        var ct=TestContext.Current.CancellationToken;
+        var folder=Path.Combine(Path.GetTempPath(),Guid.NewGuid().ToString("N"));
+        var file=Path.Combine(folder,"projects.json");
+        var root=Path.Combine(folder,"repo");var other=Path.Combine(folder,"other");
+        var profile=ServerProfilePolicy.Create("target","Target","ftp.example.test",21,"user","/","private-reference",ServerTransportKind.Ftps);
+        var icon=new string('a',64)+".png";
+        var rule=ProjectTestRule.Normalize(new ProjectTestRule("rule","Node tests",ProjectTestRunner.Node,".","tests",[".test.js"],null));
+        try{
+            var store=new JsonDesktopProjectCatalog(file);
+            await store.RememberAsync(root,ct);await store.RememberAsync(other,ct);
+            var original=(await store.LoadAsync(ct)).Single(x=>x.RepositoryPath==root);
+            await store.SaveProjectSettingsAsync(root,profile,true,["docs","tests"],icon,ct,[rule]);
+            var loaded=await new JsonDesktopProjectCatalog(file).LoadAsync(ct);
+            var saved=loaded.Single(x=>x.RepositoryPath==root);
+            Assert.True(saved.MatchesProjectSettings(original,profile,true,["docs","tests"],icon,[rule]));
+            Assert.False(saved.MatchesProjectSettings(original,profile with{RemoteRoot="/changed"},true,["docs","tests"],icon,[rule]));
+            Assert.False(saved.MatchesProjectSettings(original,profile,false,["docs","tests"],icon,[rule]));
+            Assert.False(saved.MatchesProjectSettings(original,profile,true,["docs"],icon,[rule]));
+            Assert.False(saved.MatchesProjectSettings(original,profile,true,["docs","tests"],null,[rule]));
+            Assert.False(saved.MatchesProjectSettings(original,profile,true,["docs","tests"],icon,[]));
+            Assert.Null(loaded.Single(x=>x.RepositoryPath==other).TargetId);
+            Assert.DoesNotContain("private-reference",await File.ReadAllTextAsync(file,ct));
+            await store.SaveProjectSettingsAsync(root,null,false,[],null,ct,[]);
+            var noTargetChange=(await store.LoadAsync(ct)).Single(x=>x.RepositoryPath==root);
+            Assert.True(noTargetChange.MatchesProjectSettings(saved,null,false,[],null,[]));
+        } finally {if(Directory.Exists(folder))Directory.Delete(folder,true);}
+    }
+
+    [Fact]
     public async Task ImportedIconIsManagedLocallyAndInvalidReferencesAreRejected()
     {
         var directory=Path.Combine(Path.GetTempPath(),Guid.NewGuid().ToString("N"));
@@ -119,3 +150,4 @@ public sealed class JsonDesktopProjectCatalogTests
         Assert.False(Directory.Exists(folder));
     }
 }
+

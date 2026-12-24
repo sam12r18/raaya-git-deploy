@@ -53,6 +53,15 @@ public sealed partial class RepositoryWorkspacePage
 
     private void NavigateToSection(WorkspaceSection section)
     {
+        // The settings screen is a dedicated project route, opened only by the project gear.
+        if (section == WorkspaceSection.ProjectSettings)
+        {
+            WorkbenchNavigation.SelectedItem = null;
+            ViewModel.SelectedSection = section;
+            UpdateSectionSurface();
+            return;
+        }
+        if (_projectSettingsOpen) return;
         var tag = section.ToString();
         var item = WorkbenchNavigation.Items
             .OfType<ListViewItem>()

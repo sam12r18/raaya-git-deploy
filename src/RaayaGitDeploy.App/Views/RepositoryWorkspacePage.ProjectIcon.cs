@@ -55,7 +55,7 @@ public sealed partial class RepositoryWorkspacePage
         private readonly TextBlock _hint = new() { Text = "PNG or JPEG, up to 1 MB. Stored locally for this project.", TextWrapping = TextWrapping.Wrap, FontSize = 12 };
         public StackPanel Panel { get; } = new() { Spacing = 6 };
 
-        public ProjectIconEditor(RepositoryWorkspacePage page, string? existing)
+        public ProjectIconEditor(RepositoryWorkspacePage page, string? existing, Action? changed = null)
         {
             _page = page; _existing = existing;
             _preview.Source = page.ProjectHeaderIcon.Source ?? DefaultProjectIcon();
@@ -77,12 +77,12 @@ public sealed partial class RepositoryWorkspacePage
                     var preview = await ReadIconAsync(file);
                     _pending = file;
                     _preview.Source = preview;
-                    _hint.Text = file.Name + " · will be saved locally";
+                    _hint.Text = file.Name + " · will be saved locally"; changed?.Invoke();
                 }
                 catch (Exception ex) { _hint.Text = ex.Message; }
                 finally { _picking = false; }
             };
-            reset.Click += (_, _) => { if (_picking) return; _pending = null; _existing = null; _preview.Source = DefaultProjectIcon(); _hint.Text = "Default application icon"; };
+            reset.Click += (_, _) => { if (_picking) return; _pending = null; _existing = null; _preview.Source = DefaultProjectIcon(); _hint.Text = "Default application icon"; changed?.Invoke(); };
             row.Children.Add(_preview); row.Children.Add(choose); row.Children.Add(reset);
             Panel.Children.Add(row); Panel.Children.Add(_hint);
         }

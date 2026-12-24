@@ -83,11 +83,11 @@ public sealed partial class RepositoryWorkspacePage : Page
             if(_openCoordinator.OpenedVersion!=version)await RememberCurrentProjectAsync(openWorkspace:true);
         }catch(Exception ex){ShowError(ex.Message);}
     }
-    private async void WorkingTree_Click(object sender, RoutedEventArgs e) { if (!_gitMutationInProgress && !ViewModel.IsBusy && !_deployment.IsExecuting && _deployment.Queue.Items.Count == 0 && !string.IsNullOrWhiteSpace(ViewModel.RepositoryPath)) { var local = ViewModel.ReviewMode == GitReviewMode.Local; await ViewModel.OpenRepositoryAsync(ViewModel.RepositoryPath, CancellationToken.None); if (!local && ViewModel.ErrorMessage is null) ViewModel.ShowDeploymentOverview(); } }
+    private async void WorkingTree_Click(object sender, RoutedEventArgs e) { if (!_projectSettingsOpen && !_gitMutationInProgress && !ViewModel.IsBusy && !_deployment.IsExecuting && _deployment.Queue.Items.Count == 0 && !string.IsNullOrWhiteSpace(ViewModel.RepositoryPath)) { var local = ViewModel.ReviewMode == GitReviewMode.Local; await ViewModel.OpenRepositoryAsync(ViewModel.RepositoryPath, CancellationToken.None); if (!local && ViewModel.ErrorMessage is null) ViewModel.ShowDeploymentOverview(); } }
 
     private async void WorkbenchNavigation_SelectionChanged(object sender, SelectionChangedEventArgs args)
     {
-        if (!_startupInitialized || WorkbenchNavigation.SelectedItem is not ListViewItem item ||
+        if (!_startupInitialized || _projectSettingsOpen || WorkbenchNavigation.SelectedItem is not ListViewItem item ||
             item.Tag is not string tag || !Enum.TryParse<WorkspaceSection>(tag, out var section)) return;
         ViewModel.SelectedSection = section; UpdateSectionSurface();
         if (section == WorkspaceSection.Terminal) await OpenTerminalSectionAsync();
@@ -101,10 +101,11 @@ public sealed partial class RepositoryWorkspacePage : Page
 
     private void UpdateSectionSurface()
     {
-        ProjectsWorkspace.Visibility = ProjectFilesWorkspace.Visibility = ChangesWorkspace.Visibility = CommitsWorkspace.Visibility = TerminalWorkspace.Visibility = CommandsWorkspace.Visibility = DeployQueueWorkspace.Visibility = ServersWorkspace.Visibility = HistoryWorkspace.Visibility = Visibility.Collapsed;
+        ProjectSettingsWorkspace.Visibility = ProjectsWorkspace.Visibility = ProjectFilesWorkspace.Visibility = ChangesWorkspace.Visibility = CommitsWorkspace.Visibility = TerminalWorkspace.Visibility = CommandsWorkspace.Visibility = DeployQueueWorkspace.Visibility = ServersWorkspace.Visibility = HistoryWorkspace.Visibility = Visibility.Collapsed;
         switch (ViewModel.SelectedSection)
         {
             case WorkspaceSection.Projects: ProjectsWorkspace.Visibility = Visibility.Visible; break;
+            case WorkspaceSection.ProjectSettings: ProjectSettingsWorkspace.Visibility = Visibility.Visible; break;
             case WorkspaceSection.ProjectFiles: ProjectFilesWorkspace.Visibility = Visibility.Visible; break;
             case WorkspaceSection.Changes: ChangesWorkspace.Visibility = Visibility.Visible; break;
             case WorkspaceSection.Commits: CommitsWorkspace.Visibility = Visibility.Visible; RefreshQuickProjectSurface(); break;

@@ -322,6 +322,64 @@
     </Grid>
   </Border>
 </Grid>
+<Grid x:Name="ProjectSettingsWorkspace" Visibility="Collapsed" RowSpacing="10">
+  <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+  <Grid ColumnSpacing="10">
+    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+    <StackPanel Spacing="3">
+      <TextBlock Text="Project settings" Style="{ThemeResource TitleTextBlockStyle}"/>
+      <TextBlock x:Name="ProjectSettingsName" FontSize="14" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+      <TextBlock x:Name="ProjectSettingsPath" FontSize="12" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+    </StackPanel>
+    <Button Grid.Column="1" x:Name="ProjectSettingsBack" Content="Cancel / Back" Click="ProjectSettingsCancel_Click" VerticalAlignment="Center"/>
+  </Grid>
+  <ScrollViewer Grid.Row="1" x:Name="ProjectSettingsScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+    <Grid x:Name="ProjectSettingsColumns" ColumnSpacing="12" RowSpacing="12" SizeChanged="ProjectSettingsColumns_SizeChanged" Padding="0,0,6,6">
+      <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+      <Border x:Name="ProjectSettingsIdentityPane" Style="{StaticResource WorkbenchCardBorderStyle}" VerticalAlignment="Top" Padding="16">
+        <StackPanel Spacing="12">
+          <StackPanel Spacing="3">
+            <TextBlock Text="General &amp; destination" FontSize="16" FontWeight="SemiBold"/>
+            <TextBlock Text="Project identity and deployment connection." TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="12"/>
+          </StackPanel>
+          <ContentControl x:Name="ProjectSettingsIconHost" HorizontalContentAlignment="Stretch"/>
+          <Border Height="1" Background="{ThemeResource CardStrokeColorDefaultBrush}"/>
+          <ComboBox x:Name="ProjectSettingsTarget" Header="Deployment destination" PlaceholderText="Select a saved target" DisplayMemberPath="Label" HorizontalAlignment="Stretch" SelectionChanged="ProjectSettingsTarget_SelectionChanged"/>
+          <TextBlock x:Name="ProjectSettingsTargetHint" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="12"/>
+          <Button x:Name="ProjectSettingsManageTargets" Content="Manage targets" Click="ProjectSettingsManageTargets_Click"/>
+          <TextBlock Text="Prefer FTPS or SFTP. Plain FTP does not encrypt credentials or files. Verify destination and mappings before saving." TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="12"/>
+        </StackPanel>
+      </Border>
+      <Border x:Name="ProjectSettingsRulesPane" Grid.Column="1" Style="{StaticResource WorkbenchCardBorderStyle}" VerticalAlignment="Top" Padding="16">
+        <StackPanel Spacing="12">
+          <StackPanel Spacing="3">
+            <TextBlock Text="Deployment &amp; test rules" FontSize="16" FontWeight="SemiBold"/>
+            <TextBlock Text="Control which files are transferred and how local tests run." TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="12"/>
+          </StackPanel>
+          <CheckBox x:Name="ProjectSettingsPreview" Content="Show deployment preview before every upload" Checked="ProjectSettingsPreview_Changed" Unchecked="ProjectSettingsPreview_Changed"/>
+          <TextBlock Text="Protected and sensitive transfers still require their existing safety review." TextWrapping="Wrap" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+          <TextBox x:Name="ProjectSettingsExclusions" Header="Never transfer these project paths" AcceptsReturn="True" MinHeight="108" TextWrapping="NoWrap" PlaceholderText="docs&#xA;tests" TextChanged="ProjectSettingsExclusions_Changed"/>
+          <TextBlock Text="One repository-relative path per line. Folder rules include descendants, not similarly named folders. Excluded paths are never uploaded, deleted, or compared with the host for this project." TextWrapping="Wrap" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+          <Border Height="1" Background="{ThemeResource CardStrokeColorDefaultBrush}"/>
+          <ContentControl x:Name="ProjectSettingsTestsHost" HorizontalContentAlignment="Stretch"/>
+        </StackPanel>
+      </Border>
+    </Grid>
+  </ScrollViewer>
+  <Border Grid.Row="2" Style="{StaticResource WorkbenchCardBorderStyle}" Padding="12,8">
+    <Grid RowSpacing="6">
+      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+      <InfoBar x:Name="ProjectSettingsStatus" IsOpen="True" IsClosable="False" Severity="Informational" Title="Project settings" Message="Load this project’s saved settings."/>
+      <Grid Grid.Row="1" ColumnSpacing="10">
+        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+        <TextBlock x:Name="ProjectSettingsSaveHint" Text="Changes are local and do not upload files." TextWrapping="Wrap" FontSize="12" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+        <ProgressRing Grid.Column="1" x:Name="ProjectSettingsProgress" Width="22" Height="22" IsActive="False" Visibility="Collapsed"/>
+        <Button Grid.Column="2" x:Name="ProjectSettingsSave" Content="Save settings" Click="ProjectSettingsSave_Click" Style="{StaticResource AccentButtonStyle}" MinWidth="130" IsEnabled="False"/>
+      </Grid>
+    </Grid>
+  </Border>
+</Grid>
 <Grid x:Name="ChangesWorkspace" RowSpacing="10"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions><StackPanel Spacing="4"><TextBlock Text="Review changes" Style="{ThemeResource TitleTextBlockStyle}"/><Button Content="Back to project workspace" Click="BackToProjectWorkspace_Click" HorizontalAlignment="Left"/><TextBlock Text="Review committed changes and upload selected files directly. Double-click folders to expand or collapse; Ctrl/Shift selects multiple items." TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/></StackPanel><Grid Grid.Row="1" x:Name="ChangesReviewPanes" ColumnSpacing="12" RowSpacing="10"><Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="0"/></Grid.RowDefinitions><Grid.ColumnDefinitions><ColumnDefinition Width="2*"/><ColumnDefinition Width="3*"/></Grid.ColumnDefinitions><Grid x:Name="ChangesMasterPane" RowSpacing="8" Style="{StaticResource WorkbenchCardGridStyle}"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions><StackPanel Spacing="6"><TextBlock Text="1 · Synchronize repository" FontSize="16" FontWeight="SemiBold"/><Grid ColumnSpacing="6"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><Button Content="Git Fetch" Click="Fetch_Click" HorizontalAlignment="Stretch"/><Button Grid.Column="1" Style="{StaticResource AccentButtonStyle}" Content="Git Pull" Click="Pull_Click" HorizontalAlignment="Stretch" ToolTipService.ToolTip="Fast-forward only; no stashing, resetting or uploading."/><Button Grid.Column="2" Content="Local changes" Click="LocalChanges_Click" HorizontalAlignment="Stretch"/></Grid><TextBlock Text="2 · Compare deployed version (optional)" FontWeight="SemiBold"/><TextBox x:Name="BaseRefTextBox" PlaceholderText="Full deployed commit SHA" AutomationProperties.Name="Known deployed commit SHA"/><StackPanel Orientation="Horizontal" Spacing="6"><Button Content="Compare deployed" Click="Compare_Click"/><Button Content="Select all" Click="SelectAllChanges_Click"/></StackPanel><StackPanel Orientation="Horizontal" Spacing="6"><Button Content="Load deployed SHA" Click="LoadDeployedBaseline_Click"/><Button Content="Register deployed SHA" Click="MarkDeployedBaseline_Click"/></StackPanel><TextBlock x:Name="DeploymentBaselineStatus" Text="Select the intended server first. A baseline records the version you know is deployed." TextWrapping="Wrap" Opacity=".75"/></StackPanel><StackPanel Grid.Row="1" Spacing="6"><TextBlock Text="3 · Review changed files" FontWeight="SemiBold"/><TextBlock Text="{x:Bind ViewModel.ReviewDetail, Mode=OneWay}" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/><Grid ColumnSpacing="6"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><Button Content="Stage" Click="StageSelected_Click" IsEnabled="{x:Bind ViewModel.CanMutateLocalChanges, Mode=OneWay}" HorizontalAlignment="Stretch"/><Button Grid.Column="1" Content="Unstage" Click="UnstageSelected_Click" IsEnabled="{x:Bind ViewModel.CanMutateLocalChanges, Mode=OneWay}" HorizontalAlignment="Stretch"/><Button Grid.Column="2" Content="Upload…" Click="DirectReviewUpload_Click" IsEnabled="{x:Bind ViewModel.CanQueueReviewedChanges, Mode=OneWay}" Style="{StaticResource AccentButtonStyle}" HorizontalAlignment="Stretch"/></Grid><Button Content="Add selected to advanced queue" Click="DeployAddSelectedChange_Click" IsEnabled="{x:Bind ViewModel.CanQueueReviewedChanges, Mode=OneWay}"/><TextBlock x:Name="GitMutationStatus" TextWrapping="Wrap"/></StackPanel><ListView Grid.Row="2" x:Name="ChangesList" SelectionMode="Extended" SelectionChanged="ChangesList_SelectionChanged" DoubleTapped="PathTree_DoubleTapped" RightTapped="PathTree_RightTapped">
 <ListView.ItemContainerStyle><Style TargetType="ListViewItem"><Setter Property="HorizontalContentAlignment" Value="Stretch"/></Style></ListView.ItemContainerStyle>
 <ListView.ItemTemplate><DataTemplate><Grid Padding="4,2" ColumnSpacing="8"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><TextBlock Text="{Binding Label}" FontFamily="Consolas" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding Path}"/><TextBlock Grid.Column="1" Text="{Binding Kind}" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/></Grid></DataTemplate></ListView.ItemTemplate></ListView><Grid Grid.Row="3" ColumnSpacing="8"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><TextBox x:Name="CommitMessageTextBox" Header="Commit message" PlaceholderText="Describe the staged changes"/><StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Bottom"><Button Content="Commit staged" Click="CommitStaged_Click" IsEnabled="{x:Bind ViewModel.CanMutateLocalChanges, Mode=OneWay}"/><Button Content="Push" Click="QuickPush_Click"/></StackPanel></Grid></Grid><Border Grid.Column="1" x:Name="ChangesDetailPane" Style="{StaticResource WorkbenchCardBorderStyle}"><Grid RowSpacing="8"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions><TextBlock Text="File diff · select a changed path" FontWeight="SemiBold" TextWrapping="Wrap"/><Border Grid.Row="1" Style="{StaticResource WorkbenchCodePanelStyle}"><ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"><TextBlock Text="{x:Bind ViewModel.SelectedDiffText, Mode=OneWay}" Foreground="{ThemeResource WorkbenchCodeTextBrush}" FontFamily="Consolas" TextWrapping="NoWrap" IsTextSelectionEnabled="True"/></ScrollViewer></Border></Grid></Border></Grid></Grid>
