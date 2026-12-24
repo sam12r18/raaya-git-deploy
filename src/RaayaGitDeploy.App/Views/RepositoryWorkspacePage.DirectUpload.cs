@@ -242,6 +242,11 @@ public sealed partial class RepositoryWorkspacePage
                 catch (Exception ex) { if (!closed && current == generation) detail.Text = ex.Message; }
             };
             if(quick && bound is not null){picker.SelectedIndex=0;picker.IsEnabled=false;}
+            else if(picker.ItemsSource is UploadTargetOption[] options)
+            {
+                var preferred = _deployment.Servers.SelectedProfile ?? QuickTarget();
+                picker.SelectedItem = options.FirstOrDefault(option => ReferenceEquals(option.Profile, preferred));
+            }
             var answer = await dialog.ShowAsync();
             closed = true;
             if (answer != ContentDialogResult.Primary || reviewed is null || picker.SelectedItem is not UploadTargetOption chosen) return;

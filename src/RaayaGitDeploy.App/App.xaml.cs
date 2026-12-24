@@ -21,6 +21,7 @@ public partial class App : Application
     }
 
     public IServiceProvider Services { get; }
+    internal IntPtr WindowHandle => WinRT.Interop.WindowNative.GetWindowHandle(_window ?? throw new InvalidOperationException("Window is not ready."));
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {

@@ -13,11 +13,12 @@ public sealed partial class RepositoryWorkspacePage
     private readonly JsonDesktopProjectCatalog _projects = new(Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"RaayaGitDeploy","projects.json"));
     private DesktopProjectEntry? _currentProject;
+    private readonly DesktopProjectIconStore _projectIcons = new(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RaayaGitDeploy", "project-icons"));
     private DispatcherTimer? _quickNoticeTimer;
 
     private bool CanOpenProject()
     {
-        if(HistorySelectionBusy||_deployClickInProgress)return false;
+        if(_projectInitializing||HistorySelectionBusy||_deployClickInProgress)return false;
         if(_deployment.Queue.Items.Count>0)
         {
             ShowError("The advanced deployment queue has pending files. Complete or clear it before switching projects.");
@@ -45,13 +46,22 @@ public sealed partial class RepositoryWorkspacePage
     private async Task RememberCurrentProjectAsync(bool openWorkspace)
     {
         var path=RequiredRepository();
-        await _projects.RememberAsync(path,CancellationToken.None);
-        await ReadQuickGitStatusAsync();
-        await LoadProjectExclusionsAsync(path);
-        await RefreshProjectsAsync();
-        await _deployment.LoadServersAsync(CancellationToken.None);
-        _deployment.Servers.SelectedProfile=QuickTarget(); // never inherit another project's destination
-        RefreshDeploymentSurface();
+        try
+        {
+            await _projects.RememberAsync(path,CancellationToken.None);
+            await ReadQuickGitStatusAsync();
+            await LoadProjectExclusionsAsync(path);
+            await RefreshProjectsAsync();
+            await _deployment.LoadServersAsync(CancellationToken.None);
+            _deployment.Servers.SelectedProfile=QuickTarget(); // never inherit another project's destination
+        }
+        finally
+        {
+            _projectInitializing=false;
+            RefreshDeploymentSurface();
+        }
+        await RefreshProjectHeaderIconAsync();
+        await LoadProjectHistoryAsync();
         if(openWorkspace)NavigateToSection(WorkspaceSection.Commits);
         RefreshQuickProjectSurface();
     }
@@ -132,31 +142,35 @@ public sealed partial class RepositoryWorkspacePage
             var root=RequiredRepository();
             await _deployment.LoadServersAsync(CancellationToken.None);
             var choices=_deployment.Servers.Profiles.Select(p=>new UploadTargetOption(p)).ToArray();
-            if(choices.Length==0){NavigateToSection(WorkspaceSection.Servers);return;}
-            var picker=new ComboBox {Header="Deployment destination",ItemsSource=choices,DisplayMemberPath=nameof(UploadTargetOption.Label),HorizontalAlignment=HorizontalAlignment.Stretch};
+            var picker=new ComboBox {Header="Deployment destination",PlaceholderText="Select a server or manage targets",ItemsSource=choices,DisplayMemberPath=nameof(UploadTargetOption.Label),HorizontalAlignment=HorizontalAlignment.Stretch};
             var saved=QuickTarget();
             picker.SelectedItem=choices.FirstOrDefault(x=>ReferenceEquals(x.Profile,saved));
             var preview=new CheckBox {Content="Show deployment preview before every upload",IsChecked=_currentProject?.PreviewBeforeUpload??false};
             var exclusions=new TextBox {Header="Never transfer these project paths",AcceptsReturn=true,MinHeight=95,TextWrapping=TextWrapping.NoWrap,
                 PlaceholderText="docs\ntests",Text=string.Join(Environment.NewLine,_currentProject?.ExclusionRules()??[])};
+            var iconSelection = new ProjectIconEditor(this, _currentProject?.IconFile);
             var content=new StackPanel{Spacing=10};
+            content.Children.Add(iconSelection.Panel);
             content.Children.Add(new TextBlock{Text="Bind a destination to this local project. When preview is off, Upload commits transfers ordinary reviewed files directly. Protected/sensitive transfers still require their existing safety review.",TextWrapping=TextWrapping.Wrap});
             content.Children.Add(picker);content.Children.Add(preview);
             content.Children.Add(exclusions);
             content.Children.Add(new TextBlock{Text="One repository-relative file or folder per line, for example docs or tests. Folder rules also exclude descendants, not similarly named folders. These paths are never uploaded, deleted, or compared with the host for this project.",TextWrapping=TextWrapping.Wrap});
             content.Children.Add(new TextBlock{Text="Plain FTP does not encrypt credentials or files. Prefer FTPS or SFTP. Verify the destination and mapped paths before saving.",TextWrapping=TextWrapping.Wrap});
-            var dialog=new ContentDialog{XamlRoot=XamlRoot,Title="Project settings",Content=new ScrollViewer{Content=content,MaxHeight=460,VerticalScrollBarVisibility=ScrollBarVisibility.Auto},PrimaryButtonText="Save settings",SecondaryButtonText="Manage targets",CloseButtonText="Cancel",DefaultButton=ContentDialogButton.Close,IsPrimaryButtonEnabled=picker.SelectedItem is not null};
-            picker.SelectionChanged+=(_,_)=>dialog.IsPrimaryButtonEnabled=picker.SelectedItem is not null;
+            var dialog=new ContentDialog{XamlRoot=XamlRoot,Title="Project settings",Content=new ScrollViewer{Content=content,MaxHeight=460,VerticalScrollBarVisibility=ScrollBarVisibility.Auto},PrimaryButtonText="Save settings",SecondaryButtonText="Manage targets",CloseButtonText="Cancel",DefaultButton=ContentDialogButton.Close,IsPrimaryButtonEnabled=true};
             var result=await dialog.ShowAsync();
             if(result==ContentDialogResult.Secondary){NavigateToSection(WorkspaceSection.Servers);return;}
-            if(result!=ContentDialogResult.Primary||picker.SelectedItem is not UploadTargetOption choice)return;
-            if(ViewModel.RepositoryPath!=root||HistorySelectionBusy||!_deployment.Servers.Profiles.Contains(choice.Profile))throw new InvalidOperationException("Project or target changed.");
+            if(result!=ContentDialogResult.Primary)return;
+            var choice=(picker.SelectedItem as UploadTargetOption)?.Profile;
+            if(ViewModel.RepositoryPath!=root||HistorySelectionBusy||(choice is not null&&!_deployment.Servers.Profiles.Contains(choice)))throw new InvalidOperationException("Project or target changed.");
             var rules=ProjectPathExclusions.Normalize(exclusions.Text.Split(new[]{'\r','\n'},StringSplitOptions.RemoveEmptyEntries).Where(line=>!string.IsNullOrWhiteSpace(line)));
-            await _projects.BindAsync(root,choice.Profile,preview.IsChecked==true,CancellationToken.None,rules);
+            var icon=await iconSelection.SaveAsync();
+            if(ViewModel.RepositoryPath!=root||HistorySelectionBusy)throw new InvalidOperationException("Project changed.");
+            await _projects.SaveProjectSettingsAsync(root,choice,preview.IsChecked==true,rules,icon,CancellationToken.None);
             _deployment.ConfigureProjectExclusions(rules);
             _currentProject=(await _projects.LoadAsync(CancellationToken.None)).Single(x=>string.Equals(x.RepositoryPath,root,StringComparison.OrdinalIgnoreCase));
             // Binding quick deployment does not replace a populated advanced queue or its target.
-            if(_deployment.Queue.Items.Count==0)_deployment.Servers.SelectedProfile=choice.Profile;
+            if(_deployment.Queue.Items.Count==0)_deployment.Servers.SelectedProfile=QuickTarget();
+            await RefreshProjectHeaderIconAsync();
             RefreshDeploymentSurface();await RefreshProjectsAsync();
             ShowQuickNotice($"Project settings saved. {rules.Count} exclusion rule(s).",false);
         }catch(Exception ex){ShowError(ex.Message);}

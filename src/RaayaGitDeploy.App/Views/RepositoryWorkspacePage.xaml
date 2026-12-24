@@ -95,6 +95,9 @@
           </Setter.Value>
         </Setter>
       </Style>
+      <Style x:Key="HistorySuccessStyle" TargetType="TextBlock"><Setter Property="Foreground" Value="{ThemeResource CommitBadgePublishedTextBrush}"/><Setter Property="FontSize" Value="12"/><Setter Property="FontWeight" Value="SemiBold"/></Style>
+      <Style x:Key="HistoryFailureStyle" TargetType="TextBlock"><Setter Property="Foreground" Value="{ThemeResource CommitBadgeNotPublishedTextBrush}"/><Setter Property="FontSize" Value="12"/><Setter Property="FontWeight" Value="SemiBold"/></Style>
+      <Style x:Key="HistoryNeutralStyle" TargetType="TextBlock"><Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}"/><Setter Property="FontSize" Value="12"/><Setter Property="FontWeight" Value="SemiBold"/></Style>
       <!-- Native Button interaction/automation and platform focus visuals are retained.
            Visual states keep the semantic palette visible, even while checking/uploading. -->
       <Style x:Key="CommitPublicationBadgeStyle" TargetType="Button">
@@ -158,33 +161,21 @@
     </ResourceDictionary>
   </Page.Resources>
 <Grid Padding="14" RowSpacing="12" Background="{ThemeResource WorkbenchCanvasBrush}"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-<Border Style="{StaticResource WorkbenchCardBorderStyle}" Padding="14,10">
-  <Grid ColumnSpacing="12">
-    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-    <Image Width="44" Height="44" Source="ms-appx:///Assets/Brand/mark.png" VerticalAlignment="Center" AutomationProperties.Name="Raaya Git Deploy"/>
-    <StackPanel Grid.Column="1" Spacing="5" VerticalAlignment="Center">
-      <TextBlock Text="Raaya Git Deploy" FontSize="13" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-      <TextBlock Text="{x:Bind ViewModel.RepositoryDisplayPath, Mode=OneWay}" FontSize="17" FontWeight="SemiBold" TextWrapping="Wrap"/>
-      <Grid ColumnSpacing="8" HorizontalAlignment="Left">
-        <Grid.ColumnDefinitions><ColumnDefinition Width="*" MaxWidth="300"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-        <Border Background="{ThemeResource WorkbenchSoftFillBrush}" CornerRadius="5" Padding="8,4">
-          <Grid ColumnSpacing="6">
-            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-            <TextBlock Text="Branch" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-            <TextBlock Grid.Column="1" Text="{x:Bind ViewModel.BranchName, Mode=OneWay}" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
-          </Grid>
-        </Border>
-        <Border Grid.Column="1" Background="{ThemeResource WorkbenchSoftFillBrush}" CornerRadius="5" Padding="8,4">
-          <StackPanel Orientation="Horizontal" Spacing="6">
-            <TextBlock Text="HEAD" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-            <TextBlock Text="{x:Bind ViewModel.AbbreviatedHeadSha, Mode=OneWay}" FontSize="12" FontFamily="Consolas"/>
-          </StackPanel>
-        </Border>
-      </Grid>
-    </StackPanel>
-    <StackPanel Grid.Column="2" Spacing="6" VerticalAlignment="Center">
-      <Button Content="Projects" Click="BackToProjects_Click" HorizontalAlignment="Stretch" Style="{StaticResource AccentButtonStyle}"/>
-      <Button Content="Refresh" Click="WorkingTree_Click" HorizontalAlignment="Stretch"/>
+<Border Style="{StaticResource WorkbenchCardBorderStyle}" Padding="10,6">
+  <Grid x:Name="ProjectHeaderLayout" ColumnSpacing="8" RowSpacing="4">
+    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="0"/></Grid.RowDefinitions>
+    <Image x:Name="ProjectHeaderIcon" Width="32" Height="32" Source="ms-appx:///Assets/Brand/mark.png" Stretch="Uniform" VerticalAlignment="Center" AutomationProperties.Name="Project icon"/>
+    <TextBlock Grid.Column="1" x:Name="ProjectHeaderPath" Text="{x:Bind ViewModel.RepositoryDisplayPath, Mode=OneWay}" ToolTipService.ToolTip="{x:Bind ViewModel.RepositoryDisplayPath, Mode=OneWay}" FontSize="15" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+    <Border Grid.Column="2" x:Name="ProjectHeaderBranch" Background="{ThemeResource WorkbenchSoftFillBrush}" CornerRadius="5" Padding="7,4" MaxWidth="180" VerticalAlignment="Center">
+      <Grid ColumnSpacing="4"><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><TextBlock Text="Branch" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/><TextBlock Grid.Column="1" Text="{x:Bind ViewModel.BranchName, Mode=OneWay}" ToolTipService.ToolTip="{x:Bind ViewModel.BranchName, Mode=OneWay}" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/></Grid>
+    </Border>
+    <Border Grid.Column="3" x:Name="ProjectHeaderHead" Background="{ThemeResource WorkbenchSoftFillBrush}" CornerRadius="5" Padding="7,4" VerticalAlignment="Center">
+      <StackPanel Orientation="Horizontal" Spacing="4"><TextBlock Text="HEAD" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/><TextBlock Text="{x:Bind ViewModel.AbbreviatedHeadSha, Mode=OneWay}" FontSize="12" FontFamily="Consolas"/></StackPanel>
+    </Border>
+    <StackPanel Grid.Column="4" x:Name="ProjectHeaderActions" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" HorizontalAlignment="Right">
+      <Button Content="Projects" Click="BackToProjects_Click" Style="{StaticResource AccentButtonStyle}"/>
+      <Button Content="Refresh" Click="WorkingTree_Click"/>
     </StackPanel>
   </Grid>
 </Border>
@@ -230,14 +221,14 @@
             <Grid ColumnSpacing="0">
               <Grid.ColumnDefinitions><ColumnDefinition Width="46"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
               <SymbolIcon Symbol="Upload" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-              <TextBlock x:Name="NavDeployQueueLabel" Grid.Column="1" Text="Deploy queue" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,8,0"/>
+              <TextBlock x:Name="NavDeployQueueLabel" Grid.Column="1" Text="Transfer queue" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,8,0"/>
             </Grid>
           </ListViewItem>
           <ListViewItem Tag="History" AutomationProperties.Name="Deployment history" ToolTipService.ToolTip="Deployment history" HorizontalContentAlignment="Stretch" Padding="0" MinHeight="42">
             <Grid ColumnSpacing="0">
               <Grid.ColumnDefinitions><ColumnDefinition Width="46"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
               <SymbolIcon Symbol="Clock" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-              <TextBlock x:Name="NavHistoryLabel" Grid.Column="1" Text="Deployment history" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,8,0"/>
+              <TextBlock x:Name="NavHistoryLabel" Grid.Column="1" Text="Transfer history" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,8,0"/>
             </Grid>
           </ListViewItem>
           <ListViewItem Tag="Commits" AutomationProperties.Name="Commit history" ToolTipService.ToolTip="Commit history" HorizontalContentAlignment="Stretch" Padding="0" MinHeight="42">
@@ -548,14 +539,17 @@
 <Grid x:Name="DeployQueueWorkspace" Visibility="Collapsed" RowSpacing="12">
   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
   <StackPanel Spacing="6">
-    <TextBlock Text="Deploy to host" Style="{ThemeResource TitleTextBlockStyle}"/>
+    <Grid ColumnSpacing="8"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+      <StackPanel Spacing="3"><TextBlock Text="Deploy to host" Style="{ThemeResource TitleTextBlockStyle}"/><TextBlock x:Name="DeployProjectText" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis"/></StackPanel>
+      <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center"><Button Content="Project workspace" Click="BackToProjectWorkspace_Click"/><Button Content="Project settings" Click="QuickProjectSettings_Click"/></StackPanel>
+    </Grid>
     <TextBlock x:Name="DeployTargetText" Text="Choose a deployment target in Targets &amp; mappings." FontWeight="SemiBold" TextWrapping="Wrap"/>
-    <TextBlock x:Name="DeployReadinessText" Text="Review the exact destination before transferring." TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+    <Grid ColumnSpacing="8"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><TextBlock x:Name="DeployReadinessText" Text="Review the exact destination before transferring." TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center"/><StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6"><Button x:Name="TransferQueueButton" Content="Queue &amp; review" Click="TransferQueue_Click"/><Button x:Name="TransferMonitorButton" Content="Transfer monitor" Click="TransferMonitor_Click" IsEnabled="False"/></StackPanel></Grid>
     <Grid ColumnSpacing="8" RowSpacing="6">
       <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
       <TextBox x:Name="DeployInputPath" PlaceholderText="Repository-relative path, e.g. public/build" AutomationProperties.Name="Repository-relative file or folder path"/>
-      <Button Grid.Column="1" Content="Build output" Click="DeployAddGenerated_Click" ToolTipService.ToolTip="Add a generated build file or folder"/>
-      <Button Grid.Column="2" Content="Add path" Click="DeployAddManual_Click" ToolTipService.ToolTip="Add a repository-relative file or folder"/>
+      <Button x:Name="DeployBuildButton" Grid.Column="1" Content="Build output" Click="DeployAddGenerated_Click" ToolTipService.ToolTip="Add a generated build file or folder"/>
+      <Button x:Name="DeployAddPathButton" Grid.Column="2" Content="Add path" Click="DeployAddManual_Click" ToolTipService.ToolTip="Add a repository-relative file or folder"/>
     </Grid>
   </StackPanel>
   <Grid Grid.Row="1" x:Name="DeploymentReviewPanes" ColumnSpacing="12" RowSpacing="10">
@@ -565,19 +559,19 @@
       <Grid RowSpacing="8">
         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
         <StackPanel Spacing="4">
-          <TextBlock Text="1  Files in queue" FontSize="17" FontWeight="SemiBold"/>
-          <TextBlock Text="Select rows and use Upload selected. Dry Run below reviews the entire advanced queue." TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/><TextBlock x:Name="DeployQueueCount" Text="No files queued" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+          <TextBlock Text="Selected files" FontSize="17" FontWeight="SemiBold"/>
+          <TextBlock Text="Manual files and build outputs. Upload commits from Project workspace." TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/><TextBlock x:Name="DeployQueueCount" Text="No files queued" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
         </StackPanel>
         <Grid Grid.Row="1" ColumnSpacing="6" RowSpacing="6">
           <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-          <Button Grid.ColumnSpan="3" Content="Upload selected…" Click="DirectQueueUpload_Click" Style="{StaticResource AccentButtonStyle}" HorizontalAlignment="Stretch"/>
-          <Button Grid.Row="1" Content="Add changes" ToolTipService.ToolTip="Add selected changes from Review changes" Click="DeployAddSelectedChange_Click" HorizontalAlignment="Stretch"/>
+          <Button x:Name="DeploySelectedButton" Grid.ColumnSpan="3" Content="Upload selected…" Click="DirectQueueUpload_Click" Style="{StaticResource AccentButtonStyle}" HorizontalAlignment="Stretch"/>
+          <Button x:Name="DeployAddChangesButton" Grid.Row="1" Content="Add changes" ToolTipService.ToolTip="Add selected changes from Review changes" Click="DeployAddSelectedChange_Click" HorizontalAlignment="Stretch"/>
           <Button Grid.Row="1" Grid.Column="1" Content="Remove" Click="DeployRemoveSelected_Click" HorizontalAlignment="Stretch"/>
           <Button Grid.Row="1" Grid.Column="2" Content="Clear" Click="DeployClear_Click" HorizontalAlignment="Stretch"/>
         </Grid>
-        <ListView Grid.Row="2" x:Name="DeployQueueList" SelectionMode="Extended" RightTapped="DeployQueue_RightTapped">
+        <ListView Grid.Row="2" x:Name="DeployQueueList" ScrollViewer.VerticalScrollMode="Enabled" ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.IsVerticalScrollChainingEnabled="False" SelectionMode="Extended" RightTapped="DeployQueue_RightTapped">
           <ListView.ItemContainerStyle><Style TargetType="ListViewItem"><Setter Property="HorizontalContentAlignment" Value="Stretch"/></Style></ListView.ItemContainerStyle>
-          <ListView.ItemTemplate><DataTemplate><StackPanel Padding="4,6" Spacing="3"><TextBlock Text="{Binding LocalPath}" FontFamily="Consolas" TextWrapping="Wrap" ToolTipService.ToolTip="{Binding LocalPath}"/><StackPanel Orientation="Horizontal" Spacing="10"><TextBlock Text="{Binding Action}" FontWeight="SemiBold"/><TextBlock Text="{Binding Source}" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/></StackPanel></StackPanel></DataTemplate></ListView.ItemTemplate>
+          <ListView.ItemTemplate><DataTemplate><StackPanel Padding="4,6" Spacing="3"><TextBlock Text="{Binding LocalPath}" FontFamily="Consolas" FontSize="12" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding LocalPath}"/><StackPanel Orientation="Horizontal" Spacing="10"><TextBlock Text="{Binding Action}" FontWeight="SemiBold"/><TextBlock Text="{Binding Source}" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/></StackPanel></StackPanel></DataTemplate></ListView.ItemTemplate>
         </ListView>
       </Grid>
     </Border>
@@ -585,11 +579,11 @@
       <Grid RowSpacing="8">
         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
         <StackPanel Spacing="4">
-          <TextBlock Text="2  Review remote destinations" FontSize="17" FontWeight="SemiBold"/>
+          <TextBlock Text="Destination preview" FontSize="17" FontWeight="SemiBold"/>
           <TextBlock x:Name="DryRunSummaryText" Text="Dry Run will show exactly where files go." TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
         </StackPanel>
         <StackPanel Grid.Row="1" Spacing="6"><InfoBar x:Name="DestructiveDryRunInfo" IsOpen="False" Severity="Warning" IsClosable="False" Title="Remote deletion requires confirmation" Message="Review the listed remote paths before deploying."/><InfoBar x:Name="SkippedDryRunInfo" IsOpen="False" Severity="Warning" IsClosable="False" Title="Some selected paths will be skipped"/></StackPanel>
-        <ListView Grid.Row="2" x:Name="DryRunList" SelectionMode="None">
+        <ListView Grid.Row="2" x:Name="DryRunList" ScrollViewer.VerticalScrollMode="Enabled" ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.IsVerticalScrollChainingEnabled="False" SelectionMode="None">
           <ListView.ItemContainerStyle><Style TargetType="ListViewItem"><Setter Property="HorizontalContentAlignment" Value="Stretch"/></Style></ListView.ItemContainerStyle>
           <ListView.ItemTemplate><DataTemplate><Grid Padding="4,6" RowSpacing="4" ColumnSpacing="8">
             <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
@@ -607,11 +601,11 @@
     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
     <Grid ColumnSpacing="8"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
       <StackPanel Spacing="4"><TextBlock Text="Transfer monitor" Style="{ThemeResource TitleTextBlockStyle}"/><TextBlock x:Name="TransferMonitorTarget" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/></StackPanel>
-      <Button x:Name="TransferQueueButton" Grid.Column="1" Content="Queue &amp; review" Click="TransferQueue_Click" VerticalAlignment="Center"/>
+
     </Grid>
     <StackPanel Grid.Row="1" Spacing="5"><TextBlock x:Name="TransferCountText" FontWeight="SemiBold"/><ProgressBar x:Name="TransferTotalProgress" Minimum="0" Maximum="1" Value="0"/><TextBlock x:Name="TransferOutcomeText" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/></StackPanel>
     <Border Grid.Row="2" Background="{ThemeResource WorkbenchSoftFillBrush}" CornerRadius="6" Padding="8"><StackPanel Spacing="4"><TextBlock x:Name="TransferCurrentText" TextWrapping="Wrap" FontWeight="SemiBold"/><TextBlock x:Name="TransferSpeedText" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/><ProgressBar x:Name="TransferFileProgress" Maximum="100" IsIndeterminate="True" Visibility="Collapsed"/></StackPanel></Border>
-    <ListView Grid.Row="3" x:Name="TransferRowsList" SelectionMode="None">
+    <ListView Grid.Row="3" x:Name="TransferRowsList" ScrollViewer.VerticalScrollMode="Enabled" ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.IsVerticalScrollChainingEnabled="False" SelectionMode="None">
       <ListView.ItemContainerStyle><Style TargetType="ListViewItem"><Setter Property="HorizontalContentAlignment" Value="Stretch"/></Style></ListView.ItemContainerStyle>
       <ListView.ItemTemplate><DataTemplate><Grid Padding="6,4" ColumnSpacing="8"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
@@ -625,17 +619,77 @@
   </Grid>
   <Border Grid.Row="2" Style="{StaticResource WorkbenchCardBorderStyle}">
     <StackPanel Spacing="8">
-      <TextBlock Text="3  Confirm and transfer" FontSize="17" FontWeight="SemiBold"/>
+      <TextBlock Text="Transfer actions" FontSize="17" FontWeight="SemiBold"/>
       <Grid ColumnSpacing="8">
         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-        <Button Content="Dry Run (all)" Click="DryRun_Click" HorizontalAlignment="Stretch"/>
+        <Button x:Name="DeployDryRunButton" Content="Dry Run (all)" Click="DryRun_Click" HorizontalAlignment="Stretch"/>
         <Button Grid.Column="1" x:Name="DeployButton" Content="Deploy reviewed files" Click="Deploy_Click" IsEnabled="False" HorizontalAlignment="Stretch" Style="{StaticResource AccentButtonStyle}"/>
         <Button Grid.Column="2" x:Name="StopDeploymentButton" Content="Stop safely" IsEnabled="False" Click="StopDeployment_Click" ToolTipService.ToolTip="Finish the current operation, then stop" HorizontalAlignment="Stretch"/>
       </Grid>
-      <TextBlock x:Name="DeployResultText" TextWrapping="Wrap"/><StackPanel Orientation="Horizontal" Spacing="8"><Button x:Name="TransferMonitorButton" Content="Transfer monitor" Click="TransferMonitor_Click" IsEnabled="False"/><Button x:Name="DeployReportButton" Content="View report" Click="DeployReport_Click" IsEnabled="False"/></StackPanel>
+      <TextBlock x:Name="DeployResultText" TextWrapping="Wrap"/><StackPanel Orientation="Horizontal" Spacing="8"><Button x:Name="DeployReportButton" Content="Transfer history" Click="DeployReport_Click" IsEnabled="False"/></StackPanel>
     </StackPanel>
   </Border>
 </Grid>
 <Grid x:Name="ServersWorkspace" Visibility="Collapsed" ColumnSpacing="12" RowSpacing="10"><Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="0"/></Grid.RowDefinitions><Grid.ColumnDefinitions><ColumnDefinition Width="2*" MinWidth="220"/><ColumnDefinition Width="3*" MinWidth="320"/></Grid.ColumnDefinitions><Grid x:Name="ServerProfilesPane" RowSpacing="8" Style="{StaticResource WorkbenchCardGridStyle}"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions><StackPanel Spacing="4"><TextBlock Text="Targets &amp; mappings" Style="{ThemeResource TitleTextBlockStyle}"/><TextBlock Text="Choose a saved target for this project, or create a connection." TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/></StackPanel><ListView Grid.Row="1" x:Name="ServersList" SelectionChanged="ServersList_SelectionChanged"><ListView.ItemTemplate><DataTemplate><StackPanel Padding="5"><TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold"/><StackPanel Orientation="Horizontal" Spacing="8"><TextBlock Text="{Binding Transport}" Opacity="0.72"/><TextBlock Text="{Binding Host}"/></StackPanel></StackPanel></DataTemplate></ListView.ItemTemplate></ListView></Grid><ScrollViewer x:Name="ServerEditor" Grid.Column="1" VerticalScrollBarVisibility="Auto"><StackPanel Spacing="10" Style="{StaticResource WorkbenchCardStackStyle}"><TextBlock Text="1  Connection details" FontSize="17" FontWeight="SemiBold"/><ComboBox x:Name="ServerTransport" Header="Protocol" SelectedIndex="0" SelectionChanged="ServerTransport_SelectionChanged"><ComboBoxItem Content="SFTP / SSH" Tag="Sftp"/><ComboBoxItem Content="FTP" Tag="Ftp"/><ComboBoxItem Content="FTPS (explicit TLS)" Tag="Ftps"/></ComboBox><TextBlock Text="SFTP uses SSH credentials. FTP/FTPS credentials stay in the desktop/agent transport boundary and are never exposed to Mobile." TextWrapping="Wrap" Opacity="0.72"/><TextBox x:Name="ServerName" Header="Name"/><TextBox x:Name="ServerHost" Header="FTP / SSH host" TextChanged="ServerEndpoint_TextChanged" PlaceholderText="ftp.example.com (no https://)"/><TextBox x:Name="ServerPort" Header="Port" TextChanged="ServerEndpoint_TextChanged" Text="22"/><TextBox x:Name="ServerUsername" Header="Username" TextChanged="ServerEndpoint_TextChanged"/><Border Height="1" Background="{ThemeResource CardStrokeColorDefaultBrush}" Margin="0,6"/><TextBlock Text="2  Folder destinations" FontSize="17" FontWeight="SemiBold"/><TextBox x:Name="ServerRemoteRoot" Header="Connection root (parent of all destinations)" PlaceholderText="/home/account or / for a restricted FTP account"/><TextBox x:Name="ServerMappings" Header="Folder mappings (one per line)" AcceptsReturn="True" MinHeight="82" FontFamily="Consolas" PlaceholderText=". =&gt; /raaya_core&#x0a;public =&gt; /public_html"/><TextBlock Text="Optional. The most specific local folder wins. A dot maps the repository root; public strips the public/ prefix. Unmapped files are blocked when rules are configured. Use one host profile per project/mapping." TextWrapping="Wrap" Opacity=".72"/><Border Height="1" Background="{ThemeResource CardStrokeColorDefaultBrush}" Margin="0,6"/><TextBlock Text="3  Connection credentials" FontSize="17" FontWeight="SemiBold"/><TextBox x:Name="ServerKeyReference" Header="SSH private key path"/><PasswordBox x:Name="ServerPassword" Header="FTP / FTPS password" Visibility="Collapsed"/><TextBlock x:Name="ServerCredentialHint" TextWrapping="Wrap" Opacity="0.72"/><StackPanel x:Name="FtpsCertificateFields" Visibility="Collapsed" Spacing="6"><TextBlock x:Name="FtpsCertificateHint" Text="No fingerprint required. Test Connection checks the certificate automatically." TextWrapping="Wrap"/><TextBlock Text="Test Connection automatically records the first valid-chain certificate when only the hostname differs. Untrusted, expired or changed certificates are blocked. Prefer the hosting provider’s certificate hostname because the very first name-mismatch connection cannot verify the intended hostname. FTPS never falls back to plain FTP." TextWrapping="Wrap" Opacity="0.72"/><Expander Header="Advanced certificate settings" IsExpanded="False" HorizontalAlignment="Stretch"><StackPanel Spacing="6"><TextBox x:Name="FtpsCertificatePin" Header="Independently verified SHA-256 (optional)" PlaceholderText="Leave blank for automatic system trust" TextChanged="FtpsCertificatePin_TextChanged"/><TextBlock Text="Usually leave this empty. A saved fingerprint must match exactly. For a changed certificate, independently verify it with your hosting provider before deliberately resetting or replacing the saved fingerprint." TextWrapping="Wrap" Opacity="0.72"/></StackPanel></Expander></StackPanel><InfoBar x:Name="PlainFtpWarning" IsOpen="False" IsClosable="False" Severity="Warning" Title="Plain FTP is not encrypted" Message="Use explicit FTPS on port 21 when your hosting provider supports it."/><Border Height="1" Background="{ThemeResource CardStrokeColorDefaultBrush}" Margin="0,6"/><TextBlock Text="4  Test and save" FontSize="17" FontWeight="SemiBold"/><Grid ColumnSpacing="8" RowSpacing="8"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions><Button Content="New" Click="ServerNew_Click" HorizontalAlignment="Stretch"/><Button Grid.Column="1" Style="{StaticResource AccentButtonStyle}" Content="Save target" Click="ServerSave_Click" HorizontalAlignment="Stretch"/><Button Grid.Row="1" Content="Delete" Click="ServerDelete_Click" HorizontalAlignment="Stretch"/><Button Grid.Row="1" Grid.Column="1" Content="Test Connection" Click="ServerTest_Click" HorizontalAlignment="Stretch"/></Grid><TextBlock x:Name="ServerConnectionStatus" TextWrapping="Wrap" IsTextSelectionEnabled="True"/><TextBlock Text="FTP passwords are encrypted for the current Windows user. Test the current form before saving. For cPanel, use the full FTP username and the root visible to that FTP account." TextWrapping="Wrap"/></StackPanel></ScrollViewer></Grid>
-<Grid x:Name="HistoryWorkspace" Visibility="Collapsed" ColumnSpacing="12" RowSpacing="10"><Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="0"/></Grid.RowDefinitions><Grid.ColumnDefinitions><ColumnDefinition Width="2*"/><ColumnDefinition Width="3*"/></Grid.ColumnDefinitions><Grid x:Name="HistoryMasterPane" RowSpacing="8" Style="{StaticResource WorkbenchCardGridStyle}"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions><StackPanel Spacing="6"><TextBlock Text="Deployment history" Style="{ThemeResource TitleTextBlockStyle}"/><TextBlock Text="Review completed, failed or stopped transfers. The baseline is recorded separately." TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/><StackPanel Orientation="Horizontal" Spacing="8"><Button Content="Refresh" Click="HistoryRefresh_Click"/><Button Content="Prepare retry" Click="HistoryPrepareRetry_Click"/></StackPanel></StackPanel><ListView Grid.Row="1" x:Name="HistoryList" SelectionChanged="HistoryList_SelectionChanged"><ListView.ItemTemplate><DataTemplate><StackPanel Padding="5"><TextBlock Text="{Binding ServerDisplayName}" FontWeight="SemiBold"/><TextBlock Text="{Binding StartedAt}"/><TextBlock Text="{Binding Summary}" FontWeight="SemiBold" TextWrapping="Wrap"/><TextBlock Text="{Binding EventKind}"/><StackPanel Orientation="Horizontal" Spacing="6"><TextBlock Text="Baseline advanced:"/><TextBlock Text="{Binding BaselineAdvanced}"/></StackPanel><TextBlock Text="{Binding ToHead}" FontFamily="Consolas" TextTrimming="CharacterEllipsis"/></StackPanel></DataTemplate></ListView.ItemTemplate></ListView></Grid><Grid Grid.Column="1" x:Name="HistoryDetailPane" RowSpacing="8" Style="{StaticResource WorkbenchCardGridStyle}"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions><TextBlock Text="Results by operation" FontSize="17" FontWeight="SemiBold"/><ListView Grid.Row="1" x:Name="HistoryDetailsList"><ListView.ItemTemplate><DataTemplate><StackPanel Padding="5"><TextBlock Text="{Binding Operation.LocalPath}" FontFamily="Consolas" TextWrapping="Wrap" ToolTipService.ToolTip="{Binding Operation.LocalPath}"/><TextBlock Text="{Binding Operation.RemotePath}" FontFamily="Consolas" TextWrapping="Wrap" ToolTipService.ToolTip="{Binding Operation.RemotePath}"/><TextBlock Text="{Binding Status}" FontWeight="SemiBold"/><TextBlock Text="{Binding Error}" TextWrapping="Wrap"/></StackPanel></DataTemplate></ListView.ItemTemplate></ListView><TextBlock Grid.Row="2" x:Name="HistoryRecoveryText" Text="Select a failed deployment and choose Prepare retry. Failed/blocked uploads will be re-queued and a new Dry Run is required before deployment." TextWrapping="Wrap"/></Grid></Grid></Grid></Grid>
+<Grid x:Name="HistoryWorkspace" Visibility="Collapsed" RowSpacing="8">
+  <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+  <Grid ColumnSpacing="8">
+    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+    <StackPanel Spacing="3">
+      <TextBlock Text="Transfer history" Style="{ThemeResource TitleTextBlockStyle}"/>
+      <TextBlock x:Name="HistoryProjectText" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis"/>
+    </StackPanel>
+    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+      <Button Content="Project workspace" Click="BackToProjectWorkspace_Click"/>
+      <Button x:Name="HistoryRefreshButton" Content="Refresh" Click="HistoryRefresh_Click"/>
+    </StackPanel>
+  </Grid>
+  <Grid Grid.Row="1" x:Name="HistoryPanes" ColumnSpacing="8" RowSpacing="8">
+    <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="0"/></Grid.RowDefinitions>
+    <Grid.ColumnDefinitions><ColumnDefinition Width="2*"/><ColumnDefinition Width="3*"/></Grid.ColumnDefinitions>
+    <Grid x:Name="HistoryMasterPane" RowSpacing="6" Padding="8" Style="{StaticResource WorkbenchCardGridStyle}">
+      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+      <StackPanel Spacing="5">
+        <TextBlock Text="Transfers" FontSize="16" FontWeight="SemiBold"/>
+        <TextBlock x:Name="HistoryCountText" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+        <TextBox x:Name="HistorySearch" PlaceholderText="Search commit, host or file…" TextChanged="HistorySearch_TextChanged" AutomationProperties.Name="Search project transfer history"/>
+        <ComboBox x:Name="HistoryStateFilter" SelectedIndex="0" SelectionChanged="HistoryStateFilter_SelectionChanged" HorizontalAlignment="Stretch" AutomationProperties.Name="Filter transfer outcomes"><ComboBoxItem Content="All outcomes"/><ComboBoxItem Content="Succeeded"/><ComboBoxItem Content="Incomplete / skipped"/><ComboBoxItem Content="Baseline records"/></ComboBox>
+      </StackPanel>
+      <ListView Grid.Row="1" x:Name="HistoryList" SelectionChanged="HistoryList_SelectionChanged" ScrollViewer.VerticalScrollMode="Enabled" ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.IsVerticalScrollChainingEnabled="False">
+        <ListView.ItemContainerStyle><Style TargetType="ListViewItem"><Setter Property="HorizontalContentAlignment" Value="Stretch"/><Setter Property="Padding" Value="0"/></Style></ListView.ItemContainerStyle>
+        <ListView.ItemTemplate><DataTemplate>
+          <Grid Padding="6,6" RowSpacing="3" ColumnSpacing="6">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+            <TextBlock Text="{Binding Target}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding Target}"/>
+            <TextBlock Grid.Column="1" Text="{Binding Status}" Loaded="HistoryStatus_Loaded" DataContextChanged="HistoryStatus_DataContextChanged" Style="{StaticResource HistoryNeutralStyle}"/>
+            <TextBlock Grid.Row="1" Text="{Binding Revision}" FontFamily="Consolas" FontSize="12" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding FullRevision}"/>
+            <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding Date}" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+            <TextBlock Grid.Row="2" Grid.ColumnSpan="2" Text="{Binding Summary}" FontSize="12" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+          </Grid>
+        </DataTemplate></ListView.ItemTemplate>
+      </ListView>
+      <TextBlock Grid.Row="1" x:Name="HistoryEmptyText" Visibility="Collapsed" Margin="8" TextWrapping="Wrap" VerticalAlignment="Center" HorizontalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+    </Grid>
+    <Grid Grid.Column="1" x:Name="HistoryDetailPane" RowSpacing="6" Padding="8" Style="{StaticResource WorkbenchCardGridStyle}">
+      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+      <Grid ColumnSpacing="8"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+        <StackPanel Spacing="3"><TextBlock x:Name="HistorySelectedTitle" Text="Select a transfer" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap"/><TextBlock x:Name="HistorySelectedSummary" FontSize="12" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/></StackPanel>
+        <Button Grid.Column="1" x:Name="HistoryRetryButton" Content="Prepare retry" Click="HistoryPrepareRetry_Click" IsEnabled="False" VerticalAlignment="Top"/>
+      </Grid>
+      <Border Grid.Row="1" Background="{ThemeResource WorkbenchSoftFillBrush}" CornerRadius="4" Padding="8,5"><Grid ColumnSpacing="8"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="100"/></Grid.ColumnDefinitions><TextBlock Text="Local file" FontWeight="SemiBold" FontSize="12"/><TextBlock Grid.Column="1" Text="Remote destination" FontWeight="SemiBold" FontSize="12"/><TextBlock Grid.Column="2" Text="Result" FontWeight="SemiBold" FontSize="12"/></Grid></Border>
+      <ListView Grid.Row="2" x:Name="HistoryDetailsList" SelectionMode="None" ScrollViewer.VerticalScrollMode="Enabled" ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.IsVerticalScrollChainingEnabled="False">
+        <ListView.ItemContainerStyle><Style TargetType="ListViewItem"><Setter Property="HorizontalContentAlignment" Value="Stretch"/><Setter Property="Padding" Value="0"/></Style></ListView.ItemContainerStyle>
+        <ListView.ItemTemplate><DataTemplate><Grid Padding="8,5" ColumnSpacing="8" RowSpacing="2">
+          <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="100"/></Grid.ColumnDefinitions><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+          <TextBlock Text="{Binding LocalPath}" FontFamily="Consolas" FontSize="12" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding FullLocalPath}"/>
+          <TextBlock Grid.Column="1" Text="{Binding RemotePath}" FontFamily="Consolas" FontSize="12" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding RemotePath}"/>
+          <StackPanel Grid.Column="2" Spacing="1"><TextBlock Text="{Binding Status}" Loaded="HistoryStatus_Loaded" DataContextChanged="HistoryStatus_DataContextChanged" Style="{StaticResource HistoryNeutralStyle}"/><TextBlock Text="{Binding Kind}" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/></StackPanel>
+          <TextBlock Grid.Row="1" Grid.ColumnSpan="2" Text="{Binding Reason}" FontSize="12" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+        </Grid></DataTemplate></ListView.ItemTemplate>
+      </ListView>
+      <TextBlock Grid.Row="3" x:Name="HistoryRecoveryText" TextWrapping="Wrap" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+    </Grid>
+  </Grid>
+</Grid></Grid></Grid>
 <InfoBar x:Name="ErrorInfoBar" Grid.RowSpan="2" IsOpen="False" Severity="Error" IsClosable="True" VerticalAlignment="Top"/></Grid></Page>

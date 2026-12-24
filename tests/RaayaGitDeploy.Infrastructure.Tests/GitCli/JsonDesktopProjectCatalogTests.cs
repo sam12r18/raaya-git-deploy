@@ -6,6 +6,55 @@ namespace RaayaGitDeploy.Infrastructure.Tests.GitCli;
 public sealed class JsonDesktopProjectCatalogTests
 {
     [Fact]
+    public async Task IconSettingsPersistPerProjectWithoutRequiringHostAndPreserveTarget()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var catalog = new JsonDesktopProjectCatalog(Path.Combine(directory, "projects.json"));
+            var a = Path.Combine(directory, "a"); var b = Path.Combine(directory, "b");
+            var token = CancellationToken.None;
+            var target = new ServerProfile("target", "Target", "example.test", 22, "user", "/", ServerAuthenticationMode.SshKey, "key");
+            await catalog.RememberAsync(a, token); await catalog.RememberAsync(b, token);
+            await catalog.BindAsync(a, target, false, token);
+            var icon = new string('a',64) + ".png";
+            await catalog.SaveProjectSettingsAsync(a, null, true, ["docs"], icon, token);
+            var loaded = await new JsonDesktopProjectCatalog(Path.Combine(directory,"projects.json")).LoadAsync(token);
+            Assert.Equal(icon,loaded.Single(x=>x.RepositoryPath==a).IconFile);
+            Assert.Equal(target.Id,loaded.Single(x=>x.RepositoryPath==a).TargetId);
+            Assert.Null(loaded.Single(x=>x.RepositoryPath==b).IconFile);
+            await catalog.SaveProjectSettingsAsync(b,null,false,[],icon,token);
+            await catalog.SaveProjectSettingsAsync(a,null,false,[],null,token);
+            Assert.Null((await catalog.LoadAsync(token)).Single(x=>x.RepositoryPath==a).IconFile);
+            Assert.Throws<ArgumentException>(()=>{ _ = catalog.SaveProjectSettingsAsync(a,null,false,[],"../unsafe.png",token); });
+        }
+        finally { Directory.Delete(directory,true); }
+    }
+
+    [Fact]
+    public async Task ImportedIconIsManagedLocallyAndInvalidReferencesAreRejected()
+    {
+        var directory=Path.Combine(Path.GetTempPath(),Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var source=Path.Combine(directory,"source.png");
+            // Valid tiny PNG (signature is additionally checked by the picker decoder before import).
+            var bytes=Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a0u0AAAAASUVORK5CYII=");
+            File.WriteAllBytes(source,bytes);
+            var store=new DesktopProjectIconStore(Path.Combine(directory,"icons"));
+            var name=await store.ImportAsync(source,CancellationToken.None);
+            File.Delete(source);
+            Assert.Equal(bytes,File.ReadAllBytes(store.Resolve(name)!));
+            Assert.Null(store.Resolve("../source.png"));
+            File.WriteAllText(source,"not an image");
+            await Assert.ThrowsAsync<InvalidDataException>(()=>store.ImportAsync(source,CancellationToken.None));
+        }
+        finally {Directory.Delete(directory,true);}
+    }
+
+    [Fact]
     public async Task ProjectsRememberOnlyTheirOwnVerifiedTargetAndPreviewPreference()
     {
         var ct=TestContext.Current.CancellationToken;

@@ -868,6 +868,47 @@ public sealed class DeploymentWorkspaceViewModelTests
         finally{Directory.Delete(root,true);}
     }
 
+    [Fact]
+    public async Task ManualDeploymentRecordsItsRepositoryAndDoesNotAdvanceBaseline()
+    {
+        var root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var file = Path.Combine(root, "file.txt");
+            File.WriteAllText(file, "content");
+            var target = new ServerProfile("same", "Shared host", "example.test", 22, "user", "/site", ServerAuthenticationMode.SshKey, "key");
+            var transport = new FakeTransport();
+            var history = new FakeHistoryStore();
+            var planner = new DeploymentPlanner();
+            var queue = new DeploymentQueueViewModel();
+            var sut = new DeploymentWorkspaceViewModel(queue, new ServersViewModel(new FakeStore(target), transport), new DeploymentDryRunViewModel(planner), planner, new DeploymentExecutor(transport), history);
+            await sut.LoadServersAsync(CancellationToken.None);
+            queue.AddRepositoryPath(root, "file.txt", generated: false);
+            sut.RefreshDryRunPreview(root);
+            Assert.True((await sut.ExecuteAsync(root, CancellationToken.None)).Succeeded);
+            var record = Assert.Single(await history.LoadAsync(CancellationToken.None));
+            Assert.Equal(root, record.RepositoryPath);
+            Assert.False(record.BaselineAdvanced);
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public async Task RetryRejectsAnExplicitlyDifferentRepositoryEvenWithNestedPaths()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "raaya-history-parent");
+        var nested = Path.Combine(root, "child");
+        var target = new ServerProfile("same", "Shared host", "example.test", 22, "user", "/site", ServerAuthenticationMode.SshKey, "key");
+        var transport = new FakeTransport();
+        var sut = CreateSut(new DeploymentQueueViewModel(), new ServersViewModel(new FakeStore(target), transport), transport);
+        await sut.LoadServersAsync(CancellationToken.None);
+        var entry = new DeploymentHistoryEntry("child-run", DateTimeOffset.UtcNow, target.Id, target.DisplayName, false,
+            [new(new DeploymentOperation(DeploymentOperationKind.Upload, Path.Combine(nested, "file.txt"), "/site/file.txt"), DeploymentItemStatus.Failed)], RepositoryPath: nested);
+        Assert.Throws<InvalidOperationException>(() => sut.PrepareRetry(entry, root));
+        Assert.Empty(sut.Queue.Items);
+    }
+
     private sealed class ReviewGitStub(GitRepositoryContext context) : IGitRepositoryService
     {
         public GitRepositoryContext Context {get;set;}=context;

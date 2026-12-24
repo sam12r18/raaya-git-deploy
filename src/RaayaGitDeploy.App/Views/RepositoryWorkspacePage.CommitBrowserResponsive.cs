@@ -14,23 +14,39 @@ public sealed partial class RepositoryWorkspacePage
     // Use real size-change events rather than OnNavigatedTo/From, which never run in that host.
     private void InitializeResponsiveLayout()
     {
+        ProjectHeaderLayout.SizeChanged += (_, e) => ApplyProjectHeaderLayout(e.NewSize.Width);
         WorkbenchLayout.SizeChanged += (_, e) => ApplyNavigationLayout(e.NewSize.Width);
         CommitsWorkspace.SizeChanged += (_, e) => ApplyCommitBrowserResponsiveLayout(e.NewSize.Width);
         ServersWorkspace.SizeChanged += (_, e) => ApplyServersResponsiveLayout(e.NewSize.Width);
         DeploymentReviewPanes.SizeChanged += (_, e) => ApplyDeploymentResponsiveLayout(e.NewSize.Width);
         ChangesReviewPanes.SizeChanged += (_, e) => ApplyTwoPaneLayout(ChangesReviewPanes, ChangesDetailPane, e.NewSize.Width, 700);
         CommandsWorkspace.SizeChanged += (_, e) => ApplyTwoPaneLayout(CommandsWorkspace, CommandsDetailPane, e.NewSize.Width, 650);
-        HistoryWorkspace.SizeChanged += (_, e) => ApplyTwoPaneLayout(HistoryWorkspace, HistoryDetailPane, e.NewSize.Width, 650);
+        HistoryPanes.SizeChanged += (_, e) => ApplyTwoPaneLayout(HistoryPanes, HistoryDetailPane, e.NewSize.Width, 650);
         Loaded += (_, _) =>
         {
+            ApplyProjectHeaderLayout(ProjectHeaderLayout.ActualWidth);
             ApplyNavigationLayout(WorkbenchLayout.ActualWidth);
             ApplyCommitBrowserResponsiveLayout(CommitsWorkspace.ActualWidth);
             ApplyServersResponsiveLayout(ServersWorkspace.ActualWidth);
             ApplyDeploymentResponsiveLayout(DeploymentReviewPanes.ActualWidth);
             ApplyTwoPaneLayout(ChangesReviewPanes, ChangesDetailPane, ChangesReviewPanes.ActualWidth, 700);
             ApplyTwoPaneLayout(CommandsWorkspace, CommandsDetailPane, CommandsWorkspace.ActualWidth, 650);
-            ApplyTwoPaneLayout(HistoryWorkspace, HistoryDetailPane, HistoryWorkspace.ActualWidth, 650);
+            ApplyTwoPaneLayout(HistoryPanes, HistoryDetailPane, HistoryPanes.ActualWidth, 650);
         };
+    }
+
+    private void ApplyProjectHeaderLayout(double width)
+    {
+        if (width <= 0) return;
+        var compact = width < 640;
+        Grid.SetRow(ProjectHeaderBranch, compact ? 1 : 0);
+        Grid.SetColumn(ProjectHeaderBranch, compact ? 0 : 2);
+        Grid.SetColumnSpan(ProjectHeaderBranch, compact ? 2 : 1);
+        Grid.SetRow(ProjectHeaderHead, compact ? 1 : 0);
+        Grid.SetColumn(ProjectHeaderHead, compact ? 2 : 3);
+        Grid.SetColumnSpan(ProjectHeaderHead, compact ? 2 : 1);
+        Grid.SetColumnSpan(ProjectHeaderPath, compact ? 3 : 1);
+        ProjectHeaderLayout.RowDefinitions[1].Height = compact ? GridLength.Auto : new GridLength(0);
     }
 
     private void ApplyNavigationLayout(double width)

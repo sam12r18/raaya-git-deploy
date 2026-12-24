@@ -117,8 +117,8 @@ public sealed partial class RepositoryWorkspacePage : Page
         }
     }
 
-    private async Task LoadDeploymentAsync() { try { if (_serverFormBusy || _deployment.IsExecuting || _gitMutationInProgress) return; await _deployment.LoadServersAsync(CancellationToken.None); RefreshDeploymentSurface(); PopulateServerEditor(_deployment.Servers.SelectedProfile); } catch (Exception ex) { ShowError(ex.Message); } }
-    private async Task LoadHistoryAsync() { try { await _deployment.LoadHistoryAsync(CancellationToken.None); RefreshHistorySurface(); } catch (Exception ex) { ShowError(ex.Message); } }
+    private async Task LoadDeploymentAsync() { try { if (_projectInitializing || _serverFormBusy || _deployment.IsExecuting || _gitMutationInProgress) return; await _deployment.LoadServersAsync(CancellationToken.None); RefreshDeploymentSurface(); PopulateServerEditor(_deployment.Servers.SelectedProfile); } catch (Exception ex) { ShowError(ex.Message); } }
+    private Task LoadHistoryAsync() => LoadProjectHistoryAsync();
     private void RefreshDeploymentSurface()
     {
         DeployQueueList.ItemsSource = null;
@@ -145,18 +145,18 @@ public sealed partial class RepositoryWorkspacePage : Page
         SkippedDryRunInfo.IsOpen = review?.SkipCount > 0;
         SkippedDryRunInfo.Message = review is { SkipCount: > 0 } ? $"{review.SkipCount} path(s) will not be transferred. Reasons are listed below. {review.DeferredDeletePaths.Count} mapped delete(s) deferred. The deployed baseline will not advance." : "";
         DeployButton.Content = review is { UploadCount: 0, DeleteCount: 0, SkipCount: > 0 } ? "Record skipped files" : "Deploy reviewed files";
-        DeployReportButton.IsEnabled = _deployment.History.Count > 0;
+        UpdateDeploymentProjectHeader();
         DeployTargetText.Text = _deployment.Servers.SelectedProfile is { } target
-            ? $"Target: {target.DisplayName} • {target.Transport} • {target.Host}:{target.Port} • {target.RemoteRoot}"
-            : "No deployment target selected. Open Targets & mappings.";
+            ? $"{(ReferenceEquals(target, QuickTarget()) ? "Project destination" : "Explicit advanced destination")}: {target.DisplayName} • {target.Transport} • {target.Host}:{target.Port} • {target.RemoteRoot}"
+            : "No destination for this project. Open Project settings to bind one.";
         if (_deployment.Queue.HistoryContext is { } history && (_deployment.Servers.SelectedProfile is not { } activeTarget ||
             !string.Equals(ServerTargetIdentity.Fingerprint(activeTarget), history.TargetFingerprint, StringComparison.Ordinal)))
             DeployTargetText.Text += " • History queue target changed — select the original target or clear the queue.";
-        DeployButton.IsEnabled = _deployment.CanDeploy && !_serverFormBusy && !ViewModel.IsBusy && !_gitMutationInProgress;
+        DeployButton.IsEnabled = !_projectInitializing && ViewModel.RepositoryPath is not null && _deployment.CanDeploy && !_serverFormBusy && !ViewModel.IsBusy && !_gitMutationInProgress;
         DeployReadinessText.Text = _deployment.ReviewStatusMessage;
         RefreshQuickProjectSurface();
+        RefreshHistoryDetail();
     }
-    private void RefreshHistorySurface() { HistoryList.ItemsSource = null; HistoryList.ItemsSource = _deployment.History; if (_deployment.History.Count > 0) HistoryList.SelectedIndex = 0; }
     private void DeployAddSelectedChange_Click(object sender, RoutedEventArgs e)
     {
         try
@@ -231,7 +231,7 @@ public sealed partial class RepositoryWorkspacePage : Page
         _deployClickInProgress = true;
         try
         {
-            if (ViewModel.IsBusy || _gitMutationInProgress || _serverFormBusy || _deployment.IsExecuting || _stopDeployment is not null) throw new InvalidOperationException("Wait for the active Git/server/deployment operation.");
+            if (_projectInitializing || ViewModel.IsBusy || _gitMutationInProgress || _serverFormBusy || _deployment.IsExecuting || _stopDeployment is not null) throw new InvalidOperationException("Wait for the active Git/server/deployment operation.");
             if (string.IsNullOrWhiteSpace(ViewModel.RepositoryPath)) throw new InvalidOperationException("Open a repository first.");
             await LoadProjectExclusionsAsync(RequiredRepository());
             if (_deployment.PreviewPlan is null) throw new InvalidOperationException("Run Dry Run before deployment.");
@@ -291,7 +291,7 @@ public sealed partial class RepositoryWorkspacePage : Page
     }
     private void DeployReport_Click(object sender, RoutedEventArgs e) => NavigateToSection(WorkspaceSection.History);
     private async void HistoryRefresh_Click(object sender, RoutedEventArgs e) => await LoadHistoryAsync();
-    private void HistoryList_SelectionChanged(object sender, SelectionChangedEventArgs e) { HistoryDetailsList.ItemsSource = (HistoryList.SelectedItem as DeploymentHistoryEntry)?.Items; }
+    private void HistoryList_SelectionChanged(object sender, SelectionChangedEventArgs e) => RefreshHistoryDetail();
     private void ServersList_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_refreshingServerList || _serverFormBusy || _gitMutationInProgress || ViewModel.IsBusy || _deployment.IsExecuting) return;
@@ -685,7 +685,7 @@ public sealed partial class RepositoryWorkspacePage : Page
     private void ChangesList_SelectionChanged(object sender,SelectionChangedEventArgs e){if(!ViewModel.IsBusy&&ChangesList.SelectedItem is ChangedPathRow { IsFolder: false } row && row.Files.FirstOrDefault() is ChangeItemViewModel item)_=ViewModel.LoadDiffAsync(item,CancellationToken.None);}
     private void ReviewStateComboBox_Loaded(object sender,RoutedEventArgs e){if(sender is ComboBox comboBox&&comboBox.DataContext is ChangeItemViewModel item)comboBox.SelectedIndex=(int)item.ReviewState;}
     private void ReviewStateComboBox_SelectionChanged(object sender,SelectionChangedEventArgs e){if(sender is ComboBox comboBox&&comboBox.DataContext is ChangeItemViewModel item&&comboBox.SelectedIndex>=0)item.ReviewState=(ReviewState)comboBox.SelectedIndex;}
-    private void ViewModel_PropertyChanged(object? sender,PropertyChangedEventArgs e){if(e.PropertyName is nameof(RepositoryWorkspaceViewModel.IsBusy) or nameof(RepositoryWorkspaceViewModel.BranchName) or nameof(RepositoryWorkspaceViewModel.RepositoryPath)) UpdateHistoryRefActions();if(e.PropertyName==nameof(RepositoryWorkspaceViewModel.HistoryRefStatus))RefreshQuickProjectSurface();if(e.PropertyName==nameof(RepositoryWorkspaceViewModel.SelectedSection)){UpdateSectionSurface();return;}if(e.PropertyName is nameof(RepositoryWorkspaceViewModel.RepositoryPath) or nameof(RepositoryWorkspaceViewModel.HeadSha) or nameof(RepositoryWorkspaceViewModel.BranchName) or nameof(RepositoryWorkspaceViewModel.HistoryRef)) ResetHistorySelection();if(e.PropertyName==nameof(RepositoryWorkspaceViewModel.RepositoryPath)){_collapsedHistoryBranches.Clear();QueueHistoryBranchRefresh();_commands.SetRepository(ViewModel.RepositoryPath);ClearBaselineInput();ResetProjectFiles();if(ViewModel.SelectedSection==WorkspaceSection.ProjectFiles) LoadProjectFiles();}if(e.PropertyName==nameof(RepositoryWorkspaceViewModel.ErrorMessage))ShowError(ViewModel.ErrorMessage??string.Empty);}
+    private void ViewModel_PropertyChanged(object? sender,PropertyChangedEventArgs e){if(e.PropertyName is nameof(RepositoryWorkspaceViewModel.IsBusy) or nameof(RepositoryWorkspaceViewModel.BranchName) or nameof(RepositoryWorkspaceViewModel.RepositoryPath)) UpdateHistoryRefActions();if(e.PropertyName==nameof(RepositoryWorkspaceViewModel.HistoryRefStatus))RefreshQuickProjectSurface();if(e.PropertyName==nameof(RepositoryWorkspaceViewModel.SelectedSection)){UpdateSectionSurface();return;}if(e.PropertyName is nameof(RepositoryWorkspaceViewModel.RepositoryPath) or nameof(RepositoryWorkspaceViewModel.HeadSha) or nameof(RepositoryWorkspaceViewModel.BranchName) or nameof(RepositoryWorkspaceViewModel.HistoryRef)) ResetHistorySelection();if(e.PropertyName==nameof(RepositoryWorkspaceViewModel.RepositoryPath)){ResetProjectDeploymentSurface();_collapsedHistoryBranches.Clear();QueueHistoryBranchRefresh();_commands.SetRepository(ViewModel.RepositoryPath);ClearBaselineInput();ResetProjectFiles();if(ViewModel.SelectedSection==WorkspaceSection.ProjectFiles) LoadProjectFiles();}if(e.PropertyName==nameof(RepositoryWorkspaceViewModel.ErrorMessage))ShowError(ViewModel.ErrorMessage??string.Empty);}
     private void ClearBaselineInput()
     {
         if (BaseRefTextBox is null || DeploymentBaselineStatus is null) return;

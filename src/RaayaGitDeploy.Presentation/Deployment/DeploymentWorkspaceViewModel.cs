@@ -261,6 +261,8 @@ public sealed class DeploymentWorkspaceViewModel
     }
 
     public async Task LoadHistoryAsync(CancellationToken cancellationToken) => History = await _historyStore.LoadAsync(cancellationToken);
+    public async Task<IReadOnlyList<DeploymentHistoryEntry>> ReadProjectHistoryAsync(string root, CancellationToken token) =>
+        ProjectDeploymentHistory.ForRepository(await _historyStore.LoadAsync(token), root);
     private IReadOnlyList<DeploymentOperation> DirectDeletionExclusions(string root, IEnumerable<string> paths)
     {
         return paths.Distinct(StringComparer.OrdinalIgnoreCase).Select(path =>
@@ -422,12 +424,15 @@ public sealed class DeploymentWorkspaceViewModel
         InvalidateReview();
         LastResult = null;
         LastBaselineAdvanced = false;
+        History = [];
     }
 
     public void PrepareRetry(DeploymentHistoryEntry entry, string repositoryRoot)
     {
         ArgumentNullException.ThrowIfNull(entry);
         if (string.IsNullOrWhiteSpace(repositoryRoot)) throw new InvalidOperationException("Open the repository associated with this deployment before preparing a retry.");
+        if (entry.RepositoryPath is not null && !ProjectDeploymentHistory.SameRepository(entry.RepositoryPath, repositoryRoot))
+            throw new InvalidOperationException("Open the original repository before preparing a retry.");
         if (entry.Succeeded) throw new InvalidOperationException("Successful deployments do not need recovery.");
 
         var profile = Servers.Profiles.FirstOrDefault(item => item.Id == entry.ServerProfileId) ?? throw new InvalidOperationException("The server profile used by this deployment is no longer available. Restore or select the intended profile before retrying.");
@@ -513,7 +518,7 @@ public sealed class DeploymentWorkspaceViewModel
                 catch (Exception) { /* remote operations finished, but the Git baseline is no longer provable */ }
             }
             var entry = new DeploymentHistoryEntry(Guid.NewGuid().ToString("N"), startedAt, profile.Id, profile.DisplayName, result.Succeeded, result.Items,
-                context?.RepositoryPath, context?.Branch, context?.FromHead, context?.ToHead, DateTimeOffset.UtcNow,
+                context?.RepositoryPath ?? Path.GetFullPath(repositoryRoot), context?.Branch, context?.FromHead, context?.ToHead, DateTimeOffset.UtcNow,
                 ServerTargetFingerprint: ServerTargetIdentity.Fingerprint(profile), BaselineAdvanced: advance);
             await _historyStore.AppendAsync(entry, CancellationToken.None);
             LastBaselineAdvanced = advance;

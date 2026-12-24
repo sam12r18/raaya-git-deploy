@@ -4,7 +4,7 @@ using RaayaGitDeploy.Core.Deployment;
 namespace RaayaGitDeploy.Infrastructure.GitCli;
 
 /// <summary>Local path and explicit destination binding only; never credentials.</summary>
-public sealed record DesktopProjectEntry(string RepositoryPath,string? TargetId=null,string? TargetFingerprint=null,bool PreviewBeforeUpload=false,string? TargetLabel=null,string? BranchName=null,int? Ahead=null,int? Behind=null,IReadOnlyList<DesktopCommitPublication>? Publications=null,IReadOnlyList<string>? ExcludedPaths=null)
+public sealed record DesktopProjectEntry(string RepositoryPath,string? TargetId=null,string? TargetFingerprint=null,bool PreviewBeforeUpload=false,string? TargetLabel=null,string? BranchName=null,int? Ahead=null,int? Behind=null,IReadOnlyList<DesktopCommitPublication>? Publications=null,IReadOnlyList<string>? ExcludedPaths=null,string? IconFile=null)
 {
     public IReadOnlyList<string> ExclusionRules()=>ProjectPathExclusions.Normalize(ExcludedPaths);
     public CommitPublicationResult? PublicationFor(string commit,ServerProfile profile)
@@ -49,6 +49,21 @@ public sealed class JsonDesktopProjectCatalog(string storagePath)
             return existing with{ExcludedPaths=rules,Publications=same?existing.Publications:[],TargetId=profile.Id,TargetFingerprint=ServerTargetIdentity.Fingerprint(profile),
                 TargetLabel=$"{profile.DisplayName} • {profile.Transport} {profile.Host}:{profile.Port}",PreviewBeforeUpload=preview};
         },ct);
+    }
+
+    public Task SaveProjectSettingsAsync(string path, ServerProfile? profile, bool preview,
+        IReadOnlyList<string> exclusions, string? iconFile, CancellationToken ct)
+    {
+        if (iconFile is not null && !DesktopProjectIconStore.IsValidName(iconFile)) throw new ArgumentException("Invalid project icon.");
+        return UpdateAsync(path, existing =>
+        {
+            if (existing is null) throw new InvalidOperationException("Open the project first.");
+            var rules = ProjectPathExclusions.Normalize(exclusions);
+            var changed = existing with { IconFile = iconFile, PreviewBeforeUpload = preview, ExcludedPaths = rules,
+                Publications = existing.ExclusionRules().SequenceEqual(rules, StringComparer.OrdinalIgnoreCase) ? existing.Publications : [] };
+            return profile is null ? changed : changed with { TargetId = profile.Id, TargetFingerprint = ServerTargetIdentity.Fingerprint(profile),
+                TargetLabel = $"{profile.DisplayName} • {profile.Transport} {profile.Host}:{profile.Port}" };
+        }, ct);
     }
 
     public Task RecordBranchAsync(string path,string? branch,int? ahead,int? behind,CancellationToken ct) =>

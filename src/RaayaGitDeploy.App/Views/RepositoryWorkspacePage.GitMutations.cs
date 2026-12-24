@@ -257,7 +257,7 @@ public sealed partial class RepositoryWorkspacePage
 
     private bool TryBeginGitMutation(string status)
     {
-        if (_gitMutationInProgress || ViewModel.IsBusy || _deployment.IsExecuting || _serverFormBusy)
+        if (_projectInitializing || _gitMutationInProgress || ViewModel.IsBusy || _deployment.IsExecuting || _serverFormBusy)
         {
             GitMutationStatus.Text = "A Git index/commit operation is already running.";
             return false;

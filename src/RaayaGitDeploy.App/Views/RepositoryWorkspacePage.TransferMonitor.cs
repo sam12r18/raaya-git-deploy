@@ -101,8 +101,25 @@ public sealed partial class RepositoryWorkspacePage
             $"Commit {p.CommitIndex}/{p.CommitCount} • {p.Completed}/{p.Total} checked • {Math.Max(0,p.Total-p.Completed)} remaining • {p.Skipped} excluded/skipped • {p.Uncertain} uncertain");
     }
 
+    private void ResetTransferMonitor()
+    {
+        _transferMonitorTimer?.Stop();
+        _transferMonitorTimer = null;
+        _transferMonitor = null;
+        _transferProgress = null;
+        TransferRowsList.ItemsSource = null;
+        TransferMonitorTarget.Text = TransferCountText.Text = TransferOutcomeText.Text = TransferCurrentText.Text = TransferSpeedText.Text = "";
+        TransferTotalProgress.Value = 0;
+        TransferFileProgress.Visibility = Visibility.Collapsed;
+        TransferMonitorButton.IsEnabled = false;
+        TransferQueueButton.IsEnabled = true;
+        TransferMonitorPane.Visibility = Visibility.Collapsed;
+        DeploymentReviewPanes.Visibility = Visibility.Visible;
+    }
+
     private void ShowTransferMonitor()
     {
+        if (_transferMonitor is null) return;
         DeploymentReviewPanes.Visibility = Visibility.Collapsed;
         TransferMonitorPane.Visibility = Visibility.Visible;
     }
