@@ -110,7 +110,12 @@ public sealed class ProjectTestRunTests
             var plan=await service.PrepareAsync(context,[context.HeadSha],NodeRule,false,ct);Assert.Equal(2,plan.TestPaths.Count);Assert.Equal(0,proc.Calls);
             var evidence=await service.ExecuteAsync(plan,null,ct);Assert.Equal(ProjectTestState.Passed,evidence.State);Assert.Single(plan.Commands);Assert.Equal(1,proc.Calls);
             File.WriteAllText(Path.Combine(root,"tests","first.test.mjs"),"dirty fixture");await Assert.ThrowsAsync<InvalidOperationException>(()=>service.ExecuteAsync(plan,null,ct));Assert.Equal(1,proc.Calls);
-        }finally{Directory.Delete(root,true);}
+        }finally{
+            // Git creates read-only objects on Windows. The fixture owns this unique temp directory.
+            foreach(var file in Directory.EnumerateFiles(root,"*",SearchOption.AllDirectories))
+                File.SetAttributes(file,File.GetAttributes(file)&~FileAttributes.ReadOnly);
+            Directory.Delete(root,true);
+        }
     }
 
     private sealed class FakeProcess : IProjectTestProcess
