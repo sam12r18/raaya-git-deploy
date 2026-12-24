@@ -21,15 +21,11 @@ public static class DirectGitHubRepositoryIdentity
     public static string Normalize(string input)
     {
         var value=(input??"").Trim();
-        if(value.StartsWith("https://",StringComparison.OrdinalIgnoreCase))
-        {
-            // Accept only literal HTTPS github.com owner/repo paths; no credentials, query, redirects,
-            // encoded or normalized traversal, fragment, custom port, or other host.
-            const string prefix="https://github.com/";
-            if(!value.StartsWith(prefix,StringComparison.OrdinalIgnoreCase))
-                throw new ArgumentException("Expected a GitHub owner/repository identifier.","repository");
-            value=value[prefix.Length..];
-        }
+        // Treat these as repository identifiers only; API requests always use the client's fixed HTTPS origin.
+        // Never follow an arbitrary pasted URL or accept credentials, custom ports, query, fragments or traversal.
+        string[] prefixes=["https://github.com/","http://github.com/","github.com/","git@github.com:"];
+        foreach(var prefix in prefixes)
+            if(value.StartsWith(prefix,StringComparison.OrdinalIgnoreCase)){value=value[prefix.Length..];break;}
         value=value.TrimEnd('/');
         if(value.EndsWith(".git",StringComparison.OrdinalIgnoreCase))value=value[..^4];
         if(!Regex.IsMatch(value,@"\A[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_.-]{1,100}\z")||

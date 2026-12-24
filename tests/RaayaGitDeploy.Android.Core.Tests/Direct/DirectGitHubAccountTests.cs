@@ -11,6 +11,9 @@ public sealed class DirectGitHubAccountTests
     [InlineData("owner/repo.git","owner/repo")]
     [InlineData("https://github.com/owner/repo.git","owner/repo")]
     [InlineData("https://github.com/owner/repo/","owner/repo")]
+    [InlineData("github.com/owner/repo.git","owner/repo")]
+    [InlineData("http://github.com/owner/repo","owner/repo")]
+    [InlineData("git@github.com:owner/repo.git","owner/repo")]
     public void Normalizes_only_GitHub_repository_identifiers(string value,string expected)
         => Assert.Equal(expected,DirectGitHubRepositoryIdentity.Normalize(value));
     [Theory]
@@ -19,6 +22,9 @@ public sealed class DirectGitHubAccountTests
     [InlineData("https://github.com/owner/repo?secret=ignored")]
     [InlineData("owner/../repo")]
     [InlineData("https://github.com/owner/repo/issues")]
+    [InlineData("github.com.evil.example/owner/repo")]
+    [InlineData("git@evil.example:owner/repo.git")]
+    [InlineData("http://github.com:8080/owner/repo")]
     public void Rejects_unsafe_repository_input(string value)
         => Assert.Throws<ArgumentException>(()=>DirectGitHubRepositoryIdentity.Normalize(value));
 

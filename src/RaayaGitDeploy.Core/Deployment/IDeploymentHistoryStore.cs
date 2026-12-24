@@ -20,7 +20,7 @@ public sealed record DeploymentHistoryEntry(
     DateTimeOffset? FinishedAt = null,
     DeploymentHistoryEventKind EventKind = DeploymentHistoryEventKind.Deployment,
     string? ServerTargetFingerprint = null,
-    bool BaselineAdvanced = false, IReadOnlyList<string>? SelectedCommitShas = null)
+    bool BaselineAdvanced = false, IReadOnlyList<string>? SelectedCommitShas = null, string? ProjectId = null)
 {
     public int UploadedCount => Items.Count(item => item.Operation.Kind == DeploymentOperationKind.Upload && item.Status == DeploymentItemStatus.Succeeded);
     public int SkippedCount => Items.Count(item => item.Status == DeploymentItemStatus.Skipped);
@@ -35,3 +35,4 @@ public interface IDeploymentHistoryStore
     Task<IReadOnlyList<DeploymentHistoryEntry>> LoadAsync(CancellationToken cancellationToken);
     Task AppendAsync(DeploymentHistoryEntry entry, CancellationToken cancellationToken);
 }
+

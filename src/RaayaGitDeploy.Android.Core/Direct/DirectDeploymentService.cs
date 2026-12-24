@@ -14,7 +14,7 @@ public sealed record DirectPublicationResult(DirectPublicationState State,int Ma
 
 /// <summary>Staged, explicitly reviewed uploads from immutable GitHub objects. Deletion is intentionally unsupported.</summary>
 public sealed class DirectDeploymentService(IDirectGitSource git, IServerProfileStore profiles, IRemoteTransport transport,
-    IDeploymentHistoryStore history, string stagingRoot, IReadOnlyList<string>? excludedPaths = null)
+    IDeploymentHistoryStore history, string stagingRoot, IReadOnlyList<string>? excludedPaths = null,string? projectId = null)
 {
     public const long MaxBlobBytes = 20 * 1024 * 1024;
     public const long MaxBatchBytes = 150 * 1024 * 1024;
@@ -277,7 +277,7 @@ public sealed class DirectDeploymentService(IDirectGitSource git, IServerProfile
     private Task RecordAsync(DirectDeploymentPreview preview, ServerProfile profile, DeploymentResult result, DateTimeOffset started) =>
         history.AppendAsync(new DeploymentHistoryEntry(Guid.NewGuid().ToString("N"), started, profile.Id, profile.DisplayName,
             result.Succeeded, result.Items, "github:" + preview.Repository, preview.Branch, preview.BaseSha, preview.HeadSha,
-            DateTimeOffset.UtcNow, ServerTargetFingerprint: preview.TargetFingerprint, BaselineAdvanced: result.Succeeded && preview.CanAdvanceBaseline, SelectedCommitShas: preview.SelectedCommitShas), CancellationToken.None);
+            DateTimeOffset.UtcNow, ServerTargetFingerprint: preview.TargetFingerprint, BaselineAdvanced: result.Succeeded && preview.CanAdvanceBaseline, SelectedCommitShas: preview.SelectedCommitShas, ProjectId: projectId), CancellationToken.None);
 
     private static DeploymentOperation WithRelativePath(DeploymentOperation operation, Dictionary<string, string> paths) =>
         paths.TryGetValue(operation.LocalPath, out var path) ? operation with { LocalPath = path } : operation;
