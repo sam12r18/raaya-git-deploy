@@ -37,11 +37,15 @@ public sealed record DirectProject(string Id, string Name, string Repository, st
 
     public DirectProject Validate()
     {
-        if (!Guid.TryParseExact(Id,"N",out _) || !ValidText(Name,120) ||
-            !Regex.IsMatch(Repository ?? "", @"\A[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_.-]{1,100}\z") ||
-            Repository!.Split('/')[1] is "." or ".." || !ValidText(Branch,256) || !ValidText(ProfileId,160) ||
-            !Regex.IsMatch(GitHubUser ?? "", @"\A[A-Za-z0-9][A-Za-z0-9-]{0,38}\z"))
+        if (!Guid.TryParseExact(Id,"N",out _) || !ValidText(ProfileId,160))
             throw new ArgumentException("Invalid project metadata.");
+        if (!ValidText(Name,120)) throw new ArgumentException("Invalid project name.","name");
+        if (!Regex.IsMatch(Repository ?? "", @"\A[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_.-]{1,100}\z") ||
+            Repository!.Split('/')[1] is "." or "..")
+            throw new ArgumentException("Invalid repository; use owner/repo.","repository");
+        if (!ValidText(Branch,256)) throw new ArgumentException("Invalid branch.","branch");
+        if (!Regex.IsMatch(GitHubUser ?? "", @"\A[A-Za-z0-9][A-Za-z0-9-]{0,38}\z"))
+            throw new ArgumentException("Invalid GitHub username.","githubUser");
         if (FetchedHead is not null) ValidateSha(FetchedHead);
         if (PulledHead is not null) ValidateSha(PulledHead);
         _ = ProjectPathExclusions.Normalize(ExcludedPaths);

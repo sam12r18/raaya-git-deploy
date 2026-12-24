@@ -32,6 +32,8 @@ Required behavior:
 
 ### Standalone Android (owner decision 2026-12-23)
 
+- Native Android UI polish aligned with the approved HTML prototype (2026-12-24): light/dark palette, compact branded header and project cards/search, meaningful empty states, chronological commit rail, selected cards, separated settings tabs and form sections, theme-aware dialogs and a bottom-aligned menu. Bundled unmodified Vazirmatn Regular/SemiBold (SIL OFL; system fallback). Invalid project fields identify the field, errors are shown in Persian, and failed form saves preserve entered data; no changes to credential storage or transport authorization. 127 Android Core tests passed (5 new field-error tests failed before the patch; all 6 new cases pass). Native ARM64 Release AAB and bundletool universal test APK 1.0.6/build 7 built and signature/archive/font assets verified with the previous test key. Real-device visual/launch and host acceptance remain pending; no claim that emulator screenshots are native results.
+
 Android now targets independent GitHub → FTP/FTPS deployment, even when the desktop is off. See [ADR 0006](adr/0006-standalone-android-deployment.md).
 
 - Direct GitHub HTTPS read-only repository, branch, pinned commit history and changed-file review; no mandatory companion service.
