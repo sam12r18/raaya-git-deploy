@@ -4,17 +4,25 @@ namespace RaayaGitDeploy.Presentation.Workspace;
 
 /// <summary>A repository-relative tree containing only the currently reviewed changed files.</summary>
 public sealed record ChangedPathRow(string Path, string Name, int Depth, bool IsFolder, string Kind,
-    IReadOnlyList<object> Files, bool IsExpanded, string? HistoryTooltip = null)
+    IReadOnlyList<object> Files, bool IsExpanded, string? HistoryTooltip = null, GitChangeKind? KindForColor = null)
 {
     public string Tooltip => HistoryTooltip ?? Path;
     public string IconGlyph => IsFolder ? "\uE8B7" : "\uE8A5";
+    public double Indent => Depth * 16;
+    public string Chevron => IsFolder ? (IsExpanded ? "▾" : "▸") : "";
+    public GitChangeKind? VisualKind => IsFolder ? null : KindForColor ?? (Files.FirstOrDefault() switch
+    {
+        GitChange git => git.Kind,
+        ChangeItemViewModel vm => vm.Kind,
+        _ => null
+    });
     public string Label => new string(' ', Depth * 3) + (IsFolder ? (IsExpanded ? "▾  " : "▸  ") : "    ") + Name;
 }
 
 public static class ChangedPathTree
 {
     public static IReadOnlyList<ChangedPathRow> Build(IEnumerable<object> changes, IReadOnlySet<string> collapsed,
-        Func<GitChange, string>? historyKind = null, Func<GitChange, string>? historyTooltip = null)
+        Func<GitChange, string>? historyKind = null, Func<GitChange, string>? historyTooltip = null, Func<GitChange, GitChangeKind>? historyVisualKind = null)
     {
         var entries = changes.Select(change => (Change: change, Path: change switch
         {
@@ -44,7 +52,8 @@ public static class ChangedPathTree
                 {
                     var state = file.Change switch { GitChange git => historyKind?.Invoke(git) ?? git.Kind.ToString(), ChangeItemViewModel vm => vm.Kind.ToString(), _ => "" };
                     rows.Add(new(path, group.Name, depth, false, state, new[] { file.Change }, false,
-                        file.Change is GitChange history ? historyTooltip?.Invoke(history) : null));
+                        file.Change is GitChange history ? historyTooltip?.Invoke(history) : null,
+                        file.Change is GitChange historyColor ? historyVisualKind?.Invoke(historyColor) : null));
                 }
             }
         }

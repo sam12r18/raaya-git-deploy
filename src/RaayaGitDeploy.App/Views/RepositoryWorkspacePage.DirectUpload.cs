@@ -36,7 +36,8 @@ public sealed partial class RepositoryWorkspacePage
         var selected = list.SelectedItems.OfType<ChangedPathRow>().Select(row => (row.Path, row.IsFolder)).ToHashSet();
         var rows = ChangedPathTree.Build(isHistory ? ViewModel.CommitChanges.Cast<object>() : ViewModel.Changes.Cast<object>(),
             isHistory ? _collapsedHistoryPaths : _collapsedReviewPaths,
-            isHistory ? ViewModel.HistoryPathKind : null, isHistory ? ViewModel.HistoryPathTooltip : null);
+            isHistory ? ViewModel.HistoryPathKind : null, isHistory ? ViewModel.HistoryPathTooltip : null,
+            isHistory ? ViewModel.HistoryPathVisualKind : null);
         list.ItemsSource = rows;
         foreach (var row in rows.Where(row => selected.Contains((row.Path, row.IsFolder))))
             list.SelectedItems.Add(row);

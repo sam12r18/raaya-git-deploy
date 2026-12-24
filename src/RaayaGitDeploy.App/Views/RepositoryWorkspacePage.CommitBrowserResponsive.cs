@@ -1,11 +1,13 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using RaayaGitDeploy.Presentation.Workspace;
 
 namespace RaayaGitDeploy.App.Views;
 
 public sealed partial class RepositoryWorkspacePage
 {
+    private readonly CommitWorkbenchLayout _commitPaneLayout = new();
     private readonly WorkbenchNavigationLayout _navigationLayout = new(expandedWide:false);
 
     // The page is hosted directly inside MainWindow, not navigated through a Frame.
@@ -58,15 +60,23 @@ public sealed partial class RepositoryWorkspacePage
 
     private void ApplyCommitBrowserResponsiveLayout(double width)
     {
-        if (width <= 0) return;
-        var narrow = width < 760;
-        Grid.SetRow(CommitDetailPane, narrow ? 1 : 0);
-        Grid.SetColumn(CommitDetailPane, narrow ? 0 : 1);
-        CommitBrowserPanes.ColumnDefinitions[0].Width = new GridLength(narrow ? 1 : 7, GridUnitType.Star);
-        CommitBrowserPanes.ColumnDefinitions[1].Width = narrow ? new GridLength(0) : new GridLength(5, GridUnitType.Star);
-        CommitBrowserPanes.RowDefinitions[0].Height = new GridLength(narrow ? 3 : 1, GridUnitType.Star);
-        CommitBrowserPanes.RowDefinitions[1].Height = narrow ? new GridLength(2, GridUnitType.Star) : new GridLength(0);
+        if(width<=0)return;
+        ApplyCommitPaneWidths(_commitPaneLayout.Arrange(width));
     }
+
+    private void ApplyCommitPaneWidths(CommitWorkbenchColumns columns)
+    {
+        CommitBrowserPanes.Width=columns.Width;
+        CommitBrowserPanes.ColumnDefinitions[0].Width=new GridLength(columns.Branches);
+        CommitBrowserPanes.ColumnDefinitions[2].Width=new GridLength(columns.Commits);
+        CommitBrowserPanes.ColumnDefinitions[4].Width=new GridLength(columns.Paths);
+    }
+
+    private void CommitLeftSplitter_DragDelta(object sender,DragDeltaEventArgs e)=>
+        ApplyCommitPaneWidths(_commitPaneLayout.DragLeft(e.HorizontalChange,CommitsWorkspace.ActualWidth));
+
+    private void CommitRightSplitter_DragDelta(object sender,DragDeltaEventArgs e)=>
+        ApplyCommitPaneWidths(_commitPaneLayout.DragRight(e.HorizontalChange,CommitsWorkspace.ActualWidth));
 
     private void ApplyServersResponsiveLayout(double width)
     {

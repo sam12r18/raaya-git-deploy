@@ -41,6 +41,13 @@ public sealed partial class RepositoryWorkspacePage
         if (HistoryRefPicker is null || HistoryBrowseButton is null || HistoryFetchButton is null ||
             HistorySwitchButton is null || HistoryPullButton is null) return;
         var reference = HistoryRefPicker.SelectedItem as string;
+        if(HistorySelectedRefLabel is not null)
+        {
+            HistorySelectedRefLabel.Text=reference is null?"Choose a branch":reference=="HEAD"?"HEAD":
+                reference.StartsWith("refs/heads/",StringComparison.Ordinal)?reference["refs/heads/".Length..]:
+                reference.StartsWith("refs/remotes/",StringComparison.Ordinal)?reference["refs/remotes/".Length..]:reference;
+            ToolTipService.SetToolTip(HistorySelectedRefLabel,reference??"Choose a branch");
+        }
         var open = ViewModel.RepositoryPath is not null && !HistorySelectionBusy;
         var isRemote = reference?.StartsWith("refs/remotes/", StringComparison.Ordinal) == true;
         var isCurrent = reference == "HEAD" || reference == "refs/heads/" + ViewModel.BranchName;
@@ -51,6 +58,8 @@ public sealed partial class RepositoryWorkspacePage
         HistorySwitchButton.Content = isRemote ? "Track / switch" : "Switch";
         HistoryPullButton.IsEnabled = open && selectable;
         HistoryPullButton.Content = isCurrent ? "Git Pull" : (isRemote ? "Track / switch & pull" : "Switch & pull");
+        if(HistoryBranchesList is not null)HistoryBranchesList.IsEnabled=open;
+        QueueHistoryBranchRefresh();
     }
 
     private async void HistoryFetchRefs_Click(object sender, RoutedEventArgs e)

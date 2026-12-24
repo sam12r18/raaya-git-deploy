@@ -402,6 +402,12 @@ public partial class RepositoryWorkspaceViewModel : ObservableObject
         return count > 1 ? $"{count} commits" : sources.Count > 1 ? "Multiple changes" : change.Kind.ToString();
     }
 
+    public GitChangeKind HistoryPathVisualKind(GitChange change)
+    {
+        var distinct=ResolveHistoryChanges(change.Path).Select(source=>source.Change.Kind).Distinct().ToArray();
+        return distinct.Length==1?distinct[0]:distinct.Length==0?change.Kind:GitChangeKind.Modified;
+    }
+
     public string HistoryPathTooltip(GitChange change)
     {
         var sources = ResolveHistoryChanges(change.Path);

@@ -1,8 +1,11 @@
-<Page x:Class="RaayaGitDeploy.App.Views.RepositoryWorkspacePage" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+<Page x:Class="RaayaGitDeploy.App.Views.RepositoryWorkspacePage" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:primitives="using:Microsoft.UI.Xaml.Controls.Primitives">
   <Page.Resources>
     <ResourceDictionary>
       <ResourceDictionary.ThemeDictionaries>
         <ResourceDictionary x:Key="Light">
+          <SolidColorBrush x:Key="ChangedPathModifiedBrush" Color="#0757A6"/>
+          <SolidColorBrush x:Key="ChangedPathAddedBrush" Color="#17652F"/>
+          <SolidColorBrush x:Key="ChangedPathDeletedBrush" Color="#A62838"/>
           <SolidColorBrush x:Key="CommitBadgeUnknownFillBrush" Color="#E9EDF1"/>
           <SolidColorBrush x:Key="CommitBadgeUnknownTextBrush" Color="#344454"/>
           <SolidColorBrush x:Key="CommitBadgeUnknownStrokeBrush" Color="#627181"/>
@@ -17,6 +20,9 @@
           <SolidColorBrush x:Key="CommitBadgeNotPublishedStrokeBrush" Color="#BF5562"/>
         </ResourceDictionary>
         <ResourceDictionary x:Key="Dark">
+          <SolidColorBrush x:Key="ChangedPathModifiedBrush" Color="#8FCBFF"/>
+          <SolidColorBrush x:Key="ChangedPathAddedBrush" Color="#85E7A8"/>
+          <SolidColorBrush x:Key="ChangedPathDeletedBrush" Color="#FF9DA5"/>
           <SolidColorBrush x:Key="CommitBadgeUnknownFillBrush" Color="#344452"/>
           <SolidColorBrush x:Key="CommitBadgeUnknownTextBrush" Color="#EDF4FA"/>
           <SolidColorBrush x:Key="CommitBadgeUnknownStrokeBrush" Color="#8EA5B5"/>
@@ -31,6 +37,9 @@
           <SolidColorBrush x:Key="CommitBadgeNotPublishedStrokeBrush" Color="#DA8993"/>
         </ResourceDictionary>
         <ResourceDictionary x:Key="Default">
+          <SolidColorBrush x:Key="ChangedPathModifiedBrush" Color="#8FCBFF"/>
+          <SolidColorBrush x:Key="ChangedPathAddedBrush" Color="#85E7A8"/>
+          <SolidColorBrush x:Key="ChangedPathDeletedBrush" Color="#FF9DA5"/>
           <SolidColorBrush x:Key="CommitBadgeUnknownFillBrush" Color="#344452"/>
           <SolidColorBrush x:Key="CommitBadgeUnknownTextBrush" Color="#EDF4FA"/>
           <SolidColorBrush x:Key="CommitBadgeUnknownStrokeBrush" Color="#8EA5B5"/>
@@ -45,6 +54,9 @@
           <SolidColorBrush x:Key="CommitBadgeNotPublishedStrokeBrush" Color="#DA8993"/>
         </ResourceDictionary>
         <ResourceDictionary x:Key="HighContrast">
+          <SolidColorBrush x:Key="ChangedPathModifiedBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
+          <SolidColorBrush x:Key="ChangedPathAddedBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
+          <SolidColorBrush x:Key="ChangedPathDeletedBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
           <SolidColorBrush x:Key="CommitBadgeUnknownFillBrush" Color="{ThemeResource SystemColorWindowColor}"/>
           <SolidColorBrush x:Key="CommitBadgeUnknownTextBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
           <SolidColorBrush x:Key="CommitBadgeUnknownStrokeBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
@@ -59,6 +71,30 @@
           <SolidColorBrush x:Key="CommitBadgeNotPublishedStrokeBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
         </ResourceDictionary>
       </ResourceDictionary.ThemeDictionaries>
+      <Style x:Key="ChangedPathNormalTextStyle" TargetType="TextBlock">
+        <Setter Property="Foreground" Value="{ThemeResource TextFillColorPrimaryBrush}"/>
+      </Style>
+      <Style x:Key="ChangedPathModifiedTextStyle" TargetType="TextBlock">
+        <Setter Property="Foreground" Value="{ThemeResource ChangedPathModifiedBrush}"/>
+      </Style>
+      <Style x:Key="ChangedPathAddedTextStyle" TargetType="TextBlock">
+        <Setter Property="Foreground" Value="{ThemeResource ChangedPathAddedBrush}"/>
+      </Style>
+      <Style x:Key="ChangedPathDeletedTextStyle" TargetType="TextBlock">
+        <Setter Property="Foreground" Value="{ThemeResource ChangedPathDeletedBrush}"/>
+      </Style>
+      <Style x:Key="CommitPaneSplitterStyle" TargetType="primitives:Thumb">
+        <Setter Property="Template">
+          <Setter.Value>
+            <ControlTemplate TargetType="primitives:Thumb">
+              <Grid Background="Transparent">
+                <Border Width="2" CornerRadius="1" Background="{ThemeResource CardStrokeColorDefaultBrush}" Margin="0,6"/>
+                <Border Width="4" Height="30" CornerRadius="2" Background="{ThemeResource WorkbenchAccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+              </Grid>
+            </ControlTemplate>
+          </Setter.Value>
+        </Setter>
+      </Style>
       <!-- Native Button interaction/automation and platform focus visuals are retained.
            Visual states keep the semantic palette visible, even while checking/uploading. -->
       <Style x:Key="CommitPublicationBadgeStyle" TargetType="Button">
@@ -289,8 +325,9 @@
       </Border>
     </StackPanel>
     <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="6">
-      <TextBlock Text="Browse ref" VerticalAlignment="Center" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-      <ComboBox x:Name="HistoryRefPicker" ItemsSource="{x:Bind ViewModel.HistoryRefs}" Width="200" SelectedIndex="0" SelectionChanged="HistoryRefPicker_SelectionChanged" AutomationProperties.Name="Repository branch or ref" ToolTipService.ToolTip="Browse history read-only; does not switch branch"/>
+      <TextBlock Text="Selected branch" VerticalAlignment="Center" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+      <TextBlock x:Name="HistorySelectedRefLabel" Text="HEAD" FontSize="12" FontWeight="SemiBold" MaxWidth="220" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+      <ComboBox x:Name="HistoryRefPicker" ItemsSource="{x:Bind ViewModel.HistoryRefs}" Visibility="Collapsed" SelectedIndex="0" SelectionChanged="HistoryRefPicker_SelectionChanged" AutomationProperties.Name="Repository branch or ref"/>
       <Button x:Name="HistoryBrowseButton" Content="Browse" Click="BrowseCommitRef_Click" ToolTipService.ToolTip="Browse selected ref without checkout"/>
       <Button x:Name="HistoryFetchButton" Content="Git Fetch" Click="HistoryFetchRefs_Click" ToolTipService.ToolTip="Fetch all remotes; refresh branch choices without changing files"/>
     </StackPanel>
@@ -325,16 +362,45 @@
       </Flyout></Button.Flyout>
     </Button>
   </Grid>
-  <Grid x:Name="CommitBrowserPanes" Grid.Row="1" ColumnSpacing="8" RowSpacing="8">
-    <Grid.ColumnDefinitions><ColumnDefinition Width="7*"/><ColumnDefinition Width="5*"/></Grid.ColumnDefinitions>
-    <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="0"/></Grid.RowDefinitions>
-    <Grid x:Name="CommitMasterPane" RowSpacing="5" Padding="8" Style="{StaticResource WorkbenchCardGridStyle}">
+  <ScrollViewer Grid.Row="1" HorizontalScrollMode="Enabled" HorizontalScrollBarVisibility="Auto" VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
+  <Grid x:Name="CommitBrowserPanes" Width="900">
+    <Grid.ColumnDefinitions>
+      <ColumnDefinition Width="190" MinWidth="150"/>
+      <ColumnDefinition Width="8"/>
+      <ColumnDefinition Width="*" MinWidth="420"/>
+      <ColumnDefinition Width="8"/>
+      <ColumnDefinition Width="240" MinWidth="240"/>
+    </Grid.ColumnDefinitions>
+    <Grid x:Name="HistoryBranchPane" Padding="8" RowSpacing="6" Style="{StaticResource WorkbenchCardGridStyle}">
+      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+      <StackPanel Spacing="2">
+        <TextBlock Text="Branches" FontSize="16" FontWeight="SemiBold"/>
+        <TextBlock Text="Choose a ref, then Browse or Switch" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
+      </StackPanel>
+      <ListView Grid.Row="1" x:Name="HistoryBranchesList" SelectionMode="Single" IsItemClickEnabled="True"
+                SelectionChanged="HistoryBranchesList_SelectionChanged" ItemClick="HistoryBranchesList_ItemClick"
+                AutomationProperties.Name="Repository branch tree">
+        <ListView.ItemContainerStyle><Style TargetType="ListViewItem"><Setter Property="HorizontalContentAlignment" Value="Stretch"/><Setter Property="Padding" Value="0"/><Setter Property="MinHeight" Value="28"/></Style></ListView.ItemContainerStyle>
+        <ListView.ItemTemplate><DataTemplate>
+          <Grid Padding="3,3" ColumnSpacing="3" ToolTipService.ToolTip="{Binding Tooltip}">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="12"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <Border Width="{Binding Indent}"/>
+            <TextBlock Grid.Column="1" Text="{Binding Chevron}" VerticalAlignment="Center"/>
+            <FontIcon Grid.Column="2" Glyph="{Binding IconGlyph}" FontSize="13" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center"/>
+            <TextBlock Grid.Column="3" Text="{Binding Name}" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+            <TextBlock Grid.Column="4" Text="{Binding CurrentMark}" Foreground="{ThemeResource WorkbenchAccentBrush}" FontSize="10" VerticalAlignment="Center"/>
+          </Grid>
+        </DataTemplate></ListView.ItemTemplate>
+      </ListView>
+    </Grid>
+    <primitives:Thumb Grid.Column="1" Style="{StaticResource CommitPaneSplitterStyle}" DragDelta="CommitLeftSplitter_DragDelta" AutomationProperties.Name="Resize branch pane"/>
+    <Grid x:Name="CommitMasterPane" Grid.Column="2" RowSpacing="5" Padding="8" Style="{StaticResource WorkbenchCardGridStyle}">
       <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
       <Grid ColumnSpacing="8">
         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
         <StackPanel Spacing="2" VerticalAlignment="Center">
           <TextBlock Text="Commits" FontWeight="SemiBold" FontSize="16"/>
-          <TextBlock x:Name="HistoryCommitCount" Text="Select rows • Ctrl for multiple • Shift for range" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+          <TextBlock x:Name="HistoryCommitCount" Text="Select rows • Ctrl for multiple • Shift for range" TextTrimming="CharacterEllipsis" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
         </StackPanel>
         <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
           <Button x:Name="QuickCheckHostButton" Content="Check host…" Click="CheckSelectedPublication_Click" ToolTipService.ToolTip="Compare selected commits with the saved host (read-only)" IsEnabled="False"/>
@@ -397,31 +463,38 @@
         </DataTemplate></ListView.ItemTemplate>
       </ListView>
     </Grid>
-    <Grid x:Name="CommitDetailPane" Grid.Column="1" RowSpacing="5" Padding="8" Style="{StaticResource WorkbenchCardGridStyle}">
+    <primitives:Thumb Grid.Column="3" Style="{StaticResource CommitPaneSplitterStyle}" DragDelta="CommitRightSplitter_DragDelta" AutomationProperties.Name="Resize changed paths pane"/>
+    <Grid x:Name="CommitDetailPane" Grid.Column="4" RowSpacing="5" Padding="8" Style="{StaticResource WorkbenchCardGridStyle}">
       <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
       <StackPanel Spacing="2">
-        <TextBlock Text="Changed paths" FontWeight="SemiBold" FontSize="16"/>
+        <Grid ColumnSpacing="5">
+          <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+          <TextBlock Text="Changed paths" FontWeight="SemiBold" FontSize="16" TextTrimming="CharacterEllipsis"/>
+          <TextBlock Grid.Column="1" x:Name="HistoryFileCount" Text="0 selected" FontSize="12" MaxWidth="100" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+        </Grid>
         <TextBlock x:Name="HistoryCommitPathsTitle" Text="Select a commit" FontSize="12" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
       </StackPanel>
-      <Grid Grid.Row="1" ColumnSpacing="6">
-        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+      <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="6">
         <Button Content="Upload files…" Click="DirectCommitFilesUpload_Click" Style="{StaticResource AccentButtonStyle}" ToolTipService.ToolTip="Upload selected files from current HEAD"/>
-        <Button Grid.Column="1" Content="View diff" Click="HistoryViewDiff_Click" ToolTipService.ToolTip="Open read-only commit diff for one file"/>
-        <TextBlock Grid.Column="2" x:Name="HistoryFileCount" Text="0 selected" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" HorizontalAlignment="Right" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-      </Grid>
+        <Button Content="View diff" Click="HistoryViewDiff_Click" ToolTipService.ToolTip="Open read-only commit diff for one file"/>
+      </StackPanel>
       <ListView Grid.Row="2" x:Name="CommitFilesList" SelectionMode="Extended" SelectionChanged="CommitFilesList_SelectionChanged" DoubleTapped="PathTree_DoubleTapped" RightTapped="PathTree_RightTapped">
         <ListView.ItemContainerStyle><Style TargetType="ListViewItem"><Setter Property="HorizontalContentAlignment" Value="Stretch"/><Setter Property="MinHeight" Value="30"/><Setter Property="Padding" Value="0"/></Style></ListView.ItemContainerStyle>
         <ListView.ItemTemplate><DataTemplate>
-          <Grid Padding="6,3" ColumnSpacing="6">
-            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-            <FontIcon Glyph="{Binding IconGlyph}" FontSize="14" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-            <TextBlock Grid.Column="1" Text="{Binding Label}" FontFamily="Consolas" FontSize="12" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding Tooltip}" VerticalAlignment="Center"/>
-            <TextBlock Grid.Column="2" Text="{Binding Kind}" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center"/>
+          <Grid Padding="4,3" ColumnSpacing="4">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="12"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <Border Width="{Binding Indent}"/>
+            <TextBlock Grid.Column="1" Text="{Binding Chevron}" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+            <FontIcon Grid.Column="2" Glyph="{Binding IconGlyph}" FontSize="14" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+            <TextBlock Grid.Column="3" Text="{Binding Name}" FontFamily="Consolas" FontSize="12" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding Tooltip}" VerticalAlignment="Center"
+                       Loaded="ChangedPathName_Loaded" DataContextChanged="ChangedPathName_DataContextChanged"/>
+            <TextBlock Grid.Column="4" Text="{Binding Kind}" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center"/>
           </Grid>
         </DataTemplate></ListView.ItemTemplate>
       </ListView>
     </Grid>
   </Grid>
+  </ScrollViewer>
 </Grid>
 <Grid x:Name="TerminalWorkspace" Visibility="Collapsed" RowSpacing="6">
     <Grid.RowDefinitions>
