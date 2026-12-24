@@ -6,8 +6,14 @@ namespace RaayaGitDeploy.Infrastructure.GitCli;
 /// <summary>Local path and explicit destination binding only; never credentials.</summary>
 public sealed record DesktopProjectEntry(string RepositoryPath,string? TargetId=null,string? TargetFingerprint=null,bool PreviewBeforeUpload=false,string? TargetLabel=null,string? BranchName=null,int? Ahead=null,int? Behind=null,IReadOnlyList<DesktopCommitPublication>? Publications=null)
 {
-    public CommitPublicationResult? PublicationFor(string commit,ServerProfile profile) =>
-        Publications?.FirstOrDefault(p=>p.CommitSha==commit&&p.Result.TargetFingerprint==ServerTargetIdentity.Fingerprint(profile))?.Result;
+    public CommitPublicationResult? PublicationFor(string commit,ServerProfile profile)
+    {
+        var result=Publications?.FirstOrDefault(p=>p.CommitSha==commit&&p.Result.TargetFingerprint==ServerTargetIdentity.Fingerprint(profile))?.Result;
+        // Pre-checkout-aware red/partial evidence can be a false negative. Keep its record,
+        // but show Unknown until the user repeats the corrected, read-only host comparison.
+        return result?.ComparedHead is null&&(result?.State is CommitPublicationState.NotPublished or CommitPublicationState.Partial)
+            ?null:result;
+    }
     public string Name => Path.GetFileName(Path.TrimEndingDirectorySeparator(RepositoryPath));
     public string Destination => TargetLabel ?? "No target bound";
     public string GitSummary => $"{BranchName??"Branch not read"} • {(Behind.HasValue?$"{Behind} incoming / {Ahead} ahead":"incoming unknown")}";

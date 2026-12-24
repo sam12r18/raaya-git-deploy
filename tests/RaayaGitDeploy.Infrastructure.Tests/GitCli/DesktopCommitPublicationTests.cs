@@ -97,10 +97,13 @@ public sealed class DesktopCommitPublicationTests
             var result=await service.VerifyAfterUploadAsync(root,[first,second,second],target,transfer,catalog,ct);
             Assert.Equal(2,result.Count);
             var stored=(await new JsonDesktopProjectCatalog(Path.Combine(folder,"projects.json")).LoadAsync(ct)).Single();
-            Assert.Equal(CommitPublicationState.Partial,stored.PublicationFor(first,target)?.State);
+            Assert.Equal(CommitPublicationState.Published,stored.PublicationFor(first,target)?.State);
+            Assert.Equal(1,stored.PublicationFor(first,target)?.Superseded);
             Assert.Equal(CommitPublicationState.Published,stored.PublicationFor(second,target)?.State);
             Assert.Equal(2,remote.Paths.Count);
             Assert.Null(stored.PublicationFor(second,target with{RemoteRoot="/other"}));
+            await Assert.ThrowsAsync<InvalidOperationException>(()=>service.VerifyAfterUploadAsync(root,[first],target,transfer,catalog,ct,uploadedHead:first));
+            Assert.Equal(2,remote.Paths.Count);
             Assert.Empty(await service.VerifyAfterUploadAsync(root,[second],target,transfer with{Stopped=true},catalog,ct));
             Assert.Equal(2,remote.Paths.Count);
         }
@@ -175,6 +178,80 @@ public sealed class DesktopCommitPublicationTests
         Assert.Same(remote,RaayaGitDeploy.Infrastructure.Deployment.FtpPublicationListing.FindExactFile("/site/x.bin",[remote]));
         Assert.Null(RaayaGitDeploy.Infrastructure.Deployment.FtpPublicationListing.FindExactFile("/site/X.bin",[remote]));
         Assert.Null(RaayaGitDeploy.Infrastructure.Deployment.FtpPublicationListing.FindExactFile("/site/x.bin",[remote,remote]));
+    }
+
+
+    [Fact]
+    public async Task CurrentHeadCheckoutBytesRecognizeWindowsLineEndingsAndNewerVersions()
+    {
+        var ct=TestContext.Current.CancellationToken;
+        var folder=Path.Combine(Path.GetTempPath(), $"rgd-current-versions-{Guid.NewGuid():N}");
+        var root=Path.Combine(folder,"repo");Directory.CreateDirectory(root);
+        var runner=new GitProcessRunner();
+        async Task<string> Git(params string[] args)
+        {
+            var result=await runner.RunAsync(root,args,ct);
+            Assert.True(result.ExitCode==0,result.StandardError);return result.StandardOutput.Trim();
+        }
+        try
+        {
+            await Git("init","-b","main");await Git("config","user.name","Test");await Git("config","user.email","test@example.invalid");
+            await File.WriteAllTextAsync(Path.Combine(root,".gitattributes"),"*.txt text eol=crlf\n",ct);
+            Directory.CreateDirectory(Path.Combine(root,"app")); Directory.CreateDirectory(Path.Combine(root,"docs"));
+            await File.WriteAllTextAsync(Path.Combine(root,"app","x.txt"),"old\r\nline\r\n",ct);
+            await File.WriteAllTextAsync(Path.Combine(root,"app","y.txt"),"stable\r\nline\r\n",ct);
+            await File.WriteAllTextAsync(Path.Combine(root,"docs","note.txt"),"unmapped\r\n",ct);
+            await Git("add",".");await Git("commit","-m","first");
+            var first=await Git("rev-parse","HEAD");
+            await File.WriteAllTextAsync(Path.Combine(root,"app","x.txt"),"newer\r\nline\r\n",ct);
+            await Git("add","app/x.txt");await Git("commit","-m","second");
+            var second=await Git("rev-parse","HEAD");
+            var profile=new ServerProfile("target","test","example.invalid",21,"user","/home",ServerAuthenticationMode.ExternalCredentialReference,"test",ServerTransportKind.Ftps,[new("app","/home/site")]);
+            var remote=new FakeReader(new Dictionary<string,RemoteBlobRead>{
+                ["/home/site/x.txt"]=new(RemoteBlobReadKind.Content,await File.ReadAllBytesAsync(Path.Combine(root,"app","x.txt"),ct)),
+                ["/home/site/y.txt"]=new(RemoteBlobReadKind.Content,await File.ReadAllBytesAsync(Path.Combine(root,"app","y.txt"),ct))
+            });
+            var catalog=new JsonDesktopProjectCatalog(Path.Combine(folder,"projects.json"));
+            await catalog.RememberAsync(root,ct);await catalog.BindAsync(root,profile,false,ct);
+            var service=new DesktopCommitPublicationService(new GitRepositoryService(runner),remote);
+            var result=await service.VerifySelectedAsync(root,[first,second],profile,catalog,ct);
+            Assert.Equal(CommitPublicationState.Published,result[0].Result.State);
+            Assert.Equal(CommitPublicationState.Published,result[1].Result.State);
+            Assert.Equal(2,result[0].Result.Skipped); // attributes and docs are intentionally unmapped
+            Assert.Equal(1,result[0].Result.Superseded);
+            Assert.Equal(2,result[0].Result.CheckoutMatches);
+            Assert.Equal(second,result[0].Result.ComparedHead);
+            Assert.Contains("newer version", result[0].Result.Detail);
+            Assert.Equal(0,result[1].Result.Superseded);
+            Assert.Equal(1,result[1].Result.CheckoutMatches);
+            // A genuinely dirty local file is not accepted as a committed deployment version.
+            await File.WriteAllTextAsync(Path.Combine(root,"app","x.txt"),"uncommitted\r\n",ct);
+            var dirty=new FakeReader(new Dictionary<string,RemoteBlobRead>{
+                ["/home/site/x.txt"]=new(RemoteBlobReadKind.Content,await File.ReadAllBytesAsync(Path.Combine(root,"app","x.txt"),ct)),
+                ["/home/site/y.txt"]=new(RemoteBlobReadKind.Content,await File.ReadAllBytesAsync(Path.Combine(root,"app","y.txt"),ct))
+            });
+            var mismatch=await new DesktopCommitPublicationService(new GitRepositoryService(runner),dirty).CompareAsync(root,second,profile,ct);
+            Assert.Equal(CommitPublicationState.NotPublished,mismatch.State);
+            Assert.Equal(1,mismatch.Different);
+            Assert.All(remote.Paths,p=>Assert.StartsWith("/home/site/",p));
+        }
+        finally
+        {
+            foreach(var file in Directory.EnumerateFiles(folder,"*",SearchOption.AllDirectories)) File.SetAttributes(file,FileAttributes.Normal);
+            Directory.Delete(folder,true);
+        }
+    }
+
+    [Fact]
+    public void LegacyNegativeEvidenceReturnsUnknownUntilCorrectedHostCheck()
+    {
+        var target=new ServerProfile("target","test","example.invalid",21,"user","/",ServerAuthenticationMode.ExternalCredentialReference,"test",ServerTransportKind.Ftps);
+        var sha=new string('a',40);
+        var legacy=new CommitPublicationResult(CommitPublicationState.NotPublished,0,1,0,0,ServerTargetIdentity.Fingerprint(target),DateTimeOffset.UtcNow);
+        var project=new DesktopProjectEntry(Path.GetTempPath(),Publications:[new(sha,legacy)]);
+        Assert.Null(project.PublicationFor(sha,target));
+        var current=legacy with{ComparedHead=sha};
+        Assert.Equal(current,(project with{Publications=[new(sha,current)]}).PublicationFor(sha,target));
     }
 
     private sealed class FakeReader(Dictionary<string,RemoteBlobRead> bytes):IRemoteBlobReader

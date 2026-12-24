@@ -38,6 +38,7 @@ public sealed partial class RepositoryWorkspacePage
             ?_currentProject?.PublicationFor(commit.Sha,target):null;
         button.Content=result?.State switch
         {
+            CommitPublicationState.Published when result is {Superseded:>0}=>"Published · current",
             CommitPublicationState.Published=>"Published",
             CommitPublicationState.Partial=>"Partial",
             CommitPublicationState.NotPublished=>"Not published",
@@ -45,8 +46,8 @@ public sealed partial class RepositoryWorkspacePage
         };
         ApplyPublicationBadgeStyle(button,result?.State??CommitPublicationState.Unknown);
         button.IsEnabled=target is not null&&!HistorySelectionBusy&&!_deployClickInProgress;
-        ToolTipService.SetToolTip(button,result is null?"Compare exact committed files with the saved host (read-only)."
-            :$"Last check: {result.CheckedAt.ToLocalTime():g}. Matched {result.Matched}, different {result.Different}, skipped {result.Skipped}, uncertain {result.Uncertain}. Click to recheck.");
+        ToolTipService.SetToolTip(button,result is null?"Compare committed paths and clean checked-out versions with the saved host (read-only)."
+            :$"Last check: {result.CheckedAt.ToLocalTime():g}. Matched {result.Matched}, different {result.Different}, excluded {result.Skipped}, uncertain {result.Uncertain}, newer HEAD {result.Superseded}, checkout bytes {result.CheckoutMatches}. {result.Detail} Click to recheck.");
     }
 
     private async void CompareCommitPublication_Click(object sender,RoutedEventArgs args)
@@ -68,7 +69,7 @@ public sealed partial class RepositoryWorkspacePage
             var dialog=new ContentDialog
             {
                 XamlRoot=XamlRoot,Title="Check publication?",
-                Content=new TextBlock {Text=$"Compare {commits.Count} selected commit(s) with {target.DisplayName} on {target.Host}? Files will only be read, not uploaded or changed.",TextWrapping=TextWrapping.Wrap},
+                Content=new TextBlock {Text=$"Compare {commits.Count} selected commit(s) with {target.DisplayName} on {target.Host}? Both exact historical files and clean current HEAD versions are checked; newer matches are identified. Files are read only.",TextWrapping=TextWrapping.Wrap},
                 PrimaryButtonText="Yes",CloseButtonText="No",DefaultButton=ContentDialogButton.Close
             };
             if(await dialog.ShowAsync()!=ContentDialogResult.Primary)return;

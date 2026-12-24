@@ -170,7 +170,7 @@ public sealed partial class RepositoryWorkspacePage
                 {
                     if(ViewModel.GetHistoryContext()!=selection.Context || !ReferenceEquals(QuickTarget(),bound))
                         throw new InvalidOperationException("Project or destination changed. Review again.");
-                    await ExecuteQuickReviewedAsync(ready,selection.Context.RootPath,bound,false,publicationCommits??[]);
+                    await ExecuteQuickReviewedAsync(ready,selection.Context.RootPath,bound,false,publicationCommits??[],selection.Context.HeadSha);
                     return;
                 }
                 // The normal direct path never approves sensitive files. Fall through to the explicit review.
@@ -248,7 +248,7 @@ public sealed partial class RepositoryWorkspacePage
             if(quick)
             {
                 if(!ReferenceEquals(QuickTarget(),chosen.Profile))throw new InvalidOperationException("Saved destination changed.");
-                await ExecuteQuickReviewedAsync(reviewed,selection.Context.RootPath,chosen.Profile,confirmSensitive.IsChecked==true,publicationCommits??[]);
+                await ExecuteQuickReviewedAsync(reviewed,selection.Context.RootPath,chosen.Profile,confirmSensitive.IsChecked==true,publicationCommits??[],selection.Context.HeadSha);
             }
             else if (projectFiles is not null)
             {
@@ -285,7 +285,7 @@ public sealed partial class RepositoryWorkspacePage
         }
     }
 
-    private async Task ExecuteQuickReviewedAsync(DeploymentWorkspaceViewModel reviewed,string root,ServerProfile bound,bool sensitiveConfirmed,IReadOnlyList<string> commits)
+    private async Task ExecuteQuickReviewedAsync(DeploymentWorkspaceViewModel reviewed,string root,ServerProfile bound,bool sensitiveConfirmed,IReadOnlyList<string> commits,string uploadedHead)
     {
         QuickStopButton.Visibility=Visibility.Visible;QuickStopButton.IsEnabled=true;
         try{
@@ -315,7 +315,7 @@ public sealed partial class RepositoryWorkspacePage
                     QuickOperationProgress.Value=Math.Min(p.Completed,Math.Max(1,p.Total));
                 });
                 var service=((App)Application.Current).Services.GetRequiredService<DesktopCommitPublicationService>();
-                var checks=await service.VerifyAfterUploadAsync(root,commits,bound,result,_projects,CancellationToken.None,progress);
+                var checks=await service.VerifyAfterUploadAsync(root,commits,bound,result,_projects,CancellationToken.None,progress,uploadedHead);
                 if(ViewModel.RepositoryPath==root&&QuickTarget() is {} current&&
                     ServerTargetIdentity.Fingerprint(current)==ServerTargetIdentity.Fingerprint(bound))
                 {
