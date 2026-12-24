@@ -86,6 +86,19 @@ public sealed class DirectProjectsActivity:Activity
     {
         var shape=new global::Android.Graphics.Drawables.GradientDrawable();shape.SetColor(fill);shape.SetCornerRadius(Dp(radius));return shape;
     }
+    private global::Android.Graphics.Drawables.GradientDrawable CommitCardShape(bool selected)
+    {
+        var fill=Shape(Card);
+        if(selected){fill.SetColor(Color.ParseColor(_dark?"#203953":"#dcefe9"));fill.SetStroke(Dp(2),Accent);}
+        return fill;
+    }
+    private static Color PublicationColor(DirectPublicationState state)=>Color.ParseColor(state switch
+    {
+        DirectPublicationState.Published=>"#24734c",
+        DirectPublicationState.Partial=>"#946000",
+        DirectPublicationState.NotPublished=>"#a13639",
+        _=>"#596577"
+    });
     private LinearLayout Box(LinearLayout parent)
     {
         var card=Column();card.Background=Shape(Card);card.SetPadding(Dp(12),Dp(11),Dp(12),Dp(11));
@@ -203,7 +216,7 @@ public sealed class DirectProjectsActivity:Activity
         AddButton(_bottom,"+ افزودن پروژه",()=>{_project=null;_tab="git";Show("settings");},true);
     }
     private DirectGitHubClient Git()=>new(_http,AndroidAccessTokenStoreFactory.CreateForProjectGitHub(this,_project!.Id));
-    private DirectDeploymentService Deploy()=>new(Git(),_profiles,_transport,_history,Path.Combine(CachePath,"direct-deploy-stage"));
+    private DirectDeploymentService Deploy()=>new(Git(),_profiles,_transport,_history,Path.Combine(CachePath,"direct-deploy-stage"),_project?.ExcludedPaths);
     private void Open(DirectProject project)
     {
         _project=project;_branches=[];ResetCommitHistory();_selected.Clear();_files.Clear();_checks.Clear();_aheadCount=project.FetchedAheadCount;Show("project");
@@ -225,17 +238,20 @@ public sealed class DirectProjectsActivity:Activity
             if(_selected.Count>0)_selected.Clear();else foreach(var c in _commits.Take(DirectCommitHistory.MaxSelected))_selected.Add(c.Sha);Render();});
         foreach(var c in _commits)
         {
-            var card=Box(_body);var top=Row();card.AddView(top);var check=new CheckBox(this){Checked=_selected.Contains(c.Sha)};check.ButtonTintList=global::Android.Content.Res.ColorStateList.ValueOf(Accent);
+            var card=Box(_body);card.Background=CommitCardShape(_selected.Contains(c.Sha));var top=Row();card.AddView(top);var check=new CheckBox(this){Checked=_selected.Contains(c.Sha)};check.ButtonTintList=global::Android.Content.Res.ColorStateList.ValueOf(Accent);
             top.AddView(check);var caption=Text("●  "+c.Subject,15);top.AddView(caption,new LinearLayout.LayoutParams(0,-2,1));
             check.CheckedChange+=(_,_)=>{
                 if(check.Checked&&_selected.Count>=DirectCommitHistory.MaxSelected&&!_selected.Contains(c.Sha))
                 {check.Checked=false;Notice("در هر آپلود حداکثر ۳۰ کامیت قابل انتخاب است.",true);return;}
-                if(check.Checked)_selected.Add(c.Sha);else _selected.Remove(c.Sha);ProjectFooter();};
+                if(check.Checked)_selected.Add(c.Sha);else _selected.Remove(c.Sha);card.Background=CommitCardShape(check.Checked);ProjectFooter();};
             card.AddView(Text($"{Short(c.Sha)}  ·  {c.Author}  ·  {c.AuthoredAt?.ToLocalTime():MM/dd HH:mm}",11,true));
             var details=Row();card.AddView(details);
             var evidence=host is null?null:p.PublicationFor(c.Sha,ServerTargetIdentity.Fingerprint(host));
             var status=evidence is null?"نامشخص":Label(evidence.State);
-            details.AddView(Button(status,()=>ConfirmCompare(c)),new LinearLayout.LayoutParams(0,Dp(42),1));
+            var statusButton=Button(status,()=>ConfirmCompare(c));
+            statusButton.Background=Shape(PublicationColor(evidence?.State??DirectPublicationState.Unknown),12);
+            statusButton.SetTextColor(Color.White);
+            details.AddView(statusButton,new LinearLayout.LayoutParams(0,Dp(42),1));
             var countLabel=_files.TryGetValue(c.Sha,out var list)?$"نمایش {list.Files.Count} فایل":"نمایش فایل‌ها";
             details.AddView(Button(countLabel,()=>_=RunAsync("خواندن فایل‌های کامیت",ct=>FilesAsync(c,ct),false)),new LinearLayout.LayoutParams(0,Dp(42),1));
         }
@@ -248,8 +264,11 @@ public sealed class DirectProjectsActivity:Activity
     {
         _bottom.RemoveAllViews();_bottom.AddView(Text($"{_selected.Count} کامیت انتخاب‌شده",12,true));
         bool can=_selected.Count is >0 and <=DirectCommitHistory.MaxSelected&&_servers.Any(x=>x.Id==_project?.ProfileId)&&_project?.PulledHead is not null;
-        var button=Button("↑  آپلود فایل‌ها",()=>_=RunAsync("آماده‌سازی فایل‌های انتخابی",UploadAsync),true);
-        button.Enabled=can;_bottom.AddView(button,new LinearLayout.LayoutParams(-1,Dp(50)));
+        var actions=Row();_bottom.AddView(actions);
+        var choose=Button("انتخاب فایل‌ها",()=>_=RunAsync("آماده‌سازی فایل‌های انتخابی",ct=>UploadAsync(ct,true)));
+        choose.Enabled=can;actions.AddView(choose,new LinearLayout.LayoutParams(0,Dp(50),1));
+        var button=Button("↑  آپلود همه",()=>_=RunAsync("آماده‌سازی فایل‌های انتخابی",ct=>UploadAsync(ct,false)),true);
+        button.Enabled=can;actions.AddView(button,new LinearLayout.LayoutParams(0,Dp(50),1));
     }
     private async Task FetchAsync(CancellationToken ct)
     {
@@ -309,8 +328,28 @@ public sealed class DirectProjectsActivity:Activity
     private async Task FilesAsync(DirectGitHubCommit c,CancellationToken ct)
     {
         if(!_files.TryGetValue(c.Sha,out var details))_files[c.Sha]=details=await Git().GetCommitFilesAsync(_project!.Repository,c.Sha,ct);
-        var message=string.Join("\n\n",details.Files.Select(f=>$"{f.Status} · {f.Path}"+(f.PreviousPath is null?"":" ← "+f.PreviousPath)));
-        new AlertDialog.Builder(this).SetTitle($"{details.Files.Count} فایل · {Short(c.Sha)}").SetMessage(message+(details.IsComplete?"":"\nفهرست کامل نیست.")).SetPositiveButton("بستن",(_,_)=>{}).Show();
+        using var message=new SpannableStringBuilder();
+        foreach(var file in details.Files)
+        {
+            var line=FileLine(file.Path,file.Status,file.PreviousPath is null?null:"← "+file.PreviousPath);
+            message.Append(line);message.Append("\n\n");
+        }
+        if(!details.IsComplete)message.Append("فهرست کامل نیست.");
+        new AlertDialog.Builder(this,_dark?global::Android.Resource.Style.ThemeMaterialDialogAlert:global::Android.Resource.Style.ThemeMaterialLightDialogAlert).SetTitle($"{details.Files.Count} فایل · {Short(c.Sha)}").SetMessage(message).SetPositiveButton("بستن",(_,_)=>{}).Show();
+    }
+    private SpannableString FileLine(string path,string change,string? extra=null)
+    {
+        var visual=DirectFilePresentation.Describe(path,change);
+        var badge=" "+visual.TypeBadge+" ";
+        var prefix=badge+"  \u2066";
+        var text=prefix+path+"\u2069  · "+visual.ChangeLabel+(extra is null?"":"\n"+extra);
+        var span=new SpannableString(text);
+        const SpanTypes flags=SpanTypes.ExclusiveExclusive;
+        span.SetSpan(new global::Android.Text.Style.BackgroundColorSpan(Color.ParseColor(visual.TypeColor)),0,badge.Length,flags);
+        span.SetSpan(new global::Android.Text.Style.ForegroundColorSpan(Color.White),0,badge.Length,flags);
+        span.SetSpan(new global::Android.Text.Style.StyleSpan(global::Android.Graphics.TypefaceStyle.Bold),0,badge.Length,flags);
+        span.SetSpan(new global::Android.Text.Style.ForegroundColorSpan(Color.ParseColor(_dark?visual.DarkChangeColor:visual.LightChangeColor)),prefix.Length,prefix.Length+path.Length,flags);
+        return span;
     }
     private static string Label(DirectPublicationState state)=>state switch{DirectPublicationState.Published=>"منتشر شده",DirectPublicationState.Partial=>"ناقص",DirectPublicationState.NotPublished=>"منتشر نشده",_=>"نامشخص"};
     private void ConfirmCompare(DirectGitHubCommit c)
@@ -337,16 +376,39 @@ public sealed class DirectProjectsActivity:Activity
             .SetPositiveButton("آپلود",(_,_)=>tcs.TrySetResult(true)).SetNegativeButton("انصراف",(_,_)=>tcs.TrySetResult(false)).Create();
         dialog!.CancelEvent+=(_,_)=>tcs.TrySetResult(false);dialog.Show();return await tcs.Task;
     }
-    private async Task UploadAsync(CancellationToken ct)
+    private async Task<string[]?> SelectUploadFilesAsync(DirectDeploymentPreview plan,CancellationToken ct)
+    {
+        var eligible=plan.Rows.Where(row=>row.SkipReason is null).ToArray();
+        var chosen=new bool[eligible.Length];
+        var labels=eligible.Select(row=>(Java.Lang.ICharSequence)FileLine(row.Path,row.Change,"→ "+row.RemotePath)).ToArray();
+        var tcs=new TaskCompletionSource<string[]?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var reg=ct.Register(()=>tcs.TrySetCanceled(ct));
+        var dialog=new AlertDialog.Builder(this,_dark?global::Android.Resource.Style.ThemeMaterialDialogAlert:global::Android.Resource.Style.ThemeMaterialLightDialogAlert).SetTitle($"انتخاب فایل • {plan.TargetLabel}")
+            .SetMultiChoiceItems(labels,chosen,(_,e)=>chosen[e.Which]=e.IsChecked)
+            .SetPositiveButton("آپلود انتخاب‌ها",(_,_)=>tcs.TrySetResult(eligible.Where((_,index)=>chosen[index]).Select(row=>row.Path).ToArray()))
+            .SetNegativeButton("انصراف",(_,_)=>tcs.TrySetResult(null)).Create();
+        dialog!.CancelEvent+=(_,_)=>tcs.TrySetResult(null);dialog.Show();
+        return await tcs.Task;
+    }
+
+    private async Task UploadAsync(CancellationToken ct,bool selectFiles)
     {
         var p=_project!;var service=Deploy();var plan=await service.PreviewCommitsAsync(p.Repository,p.Branch,p.PulledHead!,_selected.ToArray(),p.ProfileId,ct);
         var allowed=plan.Rows.Where(r=>r.SkipReason is null).Select(r=>r.Path).ToArray();
-        
-        if(p.PreviewBeforeUpload&&!await ConfirmAsync(plan.TargetLabel,string.Join("\n",plan.Rows.Select(r=>r.Path+" → "+(r.RemotePath??r.SkipReason))),ct))return;
+        if(selectFiles)
+        {
+            if(allowed.Length==0){Result("هیچ فایل قابل انتقالی در این کامیت‌ها نیست.");return;}
+            var selection=await SelectUploadFilesAsync(plan,ct);
+            if(selection is null)return;
+            allowed=selection;
+            if(allowed.Length==0){Result("هیچ فایلی انتخاب نشد.");return;}
+        }
+        else if(p.PreviewBeforeUpload&&!await ConfirmAsync(plan.TargetLabel,string.Join("\n",plan.Rows.Select(r=>r.Path+" → "+(r.RemotePath??r.SkipReason))),ct))return;
         var complete=new HashSet<int>();
         var progress=new Progress<DeploymentTransferProgress>(x=>{
             if(x.State is DeploymentTransferState.Succeeded or DeploymentTransferState.Skipped or DeploymentTransferState.Failed or DeploymentTransferState.Stopped or DeploymentTransferState.Blocked)complete.Add(x.OperationIndex);
-            Progress($"بررسی/انتقال {complete.Count} از {plan.Rows.Count} فایل",100*complete.Count/Math.Max(1,plan.Rows.Count));
+            var file=x.OperationIndex>=0&&x.OperationIndex<plan.Rows.Count?plan.Rows[x.OperationIndex].Path:"";
+            Progress($"{complete.Count} از {plan.Rows.Count} فایل • {Math.Max(0,plan.Rows.Count-complete.Count)} باقی‌مانده\n{file}",100*complete.Count/Math.Max(1,plan.Rows.Count));
         });
         var result=await service.ExecuteAsync(plan,allowed,true,ct,progress);
         // Successful files are exact, verified immutable blobs; derive evidence only for covered paths.
@@ -408,12 +470,15 @@ public sealed class DirectProjectsActivity:Activity
         token.Hint=p is null?"توکن فقط‌خواندنی":"خالی: حفظ توکن ذخیره‌شده";
         c.AddView(Text("توکن در Android Keystore رمزگذاری می‌شود؛ دسترسی Contents: Read-only کافی است.",12,true));
         var preview=new CheckBox(this){Text="پیش‌نمایش پیش از آپلود",Checked=p?.PreviewBeforeUpload??false};preview.SetTextColor(Ink);c.AddView(preview);
+        var exclusions=Field(c,"مسیرهای مستثنا • هر خط یک فایل یا پوشه",string.Join("\n",p?.ExcludedPaths??[]),multi:true);
+        exclusions.Hint="tests\ndocs";
+        c.AddView(Text("مسیرهای مستثنا ارسال و در بررسی وضعیت انتشار محسوب نمی‌شوند؛ دلیل در تاریخچه ثبت می‌شود.",12,true));
         c.AddView(Text("فایل‌های .env و .git همیشه محافظت می‌شوند.",12,true));
         AddButton(_bottom,"ذخیره تنظیمات",()=>_=RunAsync("ذخیره پروژه",async ct=>{
             var next=p is null?DirectProject.Create(name.Text??"",repo.Text??"",branch.Text??"","unconfigured",user.Text??""):
                 (p with{Name=(name.Text??"").Trim(),Repository=(repo.Text??"").Trim(),GitHubUser=(user.Text??"").Trim(),PreviewBeforeUpload=preview.Checked}).SwitchBranch(branch.Text??"");
             if(p is not null&&next.Repository!=p.Repository)next=next with{FetchedHead=null,PulledHead=null,FetchedAheadCount=null,Publications=null};
-            next=(next with{PreviewBeforeUpload=preview.Checked}).Validate();
+            next=(next with{PreviewBeforeUpload=preview.Checked}).WithExcludedPaths((exclusions.Text??"").Split('\n',StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries));
             var store=AndroidAccessTokenStoreFactory.CreateForProjectGitHub(this,next.Id);var secret=token.Text;token.Text="";
             if(!string.IsNullOrEmpty(secret))await store.SaveAccessTokenAsync(secret,ct);
             else if(await store.GetAccessTokenAsync(ct) is null)throw new ArgumentException("توکن گیت‌هاب را وارد کنید.");
@@ -502,3 +567,4 @@ public sealed class DirectProjectsActivity:Activity
         _life.Cancel();_http?.Dispose();if(_pendingKey is not null)Array.Clear(_pendingKey);_handler?.RemoveCallbacksAndMessages(null);base.OnDestroy();
     }
 }
+

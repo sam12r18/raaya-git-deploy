@@ -47,4 +47,23 @@ public sealed class DirectProjectWorkspaceTests
         Assert.Null(project.PulledHead);
         Assert.Throws<InvalidOperationException>(()=>{ _ = project.WithPulled(); });
     }
+    [Fact]
+    public async Task Project_exclusions_roundtrip_and_clear_obsolete_publication_evidence()
+    {
+        var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"), "projects.json");
+        var ct=TestContext.Current.CancellationToken;
+        try {
+            var sha = new string('b',40);
+            var project=DirectProject.Create("P","owner/repo","main","target","owner")
+                .WithPublication(sha,new(DirectPublicationState.Published,1,0,0,0,"target-fingerprint",DateTimeOffset.UtcNow));
+            project=project.WithExcludedPaths(["docs/","tests","DOCS"]);
+            Assert.Null(project.PublicationFor(sha,"target-fingerprint"));
+            Assert.Equal(["docs","tests"],project.ExcludedPaths);
+            await new DirectProjectWorkspace(path).SaveAsync(project,ct);
+            var reopened=Assert.Single(await new DirectProjectWorkspace(path).LoadAsync(ct));
+            Assert.Equal(["docs","tests"],reopened.ExcludedPaths);
+            Assert.Throws<ArgumentException>(()=>reopened.WithExcludedPaths(["../secret"]));
+        } finally { if (Directory.Exists(Path.GetDirectoryName(path))) Directory.Delete(Path.GetDirectoryName(path)!,true); }
+    }
 }
+

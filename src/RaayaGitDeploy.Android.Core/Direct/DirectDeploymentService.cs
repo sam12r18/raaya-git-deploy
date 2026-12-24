@@ -12,13 +12,18 @@ public sealed record DirectPublicationResult(DirectPublicationState State,int Ma
 
 /// <summary>Staged, explicitly reviewed uploads from immutable GitHub objects. Deletion is intentionally unsupported.</summary>
 public sealed class DirectDeploymentService(IDirectGitSource git, IServerProfileStore profiles, IRemoteTransport transport,
-    IDeploymentHistoryStore history, string stagingRoot)
+    IDeploymentHistoryStore history, string stagingRoot, IReadOnlyList<string>? excludedPaths = null)
 {
     public const long MaxBlobBytes = 20 * 1024 * 1024;
     public const long MaxBatchBytes = 150 * 1024 * 1024;
     public const int MaxPreviewRows = 2000;
     public const int MaxSelectedFiles = 500;
     private DirectDeploymentPreview? _current;
+    private readonly IReadOnlyList<string> _excludedPaths=ProjectPathExclusions.Normalize(excludedPaths);
+
+    private string? Rejection(string path) => PathRejection(path) ??
+        (ProjectPathExclusions.Match(_excludedPaths,path) is string rule ? ProjectPathExclusions.Reason(rule) : null);
+
 
     public async Task<DirectDeploymentPreview> PreviewAsync(string repository, string branch, string baseSha, string headSha,
         string profileId, CancellationToken ct)
@@ -40,7 +45,7 @@ public sealed class DirectDeploymentService(IDirectGitSource git, IServerProfile
             after.TryGetValue(path, out var item);
             if (old is not null && item is not null && old.Sha == item.Sha && old.Mode == item.Mode) continue;
             var change = old is null ? "added" : item is null ? "removed" : "modified";
-            var reason = PathRejection(path);
+            var reason = Rejection(path);
             if (reason is null && item is null) reason = "Removed in Git; mobile does not delete remote files.";
             if (reason is null && item!.Mode != "100644") reason = "Symlink, submodule, executable-mode or unsupported Git object.";
             if (reason is null && (item!.Size < 0 || item.Size > MaxBlobBytes)) reason = "File exceeds mobile staging limit.";
@@ -91,7 +96,7 @@ public sealed class DirectDeploymentService(IDirectGitSource git, IServerProfile
                     rows.Add(file.PreviousPath,new(file.PreviousPath,"removed",null,0,null,"Renamed in Git; mobile does not delete remote files."));
                 if (rows.ContainsKey(file.Path)) continue;
                 tree.TryGetValue(file.Path,out var item);
-                var reason = PathRejection(file.Path);
+                var reason = Rejection(file.Path);
                 if (reason is null && file.Status == "removed") reason = "Removed in Git; mobile does not delete remote files.";
                 if (reason is null && item is null) throw new InvalidOperationException("Git change is missing from its commit tree.");
                 if (reason is null && item!.Mode != "100644") reason = "Symlink, submodule, executable-mode or unsupported Git object.";
@@ -261,3 +266,4 @@ public sealed class DirectDeploymentService(IDirectGitSource git, IServerProfile
         return null;
     }
 }
+

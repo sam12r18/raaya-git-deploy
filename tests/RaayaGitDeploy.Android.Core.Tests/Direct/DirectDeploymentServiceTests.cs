@@ -178,6 +178,40 @@ public sealed class DirectDeploymentServiceTests
         Assert.Equal(new string('d',40),Assert.Single(Assert.Single(fixture.History.Entries).SelectedCommitShas!));
     }
 
+    [Fact]
+    public async Task Excluded_mapped_paths_are_skipped_in_upload_and_remote_comparison()
+    {
+        using var fixture = new Fixture();
+        fixture.Git.Selective = true;
+        fixture.Profiles.Profile = fixture.Profiles.Profile with { PathMappings = [new(".", "/")] };
+        var ct = TestContext.Current.CancellationToken;
+        var service = new DirectDeploymentService(fixture.Git, fixture.Profiles, fixture.Transport, fixture.History, fixture.Folder, ["docs"]);
+        var preview = await service.PreviewCommitsAsync("owner/repo","main",HeadSha,[new string('d',40)],"prod",ct);
+        Assert.Equal("Excluded by project rule: docs", preview.Rows.Single(x=>x.Path=="docs/skip.md").SkipReason);
+        Assert.NotNull(preview.Rows.Single(x=>x.Path=="public/index.php").RemotePath);
+        var result=await service.ExecuteAsync(preview,["public/index.php"],true,ct);
+        Assert.Equal(1,result.UploadedCount);
+        Assert.Equal("Excluded by project rule: docs",fixture.History.Entries.Single().Items.Single(x=>x.Operation.LocalPath=="docs/skip.md").Operation.SkipReason);
+        fixture.Transport.RemoteRead=new(RemoteBlobReadKind.Content,"data"u8.ToArray());
+        var comparison=await service.CompareCommitAsync("owner/repo","main",HeadSha,new string('d',40),"prod",ct);
+        Assert.Equal(DirectPublicationState.Published,comparison.State);
+        Assert.Equal(1,comparison.Skipped);
+    }
+
+    [Fact]
+    public async Task Selective_upload_marks_unselected_mapped_file_without_sending_it()
+    {
+        using var fixture = new Fixture();
+        fixture.Git.Selective = true;
+        fixture.Profiles.Profile = fixture.Profiles.Profile with { PathMappings = [new(".", "/")] };
+        var ct = TestContext.Current.CancellationToken;
+        var preview = await fixture.Service.PreviewCommitsAsync("owner/repo","main",HeadSha,[new string('d',40)],"prod",ct);
+        var result=await fixture.Service.ExecuteAsync(preview,["public/index.php"],true,ct);
+        Assert.Equal(1,result.UploadedCount);
+        Assert.Equal("Not selected.",fixture.History.Entries.Single().Items.Single(x=>x.Operation.LocalPath=="docs/skip.md").Operation.SkipReason);
+        Assert.Single(fixture.Transport.Uploads);
+    }
+
     private sealed class Fixture : IDisposable
     {
         public string Folder { get; } = Path.Combine(Path.GetTempPath(), "rgd-direct-test-" + Guid.NewGuid().ToString("N"));
@@ -259,3 +293,4 @@ public sealed class DirectDeploymentServiceTests
         public Task AppendAsync(DeploymentHistoryEntry entry, CancellationToken ct) { Entries.Add(entry); return Task.CompletedTask; }
     }
 }
+

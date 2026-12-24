@@ -1,12 +1,13 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
+using RaayaGitDeploy.Core.Deployment;
 
 namespace RaayaGitDeploy.Android.Core.Direct;
 
 /// <summary>Non-secret project metadata; per-project access credentials live in platform keystore stores.</summary>
 public sealed record DirectProject(string Id, string Name, string Repository, string Branch, string ProfileId,
-    string GitHubUser, string? FetchedHead = null, string? PulledHead = null, bool PreviewBeforeUpload = false, int? FetchedAheadCount = null, IReadOnlyList<DirectPublicationEvidence>? Publications = null)
+    string GitHubUser, string? FetchedHead = null, string? PulledHead = null, bool PreviewBeforeUpload = false, int? FetchedAheadCount = null, IReadOnlyList<DirectPublicationEvidence>? Publications = null, IReadOnlyList<string>? ExcludedPaths = null)
 {
     public static DirectProject Create(string name, string repository, string branch, string profileId, string githubUser) =>
         new DirectProject(Guid.NewGuid().ToString("N"),name.Trim(),repository.Trim(),branch.Trim(),profileId.Trim(),githubUser.Trim()).Validate();
@@ -17,6 +18,12 @@ public sealed record DirectProject(string Id, string Name, string Repository, st
         : this with { PulledHead = FetchedHead,FetchedAheadCount=0 };
     public DirectProject SwitchBranch(string branch) => branch == Branch ? this
         : (this with { Branch = branch.Trim(), FetchedHead = null, PulledHead = null,FetchedAheadCount=null,Publications=null }).Validate();
+    public DirectProject WithExcludedPaths(IEnumerable<string>? paths)
+    {
+        var normalized=ProjectPathExclusions.Normalize(paths);
+        var previous=ProjectPathExclusions.Normalize(ExcludedPaths);
+        return (this with {ExcludedPaths=normalized,Publications=previous.SequenceEqual(normalized,StringComparer.OrdinalIgnoreCase)?Publications:null}).Validate();
+    }
     public DirectProject WithPublication(string commit,DirectPublicationResult result)
     {
         ValidateSha(commit);
@@ -37,6 +44,7 @@ public sealed record DirectProject(string Id, string Name, string Repository, st
             throw new ArgumentException("Invalid project metadata.");
         if (FetchedHead is not null) ValidateSha(FetchedHead);
         if (PulledHead is not null) ValidateSha(PulledHead);
+        _ = ProjectPathExclusions.Normalize(ExcludedPaths);
         return this;
     }
     private static bool ValidText(string? value,int max) => !string.IsNullOrWhiteSpace(value) && value.Length <= max && !value.Any(char.IsControl);
@@ -91,3 +99,4 @@ public sealed class DirectProjectWorkspace(string filePath)
         return entries;
     }
 }
+
