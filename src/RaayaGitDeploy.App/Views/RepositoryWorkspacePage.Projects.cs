@@ -90,7 +90,10 @@ public sealed partial class RepositoryWorkspacePage
             ? "No verified destination for this project. Open Project settings to bind one."
             : $"Target: {target.DisplayName} • {target.Transport} • {target.Host}:{target.Port} • {target.RemoteRoot}"+(_currentProject!.PreviewBeforeUpload?" • Preview on":" • Direct upload");
         var git=_currentProject?.GitSummary??"Git status not yet checked.";
-        QuickGitStatus.Text=$"{git} • {ViewModel.LocalChangeCount} local path(s) • counts from last local Git refs";
+        QuickGitStatus.Text=ViewModel.HistoryRefStatus is {} refStatus
+            ? $"Browsing {ViewModel.HistoryRef} • {refStatus.Summary} • {ViewModel.LocalChangeCount} checked-out local path(s)"
+            : ViewModel.HistoryRef=="HEAD"?$"{git} • {ViewModel.LocalChangeCount} local path(s) • counts from last local Git refs"
+            : $"Browsing {ViewModel.HistoryRef} • incoming status unknown • {ViewModel.LocalChangeCount} checked-out local path(s)";
         var selected=CommitsList.SelectedItems.OfType<GitCommitInfo>().ToArray();
         QuickUploadButton.IsEnabled=target is not null&&ViewModel.RepositoryPath is not null&&!HistorySelectionBusy&&selected.Length>0&&ViewModel.HistorySelectionMatches(selected);
         if(QuickCheckHostButton is not null)QuickCheckHostButton.IsEnabled=QuickUploadButton.IsEnabled;

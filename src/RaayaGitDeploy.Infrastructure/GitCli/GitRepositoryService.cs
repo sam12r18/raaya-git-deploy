@@ -61,6 +61,55 @@ public sealed class GitRepositoryService : IGitRepositoryService
             .Select(fields => fields[0]).Distinct(StringComparer.Ordinal).ToArray();
     }
 
+    public async Task<GitHistoryRefStatus?> GetHistoryRefStatusAsync(string repositoryPath,string reference,int visibleLimit,CancellationToken cancellationToken)
+    {
+        if(visibleLimit is <1 or >200)throw new ArgumentOutOfRangeException(nameof(visibleLimit));
+        const string heads="refs/heads/",remotes="refs/remotes/";
+        var context=await GetContextAsync(repositoryPath,cancellationToken).ConfigureAwait(false);
+        var root=context.RootPath;
+        var refs=await GetHistoryRefsAsync(root,cancellationToken).ConfigureAwait(false);
+        if(reference!="HEAD"&&!refs.Contains(reference,StringComparer.Ordinal))throw new InvalidOperationException("The selected ref no longer exists.");
+        var metadata=await _runner.RunAsync(root,["for-each-ref","--format=%(refname)%09%(upstream)","refs/heads"],cancellationToken).ConfigureAwait(false);
+        if(metadata.ExitCode!=0)throw new InvalidOperationException("Git could not read local tracking refs.");
+        var upstreams=metadata.StandardOutput.Split('\n',StringSplitOptions.RemoveEmptyEntries).Select(line=>line.TrimEnd('\r').Split('\t',2))
+            .Where(fields=>fields.Length==2&&fields[0].StartsWith(heads,StringComparison.Ordinal))
+            .ToDictionary(fields=>fields[0],fields=>fields[1],StringComparer.Ordinal);
+        string? local=null,remote=null;
+        if(reference=="HEAD"||reference.StartsWith(heads,StringComparison.Ordinal))
+        {
+            local=reference=="HEAD"?heads+context.BranchName:reference;
+            if(upstreams.TryGetValue(local,out var upstream)&&upstream.StartsWith(remotes,StringComparison.Ordinal))remote=upstream;
+        }
+        else if(reference.StartsWith(remotes,StringComparison.Ordinal))
+        {
+            remote=reference;
+            var remoteTail=reference[remotes.Length..];
+            var slash=remoteTail.IndexOf('/');
+            var sameName=slash>=0?heads+remoteTail[(slash+1)..]:"";
+            var tracking=upstreams.Where(pair=>pair.Value==remote).Select(pair=>pair.Key).ToArray();
+            if(tracking.Contains(sameName,StringComparer.Ordinal))local=sameName;
+            else if(tracking.Length==1)local=tracking[0];
+            else if(tracking.Length==0&&upstreams.TryGetValue(sameName,out var existing)&&string.IsNullOrEmpty(existing))local=sameName;
+        }
+        if(local is null||remote is null||!refs.Contains(local,StringComparer.Ordinal)||!refs.Contains(remote,StringComparer.Ordinal))
+            return new(reference,local,remote,null,null,[],"No unambiguous corresponding local/upstream branch; incoming status unknown.");
+        var localSha=await ResolveCommitAsync(root,local,cancellationToken).ConfigureAwait(false);
+        var remoteSha=await ResolveCommitAsync(root,remote,cancellationToken).ConfigureAwait(false);
+        var counts=(await RunRequiredAsync(root,["rev-list","--left-right","--count",localSha+"..."+remoteSha],cancellationToken).ConfigureAwait(false))
+            .Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries);
+        if(counts.Length!=2||!int.TryParse(counts[0],out var ahead)||!int.TryParse(counts[1],out var behind))
+            throw new InvalidOperationException("Git returned an invalid ahead/behind count.");
+        var incoming=reference==remote&&behind>0
+            ?(await RunRequiredAsync(root,["rev-list","--topo-order",$"--max-count={visibleLimit}",remoteSha,"^"+localSha],cancellationToken).ConfigureAwait(false))
+                .Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries)
+            :Array.Empty<string>();
+        if(await ResolveCommitAsync(root,local,cancellationToken).ConfigureAwait(false)!=localSha||
+            await ResolveCommitAsync(root,remote,cancellationToken).ConfigureAwait(false)!=remoteSha||
+            await GetContextAsync(root,cancellationToken).ConfigureAwait(false)!=context)
+            throw new InvalidOperationException("Git refs changed while comparing the selected branch. Refresh and retry.");
+        return new(reference,local,remote,ahead,behind,incoming,RefHead:reference==remote?remoteSha:localSha);
+    }
+
     public async Task<IReadOnlyList<GitCommitInfo>> GetRecentCommitsForRefAsync(
         string repositoryPath, string reference, int limit, CancellationToken cancellationToken)
     {

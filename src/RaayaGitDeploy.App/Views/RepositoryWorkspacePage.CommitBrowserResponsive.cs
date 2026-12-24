@@ -62,6 +62,28 @@ public sealed partial class RepositoryWorkspacePage
     {
         if(width<=0)return;
         ApplyCommitPaneWidths(_commitPaneLayout.Arrange(width));
+        CommitBrowserHorizontalScroll.HorizontalScrollMode=width<CommitWorkbenchLayout.MinWidth?ScrollMode.Enabled:ScrollMode.Disabled;
+        ApplyHistoryHeaderLayout(width);
+    }
+
+    private void ApplyHistoryHeaderLayout(double width)
+    {
+        if(HistoryTitleLayout is null||HistoryActionLayout is null)return;
+        var titleWrap=width<630;
+        HistorySelectedRefLabel.MaxWidth=titleWrap?120:190;
+        Grid.SetRow(HistorySettingsActions,titleWrap?1:0);
+        Grid.SetColumn(HistorySettingsActions,titleWrap?0:1);
+        HistoryTitleLayout.RowDefinitions[1].Height=titleWrap?GridLength.Auto:new GridLength(0);
+        var wrapAll=width<600;
+        var wrapLocal=width<880;
+        Grid.SetRow(HistorySwitchActions,wrapAll?1:0);
+        Grid.SetColumn(HistorySwitchActions,wrapAll?0:1);
+        Grid.SetColumnSpan(HistorySwitchActions,wrapAll?3:1);
+        Grid.SetRow(HistoryLocalActions,wrapAll?2:wrapLocal?1:0);
+        Grid.SetColumn(HistoryLocalActions,wrapLocal?0:2);
+        Grid.SetColumnSpan(HistoryLocalActions,wrapLocal?3:1);
+        HistoryActionLayout.RowDefinitions[1].Height=wrapLocal?GridLength.Auto:new GridLength(0);
+        HistoryActionLayout.RowDefinitions[2].Height=wrapAll?GridLength.Auto:new GridLength(0);
     }
 
     private void ApplyCommitPaneWidths(CommitWorkbenchColumns columns)

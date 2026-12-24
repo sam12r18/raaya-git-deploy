@@ -44,13 +44,13 @@ public sealed partial class RepositoryWorkspacePage
         finally{_syncingBranchTree=false;}
     }
 
-    private void HistoryBranchesList_SelectionChanged(object sender,SelectionChangedEventArgs e)
+    private async void HistoryBranchesList_SelectionChanged(object sender,SelectionChangedEventArgs e)
     {
         if(_syncingBranchTree||HistorySelectionBusy||HistoryBranchesList.SelectedItem is not HistoryBranchRow {Reference:{} reference})return;
-        if(ViewModel.HistoryRefs.Contains(reference))HistoryRefPicker.SelectedItem=reference;
+        if(ViewModel.HistoryRefs.Contains(reference))await BrowseSelectedHistoryRefAsync(reference);
     }
 
-    private void HistoryBranchesList_ItemClick(object sender,ItemClickEventArgs e)
+    private async void HistoryBranchesList_ItemClick(object sender,ItemClickEventArgs e)
     {
         if(HistorySelectionBusy||e.ClickedItem is not HistoryBranchRow row)return;
         if(row.IsFolder)
@@ -59,7 +59,7 @@ public sealed partial class RepositoryWorkspacePage
             RefreshHistoryBranchTree();
         }
         else if(row.Reference is {} reference&&ViewModel.HistoryRefs.Contains(reference))
-            HistoryRefPicker.SelectedItem=reference; // browse/switch/pull is always a separate explicit action
+            await BrowseSelectedHistoryRefAsync(reference); // read-only; checkout/Pull remain explicit
     }
 
     private void ChangedPathName_Loaded(object sender,RoutedEventArgs e)

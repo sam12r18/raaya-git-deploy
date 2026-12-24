@@ -28,6 +28,7 @@ public partial class RepositoryWorkspaceViewModel : ObservableObject
     [ObservableProperty] private string? baseRef;
     [ObservableProperty] private string? selectedDiffText;
     [ObservableProperty] private string historyRef = "HEAD";
+    [ObservableProperty] private GitHistoryRefStatus? historyRefStatus;
     [ObservableProperty] private GitCommitInfo? selectedCommit;
     [ObservableProperty] private GitChange? selectedCommitFile;
     [ObservableProperty] private string? selectedCommitDiffText;
@@ -63,6 +64,7 @@ public partial class RepositoryWorkspaceViewModel : ObservableObject
     public int DryRunDeleteCount => DryRunPlan?.Operations.Count(static operation => operation.Kind == DeploymentOperationKind.Delete) ?? 0;
     public bool DryRunHasDestructiveOperations => DryRunDeleteCount > 0;
 
+    partial void OnHistoryRefChanged(string value) => HistoryRefStatus=null;
     partial void OnSelectedCommitChanged(GitCommitInfo? value) => OnPropertyChanged(nameof(CanCompareFromSelectedCommit));
     partial void OnIsBusyChanged(bool value) { OnPropertyChanged(nameof(CanCompareFromSelectedCommit)); OnPropertyChanged(nameof(CanQueueReviewedChanges)); OnPropertyChanged(nameof(CanMutateLocalChanges)); }
     partial void OnDryRunPlanChanged(DeploymentPlan? value) => NotifyDryRunChanged();
@@ -96,11 +98,12 @@ public partial class RepositoryWorkspaceViewModel : ObservableObject
             var changes = await _repositoryService.GetWorkingTreeChangesAsync(context.RootPath, cancellationToken);
             var commits = await _repositoryService.GetRecentCommitsAsync(context.RootPath, RecentCommitLimit, cancellationToken);
             var refs = await _repositoryService.GetHistoryRefsAsync(context.RootPath, cancellationToken);
+            var refStatus=await ReadHistoryRefStatusAsync(context.RootPath,"HEAD",cancellationToken);
             ClearRepositoryState(); RepositoryPath = context.RootPath; BranchName = context.BranchName; HeadSha = context.HeadSha;
             SetWorkingTreeChanges(changes);
             LocalChangeCount = changes.Count; ReviewMode = GitReviewMode.Local; ReviewDetail = $"Local working tree: {changes.Count} path(s). For committing only, not for deployment.";
             foreach (var reference in refs) HistoryRefs.Add(reference);
-            foreach (var commit in commits) Commits.Add(commit);
+            ReplaceHistory(commits,"HEAD",refStatus);
         }, cancellationToken);
     }
 
@@ -150,11 +153,12 @@ public partial class RepositoryWorkspaceViewModel : ObservableObject
             var local = await _repositoryService.GetWorkingTreeChangesAsync(root, token);
             var commits = await _repositoryService.GetRecentCommitsAsync(root, RecentCommitLimit, token);
             var refs = await _repositoryService.GetHistoryRefsAsync(root, token);
+            var refStatus=await ReadHistoryRefStatusAsync(root,"HEAD",token);
             if (current != await _repositoryService.GetContextAsync(root, token))
                 throw new InvalidOperationException("Repository changed during review. Refresh and retry.");
             LocalChangeCount = local.Count; ClearCommitSelection(); Commits.Clear(); HistoryRefs.Clear(); HistoryRefs.Add("HEAD"); HistoryRef = "HEAD";
             foreach (var reference in refs) HistoryRefs.Add(reference);
-            foreach (var commit in commits) Commits.Add(commit);
+            ReplaceHistory(commits,"HEAD",refStatus);
             BaseRef = result.OldHead; _diffTarget = result.NewHead;
             ReviewMode = GitReviewMode.Pulled;
             ReviewDetail = $"Received {changes.Count} committed path(s); {LocalChangeCount} local path(s) excluded. For all undeployed changes, compare a registered deployed SHA.";
@@ -281,13 +285,13 @@ public partial class RepositoryWorkspaceViewModel : ObservableObject
             var refs = await _repositoryService.GetHistoryRefsAsync(root, token);
             var reference = refs.Contains(HistoryRef) ? HistoryRef : "HEAD";
             var commits = await _repositoryService.GetRecentCommitsForRefAsync(root, reference, RecentCommitLimit, token);
+            var refStatus=await ReadHistoryRefStatusAsync(root,reference,token);
             if (before != await _repositoryService.GetContextAsync(root, token))
                 throw new InvalidOperationException("Repository changed during Fetch. Refresh before continuing.");
             ClearCommitSelection();
             HistoryRefs.Clear(); HistoryRefs.Add("HEAD");
             foreach (var item in refs) if (item != "HEAD") HistoryRefs.Add(item);
-            Commits.Clear(); foreach (var commit in commits) Commits.Add(commit);
-            HistoryRef = reference;
+            ReplaceHistory(commits,reference,refStatus);
         }, token);
     }
 
@@ -309,12 +313,13 @@ public partial class RepositoryWorkspaceViewModel : ObservableObject
             var changes = await _repositoryService.GetWorkingTreeChangesAsync(root, token);
             var commits = await _repositoryService.GetRecentCommitsAsync(root, RecentCommitLimit, token);
             var refs = await _repositoryService.GetHistoryRefsAsync(root, token);
+            var refStatus=await ReadHistoryRefStatusAsync(root,"HEAD",token);
             if (context != await _repositoryService.GetContextAsync(root, token))
                 throw new InvalidOperationException("Repository changed while refreshing checkout.");
             SetWorkingTreeChanges(changes); LocalChangeCount = changes.Count; ReviewMode = GitReviewMode.Local;
             ReviewDetail = $"Checked out {result.Branch}; {changes.Count} local path(s) are not deployment changes.";
             foreach (var item in refs) if (item != "HEAD") HistoryRefs.Add(item);
-            foreach (var commit in commits) Commits.Add(commit);
+            ReplaceHistory(commits,"HEAD",refStatus);
             completed = result;
         }, token);
         return completed;
@@ -324,14 +329,35 @@ public partial class RepositoryWorkspaceViewModel : ObservableObject
     {
         var root = GetRequiredRepositoryPath();
         if (!HistoryRefs.Contains(reference)) throw new InvalidOperationException("Select a repository ref from the branch list.");
+        var expected=GetHistoryContext();
         await ExecuteAsync(async () =>
         {
+            if(await _repositoryService.GetContextAsync(root,cancellationToken)!=expected)
+                throw new InvalidOperationException("Repository changed before browsing. Refresh and retry.");
             var commits = await _repositoryService.GetRecentCommitsForRefAsync(root, reference, RecentCommitLimit, cancellationToken);
-            ClearCommitSelection();
-            Commits.Clear();
-            foreach (var commit in commits) Commits.Add(commit);
-            HistoryRef = reference;
+            var refStatus=await ReadHistoryRefStatusAsync(root,reference,cancellationToken);
+            if(await _repositoryService.GetContextAsync(root,cancellationToken)!=expected||GetHistoryContext()!=expected)
+                throw new InvalidOperationException("Repository changed while browsing. Refresh and retry.");
+            ReplaceHistory(commits,reference,refStatus);
         }, cancellationToken);
+    }
+
+    private async Task<GitHistoryRefStatus?> ReadHistoryRefStatusAsync(string root,string reference,CancellationToken token)
+    {
+        try{return await _repositoryService.GetHistoryRefStatusAsync(root,reference,RecentCommitLimit,token);}
+        catch(OperationCanceledException) when(token.IsCancellationRequested){throw;}
+        catch{return new(reference,null,null,null,null,[],"Local/remote comparison unavailable; incoming status unknown.");}
+    }
+
+    private void ReplaceHistory(IReadOnlyList<GitCommitInfo> commits,string reference,GitHistoryRefStatus? status)
+    {
+        if(status?.RefHead is {} expectedHead&&commits.Count>0&&!string.Equals(commits[0].Sha,expectedHead,StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("The selected ref changed while loading history. Browse it again.");
+        ClearCommitSelection();Commits.Clear();
+        var incoming=status?.IncomingCommitShas.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach(var commit in commits)
+            Commits.Add(incoming?.Contains(commit.Sha)==true?commit with{IsIncoming=true}:commit);
+        HistoryRef=reference;HistoryRefStatus=status;
     }
 
     public Task SelectCommitAsync(GitCommitInfo commit, CancellationToken cancellationToken = default)
@@ -480,7 +506,7 @@ public partial class RepositoryWorkspaceViewModel : ObservableObject
         try { await operation(); } catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; } catch (Exception exception) { ErrorMessage = exception.Message; } finally { IsBusy = false; }
     }
 
-    private void ClearRepositoryState() { _diffTarget = null; PendingRange = null; RepositoryPath = null; BranchName = null; HeadSha = null; BaseRef = null; SelectedDiffText = null; DryRunPlan = null; ClearChanges(); Commits.Clear(); HistoryRefs.Clear(); HistoryRefs.Add("HEAD"); HistoryRef = "HEAD"; ClearCommitSelection(); }
+    private void ClearRepositoryState() { _diffTarget = null; PendingRange = null; RepositoryPath = null; BranchName = null; HeadSha = null; BaseRef = null; SelectedDiffText = null; DryRunPlan = null; ClearChanges(); Commits.Clear(); HistoryRefs.Clear(); HistoryRefs.Add("HEAD"); HistoryRef = "HEAD"; HistoryRefStatus=null; ClearCommitSelection(); }
     private void ClearCommitDiff() { SelectedCommitFile = null; SelectedCommitDiffText = null; SelectedCommitDiffCommit = null; }
     private void ClearCommitSelection()
     {

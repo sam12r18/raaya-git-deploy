@@ -315,41 +315,20 @@
 </Grid>
 <Grid x:Name="CommitsWorkspace" Visibility="Collapsed" RowSpacing="8">
   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-  <Grid RowSpacing="4" ColumnSpacing="10">
-    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-      <TextBlock Text="Project workspace" Style="{ThemeResource TitleTextBlockStyle}"/>
-      <Border Background="{ThemeResource WorkbenchSoftFillBrush}" CornerRadius="5" Padding="8,4" VerticalAlignment="Center">
-        <TextBlock Text="{x:Bind ViewModel.HistoryRef, Mode=OneWay}" FontSize="12" TextTrimming="CharacterEllipsis" MaxWidth="190"/>
-      </Border>
-    </StackPanel>
-    <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="6">
-      <TextBlock Text="Selected branch" VerticalAlignment="Center" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-      <TextBlock x:Name="HistorySelectedRefLabel" Text="HEAD" FontSize="12" FontWeight="SemiBold" MaxWidth="220" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
-      <ComboBox x:Name="HistoryRefPicker" ItemsSource="{x:Bind ViewModel.HistoryRefs}" Visibility="Collapsed" SelectedIndex="0" SelectionChanged="HistoryRefPicker_SelectionChanged" AutomationProperties.Name="Repository branch or ref"/>
-      <Button x:Name="HistoryBrowseButton" Content="Browse" Click="BrowseCommitRef_Click" ToolTipService.ToolTip="Browse selected ref without checkout"/>
-      <Button x:Name="HistoryFetchButton" Content="Git Fetch" Click="HistoryFetchRefs_Click" ToolTipService.ToolTip="Fetch all remotes; refresh branch choices without changing files"/>
-    </StackPanel>
-    <StackPanel Grid.Row="2" Grid.ColumnSpan="2" Orientation="Horizontal" Spacing="6">
-      <Button x:Name="HistorySwitchButton" Content="Switch" Click="HistorySwitchRef_Click" ToolTipService.ToolTip="Switch local branch or create its missing remote-tracking branch"/>
-      <Button x:Name="HistoryPullButton" Content="Git Pull" Click="HistoryPullRef_Click" Style="{StaticResource AccentButtonStyle}" ToolTipService.ToolTip="Fast-forward only on the selected branch; never force, reset or upload"/><Button Content="Local changes" Click="QuickLocalChanges_Click"/><Button Content="Push" Click="QuickPush_Click"/>
-    </StackPanel>
-    <TextBlock Grid.Row="3" Grid.ColumnSpan="2" x:Name="HistorySyncStatus" TextWrapping="Wrap" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="Browse does not switch branches."/>
-    <Grid Grid.Row="4" Grid.ColumnSpan="2" ColumnSpacing="10">
+  <StackPanel Spacing="4">
+    <Grid x:Name="HistoryTitleLayout" ColumnSpacing="8" RowSpacing="4">
       <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-      <StackPanel Spacing="4">
-        <TextBlock x:Name="QuickTargetStatus" Text="No saved target. Open project settings." FontWeight="SemiBold" TextWrapping="Wrap"/>
-        <TextBlock x:Name="QuickGitStatus" Text="Git status not yet checked." FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
-        <ProgressBar x:Name="QuickOperationProgress" Visibility="Collapsed" IsIndeterminate="True"/>
-        <InfoBar x:Name="QuickResultNotice" IsOpen="False" IsClosable="True" Severity="Informational"/>
+      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="0"/></Grid.RowDefinitions>
+      <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+        <TextBlock Text="Project workspace" FontSize="20" FontWeight="SemiBold" VerticalAlignment="Center"/>
+        <Border Background="{ThemeResource WorkbenchSoftFillBrush}" CornerRadius="5" Padding="7,3" VerticalAlignment="Center">
+          <TextBlock x:Name="HistorySelectedRefLabel" Text="HEAD" FontSize="12" TextTrimming="CharacterEllipsis" MaxWidth="190"/>
+        </Border>
+        <ComboBox x:Name="HistoryRefPicker" ItemsSource="{x:Bind ViewModel.HistoryRefs}" Visibility="Collapsed" SelectedIndex="0" SelectionChanged="HistoryRefPicker_SelectionChanged" AutomationProperties.Name="Repository branch or ref"/>
       </StackPanel>
-      <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Top">
+      <StackPanel x:Name="HistorySettingsActions" Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
         <Button Content="Project settings" Click="QuickProjectSettings_Click"/>
-        <Button x:Name="QuickStopButton" Content="Stop safely" Visibility="Collapsed" Click="StopDeployment_Click"/>
-      </StackPanel>
-    </Grid>
-    <Button Grid.Column="1" Grid.RowSpan="2" Content="Queue options" VerticalAlignment="Center" ToolTipService.ToolTip="Collect paths across commits for the advanced deployment queue">
+        <Button Content="Queue options" VerticalAlignment="Center" ToolTipService.ToolTip="Collect paths across commits for the advanced deployment queue">
       <Button.Flyout><Flyout x:Name="HistoryQueueFlyout" Placement="BottomEdgeAlignedRight">
         <StackPanel Spacing="6" MinWidth="240">
           <TextBlock Text="Advanced queue" FontWeight="SemiBold"/>
@@ -361,8 +340,31 @@
         </StackPanel>
       </Flyout></Button.Flyout>
     </Button>
-  </Grid>
-  <ScrollViewer Grid.Row="1" HorizontalScrollMode="Enabled" HorizontalScrollBarVisibility="Auto" VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
+      </StackPanel>
+    </Grid>
+    <Grid x:Name="HistoryActionLayout" ColumnSpacing="6" RowSpacing="4">
+      <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="0"/><RowDefinition Height="0"/></Grid.RowDefinitions>
+      <StackPanel Orientation="Horizontal" Spacing="6">
+        <Button x:Name="HistoryBrowseButton" Content="Browse" Click="BrowseCommitRef_Click" ToolTipService.ToolTip="Refresh selected ref history read-only"/>
+        <Button x:Name="HistoryFetchButton" Content="Git Fetch" Click="HistoryFetchRefs_Click" ToolTipService.ToolTip="Fetch all remotes; refresh branch choices without changing files"/>
+      </StackPanel>
+      <StackPanel x:Name="HistorySwitchActions" Grid.Column="1" Orientation="Horizontal" Spacing="6">
+        <Button x:Name="HistoryPullButton" Content="Git Pull" Click="HistoryPullRef_Click" Style="{StaticResource AccentButtonStyle}" ToolTipService.ToolTip="Fast-forward only on the selected branch; never force, reset or upload"/>
+        <Button x:Name="HistorySwitchButton" Content="Switch" Click="HistorySwitchRef_Click" ToolTipService.ToolTip="Switch local branch or create its missing remote-tracking branch"/>
+      </StackPanel>
+      <StackPanel x:Name="HistoryLocalActions" Grid.Column="2" Orientation="Horizontal" Spacing="6">
+        <Button Content="Local changes" Click="QuickLocalChanges_Click"/><Button Content="Push" Click="QuickPush_Click"/>
+        <Button x:Name="QuickStopButton" Content="Stop safely" Visibility="Collapsed" Click="StopDeployment_Click"/>
+      </StackPanel>
+    </Grid>
+    <TextBlock x:Name="QuickTargetStatus" Text="No saved target. Open project settings." FontSize="12" FontWeight="SemiBold" TextWrapping="Wrap"/>
+    <TextBlock x:Name="QuickGitStatus" Text="Git status not yet checked." FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
+    <TextBlock x:Name="HistorySyncStatus" TextWrapping="Wrap" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="Select a branch to browse without changing your checkout."/>
+    <ProgressBar x:Name="QuickOperationProgress" Visibility="Collapsed" IsIndeterminate="True"/>
+    <InfoBar x:Name="QuickResultNotice" IsOpen="False" IsClosable="True" Severity="Informational"/>
+  </StackPanel>
+  <ScrollViewer x:Name="CommitBrowserHorizontalScroll" Grid.Row="1" HorizontalScrollMode="Enabled" HorizontalScrollBarVisibility="Auto" VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
   <Grid x:Name="CommitBrowserPanes" Width="900">
     <Grid.ColumnDefinitions>
       <ColumnDefinition Width="190" MinWidth="150"/>
@@ -377,7 +379,7 @@
         <TextBlock Text="Branches" FontSize="16" FontWeight="SemiBold"/>
         <TextBlock Text="Choose a ref, then Browse or Switch" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
       </StackPanel>
-      <ListView Grid.Row="1" x:Name="HistoryBranchesList" SelectionMode="Single" IsItemClickEnabled="True"
+      <ListView Grid.Row="1" x:Name="HistoryBranchesList" ScrollViewer.VerticalScrollMode="Enabled" ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.HorizontalScrollMode="Disabled" ScrollViewer.IsVerticalScrollChainingEnabled="False" ScrollViewer.IsHorizontalScrollChainingEnabled="False" SelectionMode="Single" IsItemClickEnabled="True"
                 SelectionChanged="HistoryBranchesList_SelectionChanged" ItemClick="HistoryBranchesList_ItemClick"
                 AutomationProperties.Name="Repository branch tree">
         <ListView.ItemContainerStyle><Style TargetType="ListViewItem"><Setter Property="HorizontalContentAlignment" Value="Stretch"/><Setter Property="Padding" Value="0"/><Setter Property="MinHeight" Value="28"/></Style></ListView.ItemContainerStyle>
@@ -416,7 +418,7 @@
           <TextBlock Grid.Column="3" Text="SHA" FontSize="12" FontWeight="SemiBold"/>
         </Grid>
       </Border>
-      <ListView Grid.Row="2" x:Name="CommitsList" ItemsSource="{x:Bind ViewModel.Commits}" SelectionMode="Extended" IsMultiSelectCheckBoxEnabled="False" SelectionChanged="CommitsList_SelectionChanged">
+      <ListView Grid.Row="2" x:Name="CommitsList" ScrollViewer.VerticalScrollMode="Enabled" ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.HorizontalScrollMode="Disabled" ScrollViewer.IsVerticalScrollChainingEnabled="False" ScrollViewer.IsHorizontalScrollChainingEnabled="False" ItemsSource="{x:Bind ViewModel.Commits}" SelectionMode="Extended" IsMultiSelectCheckBoxEnabled="False" SelectionChanged="CommitsList_SelectionChanged">
         <!-- Extended row selection uses native Ctrl/Shift and UI automation without checkboxes. -->
         <ListView.Resources>
           <ResourceDictionary>
@@ -456,9 +458,12 @@
             <TextBlock Grid.Column="2" Text="{Binding AuthorName}" FontSize="12" Margin="0,3,0,0" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding AuthorName}" VerticalAlignment="Center"/>
             <TextBlock Grid.Column="3" Text="{Binding AuthorDateDisplay}" FontSize="12" Margin="0,3,0,0" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding AuthorDateTooltip}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center"/>
             <TextBlock Grid.Column="4" Text="{Binding ShortSha}" FontFamily="Consolas" FontSize="12" Margin="0,3,0,0" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding Sha}" VerticalAlignment="Center"/>
-            <Button Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="4" Tag="CommitPublicationBadge" Content="Unknown" Style="{StaticResource CommitBadgeUnknownStyle}"
-                    Margin="0,0,0,3" HorizontalAlignment="Left" VerticalAlignment="Center" Loaded="CommitPublicationBadge_Loaded"
-                    DataContextChanged="CommitPublicationBadge_DataContextChanged" Click="CompareCommitPublication_Click"/>
+            <StackPanel Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="4" Orientation="Horizontal" Spacing="6">
+              <Button Tag="CommitPublicationBadge" Content="Unknown" Style="{StaticResource CommitBadgeUnknownStyle}"
+                      Margin="0,0,0,3" HorizontalAlignment="Left" VerticalAlignment="Center" Loaded="CommitPublicationBadge_Loaded"
+                      DataContextChanged="CommitPublicationBadge_DataContextChanged" Click="CompareCommitPublication_Click"/>
+              <TextBlock Text="{Binding IncomingLabel}" FontSize="11" FontWeight="SemiBold" Foreground="{ThemeResource ChangedPathModifiedBrush}" VerticalAlignment="Center"/>
+            </StackPanel>
           </Grid>
         </DataTemplate></ListView.ItemTemplate>
       </ListView>
@@ -478,7 +483,7 @@
         <Button Content="Upload files…" Click="DirectCommitFilesUpload_Click" Style="{StaticResource AccentButtonStyle}" ToolTipService.ToolTip="Upload selected files from current HEAD"/>
         <Button Content="View diff" Click="HistoryViewDiff_Click" ToolTipService.ToolTip="Open read-only commit diff for one file"/>
       </StackPanel>
-      <ListView Grid.Row="2" x:Name="CommitFilesList" SelectionMode="Extended" SelectionChanged="CommitFilesList_SelectionChanged" DoubleTapped="PathTree_DoubleTapped" RightTapped="PathTree_RightTapped">
+      <ListView Grid.Row="2" x:Name="CommitFilesList" ScrollViewer.VerticalScrollMode="Enabled" ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.HorizontalScrollMode="Disabled" ScrollViewer.IsVerticalScrollChainingEnabled="False" ScrollViewer.IsHorizontalScrollChainingEnabled="False" SelectionMode="Extended" SelectionChanged="CommitFilesList_SelectionChanged" DoubleTapped="PathTree_DoubleTapped" RightTapped="PathTree_RightTapped">
         <ListView.ItemContainerStyle><Style TargetType="ListViewItem"><Setter Property="HorizontalContentAlignment" Value="Stretch"/><Setter Property="MinHeight" Value="30"/><Setter Property="Padding" Value="0"/></Style></ListView.ItemContainerStyle>
         <ListView.ItemTemplate><DataTemplate>
           <Grid Padding="4,3" ColumnSpacing="4">

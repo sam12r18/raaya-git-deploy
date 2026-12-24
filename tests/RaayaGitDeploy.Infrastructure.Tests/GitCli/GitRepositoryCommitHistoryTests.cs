@@ -135,6 +135,51 @@ public sealed class GitRepositoryCommitHistoryTests
             service.GetRecentCommitsAsync(Path.GetTempPath(), limit, TestContext.Current.CancellationToken));
     }
 
+    [Fact]
+    public async Task RemoteHistoryCountsOnlyCommitsMissingFromItsCorrespondingLocalBranch()
+    {
+        var token=TestContext.Current.CancellationToken;
+        var root=Path.Combine(Path.GetTempPath(),$"rgd-incoming-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(root);
+        var runner=new GitProcessRunner();
+        async Task<string> Git(params string[] args)
+        {
+            var result=await runner.RunAsync(root,args,token);
+            Assert.True(result.ExitCode==0,result.StandardError);return result.StandardOutput.Trim();
+        }
+        try
+        {
+            await Git("init","-b","main");await Git("config","user.name","Test");await Git("config","user.email","test@example.invalid");
+            await Git("commit","--allow-empty","-m","base");
+            var common=await Git("rev-parse","HEAD");
+            await Git("branch","review");
+            await Git("remote","add","origin",root);
+            await Git("config","branch.review.remote","origin");
+            await Git("config","branch.review.merge","refs/heads/review");
+            await Git("switch","-c","remote-work","review");
+            await Git("commit","--allow-empty","-m","incoming");
+            var incoming=await Git("rev-parse","HEAD");
+            await Git("update-ref","refs/remotes/origin/review",incoming);
+            await Git("update-ref","refs/remotes/origin/other",incoming);
+            await Git("switch","main");
+            await Git("commit","--allow-empty","-m","unrelated main");
+            var before=await Git("rev-parse","HEAD");
+            var service=new GitRepositoryService(runner);
+            var remote=await service.GetHistoryRefStatusAsync(root,"refs/remotes/origin/review",100,token);
+            Assert.NotNull(remote);
+            Assert.Equal("refs/heads/review",remote.LocalRef);
+            Assert.Equal(0,remote.Ahead);Assert.Equal(1,remote.Behind);
+            Assert.Equal(new[]{incoming},remote.IncomingCommitShas);
+            Assert.DoesNotContain(common,remote.IncomingCommitShas);
+            var local=await service.GetHistoryRefStatusAsync(root,"refs/heads/review",100,token);
+            Assert.NotNull(local);Assert.Equal(1,local.Behind);Assert.Empty(local.IncomingCommitShas);
+            var unmatched=await service.GetHistoryRefStatusAsync(root,"refs/remotes/origin/other",100,token);
+            Assert.NotNull(unmatched);Assert.False(unmatched.IsCompared);Assert.Empty(unmatched.IncomingCommitShas);
+            Assert.Equal(before,await Git("rev-parse","HEAD"));Assert.Equal("main",await Git("branch","--show-current"));
+        }
+        finally{DeleteDirectory(root);}
+    }
+
     private static void DeleteDirectory(string path)
     {
         if (!Directory.Exists(path)) return;

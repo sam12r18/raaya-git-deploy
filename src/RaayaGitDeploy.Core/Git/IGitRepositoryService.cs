@@ -19,6 +19,10 @@ public interface IGitRepositoryService
     Task<IReadOnlyList<string>> GetHistoryRefsAsync(string repositoryPath, CancellationToken cancellationToken) =>
         Task.FromResult<IReadOnlyList<string>>(Array.Empty<string>());
 
+    /// <summary>Compare the selected local/remote ref with its actual local or upstream counterpart.</summary>
+    Task<GitHistoryRefStatus?> GetHistoryRefStatusAsync(string repositoryPath,string reference,int visibleLimit,CancellationToken cancellationToken) =>
+        Task.FromResult<GitHistoryRefStatus?>(null);
+
     Task<IReadOnlyList<GitCommitInfo>> GetRecentCommitsForRefAsync(
         string repositoryPath, string reference, int limit, CancellationToken cancellationToken) =>
         reference == "HEAD"

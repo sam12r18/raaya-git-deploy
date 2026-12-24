@@ -12,7 +12,7 @@ public sealed partial class RepositoryWorkspacePage
 {
     private HistorySelectionDraft? _historyDraft;
     private bool _historyDiffOpen;
-    private bool _historySelectionLoading;
+    private bool _historySelectionLoading,_historyBrowsing;
 
     private void ResetHistorySelection()
     {
@@ -32,7 +32,7 @@ public sealed partial class RepositoryWorkspacePage
         return _historyDraft;
     }
 
-    private bool HistorySelectionBusy => _historySelectionLoading || ViewModel.IsBusy || _gitMutationInProgress || _serverFormBusy || _deployment.IsExecuting;
+    private bool HistorySelectionBusy => _historyBrowsing || _historySelectionLoading || ViewModel.IsBusy || _gitMutationInProgress || _serverFormBusy || _deployment.IsExecuting;
 
     private void HistoryRefPicker_SelectionChanged(object sender, SelectionChangedEventArgs e) => UpdateHistoryRefActions();
 
@@ -128,16 +128,42 @@ public sealed partial class RepositoryWorkspacePage
         finally { EndGitMutation(); UpdateHistoryRefActions(); RefreshDeploymentSurface(); }
     }
 
-    private async void BrowseCommitRef_Click(object sender, RoutedEventArgs e)
+    private async void BrowseCommitRef_Click(object sender,RoutedEventArgs e)
     {
-        if (HistorySelectionBusy || HistoryRefPicker.SelectedItem is not string reference) return;
+        if(HistoryRefPicker.SelectedItem is string reference)
+            await BrowseSelectedHistoryRefAsync(reference,forceRefresh:true);
+    }
+
+    private async Task BrowseSelectedHistoryRefAsync(string reference,bool forceRefresh=false)
+    {
+        if(HistorySelectionBusy||!ViewModel.HistoryRefs.Contains(reference)||ViewModel.RepositoryPath is not {} root)return;
+        if(!forceRefresh&&ViewModel.HistoryRef==reference){HistoryRefPicker.SelectedItem=reference;return;}
+        _historyBrowsing=true;
+        CommitsList.IsEnabled=false;CommitFilesList.IsEnabled=false;
+        HistoryRefPicker.SelectedItem=reference;
+        HistorySyncStatus.Text=$"Reading {reference} history…";
+        UpdateHistoryRefActions();
+        UpdateHistoryCounts();
         try
         {
             ResetHistorySelection();
-            await ViewModel.BrowseHistoryRefAsync(reference, CancellationToken.None);
-            UpdateHistoryCounts();
+            await ViewModel.BrowseHistoryRefAsync(reference,CancellationToken.None);
+            if(ViewModel.ErrorMessage is {} error)throw new InvalidOperationException(error);
+            if(ViewModel.RepositoryPath!=root||ViewModel.HistoryRef!=reference)
+                throw new InvalidOperationException("The selected history could not be loaded.");
+            HistorySyncStatus.Text="History loaded (read-only). Checked-out branch and working files are unchanged.";
         }
-        catch (Exception ex) { ShowError(ex.Message); }
+        catch(Exception ex)
+        {
+            HistoryRefPicker.SelectedItem=ViewModel.HistoryRefs.Contains(ViewModel.HistoryRef)?ViewModel.HistoryRef:"HEAD";
+            HistorySyncStatus.Text=ex.Message;
+        }
+        finally
+        {
+            _historyBrowsing=false;
+            CommitsList.IsEnabled=true;CommitFilesList.IsEnabled=true;
+            UpdateHistoryRefActions();UpdateHistoryCounts();QueueHistoryBranchRefresh();
+        }
     }
 
     private void UpdateHistoryCounts()

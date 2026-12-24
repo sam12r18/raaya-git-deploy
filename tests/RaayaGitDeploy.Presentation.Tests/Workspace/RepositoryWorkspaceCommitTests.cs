@@ -146,6 +146,31 @@ public sealed class RepositoryWorkspaceCommitTests
         Assert.Equal(new[]{"only-new.php","only-old.php","src/App.cs"},vm.CommitChanges.Select(c=>c.Path).Order(StringComparer.Ordinal));
     }
 
+    [Fact]
+    public async Task BrowsingRemoteRefMarksOnlyIncomingRowsAndPreservesCurrentCheckoutOnFailure()
+    {
+        var service=new CommitGitService {Multiple=true};
+        var vm=new RepositoryWorkspaceViewModel(service);
+        var token=TestContext.Current.CancellationToken;
+        await vm.OpenRepositoryAsync(@"I:\Projects\sample",token);
+        var oldHead=vm.HeadSha;
+        await vm.SelectCommitAsync(vm.Commits[0],token);
+        Assert.NotEmpty(vm.CommitChanges);
+        await vm.BrowseHistoryRefAsync("refs/remotes/origin/review",token);
+        Assert.Equal("refs/remotes/origin/review",vm.HistoryRef);
+        Assert.Equal("feature/workbench",vm.BranchName);
+        Assert.Equal(oldHead,vm.HeadSha);
+        Assert.Empty(vm.CommitChanges);
+        Assert.Equal("bbbbbbbb",Assert.Single(vm.Commits,c=>c.IsIncoming).ShortSha);
+        Assert.Equal(1,vm.HistoryRefStatus?.Behind);
+        service.BrowseException=new InvalidOperationException("ref disappeared");
+        await vm.BrowseHistoryRefAsync("refs/heads/review",token);
+        Assert.Equal("ref disappeared",vm.ErrorMessage);
+        Assert.Equal("refs/remotes/origin/review",vm.HistoryRef);
+        Assert.Single(vm.Commits,c=>c.IsIncoming);
+        Assert.Equal(oldHead,vm.HeadSha);
+    }
+
     private sealed class CommitGitService : IGitRepositoryService
     {
         private readonly GitCommitInfo _commit = new(
@@ -156,6 +181,7 @@ public sealed class RepositoryWorkspaceCommitTests
             DateTimeOffset.Parse("2026-09-17T12:00:00+00:00"));
 
         public Exception? CommitChangesException { get; set; }
+        public Exception? BrowseException { get; set; }
         public bool Multiple { get; set; }
         public string? LastDiffSha { get; private set; }
         private readonly GitCommitInfo _older = new(new string('b',40),"bbbbbbbb","Earlier commit","Developer",DateTimeOffset.Parse("2026-09-16T12:00:00+00:00"));
@@ -168,6 +194,17 @@ public sealed class RepositoryWorkspaceCommitTests
 
         public Task<IReadOnlyList<GitCommitInfo>> GetRecentCommitsAsync(string repositoryPath, int limit, CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<GitCommitInfo>>(Multiple ? [_commit, _older] : [_commit]);
+
+        public Task<IReadOnlyList<string>> GetHistoryRefsAsync(string repositoryPath,CancellationToken cancellationToken)=>
+            Task.FromResult<IReadOnlyList<string>>(["refs/heads/review","refs/remotes/origin/review"]);
+        public Task<IReadOnlyList<GitCommitInfo>> GetRecentCommitsForRefAsync(string repositoryPath,string reference,int limit,CancellationToken cancellationToken)
+        {
+            if(BrowseException is not null)throw BrowseException;
+            return Task.FromResult<IReadOnlyList<GitCommitInfo>>(reference=="refs/remotes/origin/review"?[_older,_commit]:[_commit]);
+        }
+        public Task<GitHistoryRefStatus?> GetHistoryRefStatusAsync(string repositoryPath,string reference,int visibleLimit,CancellationToken cancellationToken)=>
+            Task.FromResult<GitHistoryRefStatus?>(reference=="refs/remotes/origin/review"
+                ?new(reference,"refs/heads/review",reference,0,1,[_older.Sha],RefHead:_older.Sha):null);
 
         public Task<IReadOnlyList<GitChange>> GetCommitChangesAsync(string repositoryPath, string commitSha, CancellationToken cancellationToken)
         {
