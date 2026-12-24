@@ -108,10 +108,18 @@ public sealed class DirectProjectsActivity:Activity
         if(_life.IsCancellationRequested)return;
         _root=Column();_root.SetFitsSystemWindows(true);_root.SetBackgroundColor(Bg);_header=Row();_header.SetPadding(Dp(12),Dp(7),Dp(12),Dp(7));_root.AddView(_header,new LinearLayout.LayoutParams(-1,Dp(62)));
         if(_page!="home")_header.AddView(Button("‹",Back),new LinearLayout.LayoutParams(Dp(44),Dp(44)));
+        else
+        {
+            var brand=new ImageView(this); brand.SetImageResource(Resource.Drawable.brand_mark);
+            brand.ContentDescription="رایا گیت دیپلوی";
+            _header.AddView(brand,new LinearLayout.LayoutParams(Dp(40),Dp(40)));
+        }
         var title=Text(_page switch{"home"=>"رایا گیت دیپلوی","settings"=>"تنظیمات پروژه","history"=>"تاریخچه انتقال‌ها",_=>_project?.Name??"پروژه"},19);
         _header.AddView(title,new LinearLayout.LayoutParams(0,-2,1));
         _header.AddView(Button("☰",Menu),new LinearLayout.LayoutParams(Dp(44),Dp(44)));
         _progress=new ProgressBar(this,null,global::Android.Resource.Attribute.ProgressBarStyleHorizontal){Max=100,Indeterminate=true,Visibility=ViewStates.Gone};
+        _progress.ProgressTintList=global::Android.Content.Res.ColorStateList.ValueOf(Accent);
+        _progress.IndeterminateTintList=global::Android.Content.Res.ColorStateList.ValueOf(Accent);
         _root.AddView(_progress,new LinearLayout.LayoutParams(-1,Dp(4)));
         _progressCaption=Text("",12,true);_progressCaption.Visibility=ViewStates.Gone;_root.AddView(_progressCaption);
         _notice=Row();_notice.SetPadding(Dp(10),0,Dp(10),0);_notice.Visibility=ViewStates.Gone;_root.AddView(_notice);

@@ -49,12 +49,22 @@ jobs:
           dotnet publish "$desktop/RaayaGitDeploy.App.csproj" -c Release -r win-x64 --no-restore -o $publish
           if ($LASTEXITCODE -ne 0) { throw "Desktop publish failed" }
           foreach ($folder in @($build.DirectoryName, $publish)) {
-            foreach ($file in @('RaayaGitDeploy.App.exe', 'WebView2Loader.dll', 'Assets/Terminal/index.html', 'Assets/Terminal/xterm.js', 'Assets/Terminal/addon-fit.js', 'Assets/Terminal/terminal.js')) {
+            foreach ($file in @('RaayaGitDeploy.App.exe', 'Assets/Brand/mark.png', 'Assets/Brand/RaayaGitDeploy.ico', 'WebView2Loader.dll', 'Assets/Terminal/index.html', 'Assets/Terminal/xterm.js', 'Assets/Terminal/addon-fit.js', 'Assets/Terminal/terminal.js')) {
               if (-not (Test-Path (Join-Path $folder $file) -PathType Leaf)) {
                 throw "Missing $file in $folder"
               }
             }
           }
+
+      - name: Verify executable icon
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          $exe = Get-ChildItem "src/RaayaGitDeploy.App/bin" -Recurse -Filter RaayaGitDeploy.App.exe |
+            Where-Object { $_.DirectoryName -like "*Release*" } | Select-Object -First 1
+          $icon = [System.Drawing.Icon]::ExtractAssociatedIcon($exe.FullName)
+          if (-not $icon) { throw "Windows executable icon missing" }
+          $icon.Dispose()
 
       - name: Test Core
         run: dotnet test tests/RaayaGitDeploy.Core.Tests/RaayaGitDeploy.Core.Tests.csproj --configuration Release --no-build

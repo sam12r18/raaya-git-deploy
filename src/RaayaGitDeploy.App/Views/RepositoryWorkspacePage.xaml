@@ -125,9 +125,7 @@
 <Border Style="{StaticResource WorkbenchCardBorderStyle}" Padding="14,10">
   <Grid ColumnSpacing="12">
     <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-    <Border Width="44" Height="44" CornerRadius="11" Background="{ThemeResource WorkbenchAccentBrush}" VerticalAlignment="Center">
-      <SymbolIcon Symbol="Upload" Foreground="{ThemeResource WorkbenchAccentTextBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-    </Border>
+    <Image Width="44" Height="44" Source="ms-appx:///Assets/Brand/mark.png" VerticalAlignment="Center" AutomationProperties.Name="Raaya Git Deploy"/>
     <StackPanel Grid.Column="1" Spacing="5" VerticalAlignment="Center">
       <TextBlock Text="Raaya Git Deploy" FontSize="13" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
       <TextBlock Text="{x:Bind ViewModel.RepositoryDisplayPath, Mode=OneWay}" FontSize="17" FontWeight="SemiBold" TextWrapping="Wrap"/>

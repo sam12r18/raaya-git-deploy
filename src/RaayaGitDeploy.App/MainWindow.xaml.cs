@@ -14,6 +14,7 @@ public sealed partial class MainWindow : Window
     public MainWindow(RepositoryWorkspaceViewModel viewModel, TerminalViewModel terminalViewModel, CommandsViewModel commandsViewModel, DeploymentWorkspaceViewModel deploymentViewModel, DesktopFtpCredentialStore credentialStore, ILastRepositoryStore lastRepositoryStore)
     {
         InitializeComponent();
+        AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "Brand", "RaayaGitDeploy.ico"));
         var folderPicker = new WindowsRepositoryFolderPicker(this);
         // The coordinator must own the live deployment workspace as well as the Git workspace. Without
         // this wiring the real Windows shell can switch repositories during a deployment and cannot
