@@ -89,7 +89,12 @@ public sealed partial class RepositoryWorkspacePage
 
     private async Task HistorySwitchOrPullAsync(bool pull)
     {
-        if (HistoryRefPicker.SelectedItem is not string reference || !TryBeginGitMutation(pull ? "Preparing selected branch and Pull..." : "Checking out selected branch...")) return;
+        if (HistoryRefPicker.SelectedItem is not string reference)
+        {
+            HistorySyncStatus.Text = "Choose a branch before pulling or switching.";
+            return;
+        }
+        if (!TryBeginGitMutation(pull ? "Preparing selected branch and Pull..." : "Checking out selected branch...")) return;
         try
         {
             RequireEmptyReviewQueue();
@@ -139,13 +144,13 @@ public sealed partial class RepositoryWorkspacePage
         if(HistorySelectionBusy||!ViewModel.HistoryRefs.Contains(reference)||ViewModel.RepositoryPath is not {} root)return;
         if(!forceRefresh&&ViewModel.HistoryRef==reference){HistoryRefPicker.SelectedItem=reference;return;}
         _historyBrowsing=true;
-        CommitsList.IsEnabled=false;CommitFilesList.IsEnabled=false;
-        HistoryRefPicker.SelectedItem=reference;
-        HistorySyncStatus.Text=$"Reading {reference} history…";
-        UpdateHistoryRefActions();
-        UpdateHistoryCounts();
         try
         {
+            CommitsList.IsEnabled=false;CommitFilesList.IsEnabled=false;
+            HistoryRefPicker.SelectedItem=reference;
+            HistorySyncStatus.Text=$"Reading {reference} history…";
+            UpdateHistoryRefActions();
+            UpdateHistoryCounts();
             ResetHistorySelection();
             await ViewModel.BrowseHistoryRefAsync(reference,CancellationToken.None);
             if(ViewModel.ErrorMessage is {} error)throw new InvalidOperationException(error);
@@ -190,12 +195,12 @@ public sealed partial class RepositoryWorkspacePage
         GitCommitInfo[] Snapshot() => CommitsList.SelectedItems.OfType<GitCommitInfo>().ToArray();
         if (ViewModel.HistorySelectionMatches(Snapshot())) { UpdateHistoryCounts(); return; }
         _historySelectionLoading = true;
-        CommitFilesList.SelectedItems.Clear();
-        CommitFilesList.IsEnabled = false;
-        _collapsedHistoryPaths.Clear();
-        UpdateHistoryCounts();
         try
         {
+            CommitFilesList.SelectedItems.Clear();
+            CommitFilesList.IsEnabled = false;
+            _collapsedHistoryPaths.Clear();
+            UpdateHistoryCounts();
             await LatestHistorySelection.ReconcileAsync(Snapshot, async commits =>
             {
                 await ViewModel.SelectCommitsAsync(commits, CancellationToken.None);

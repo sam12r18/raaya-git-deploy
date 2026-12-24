@@ -238,6 +238,36 @@ public sealed class RepositoryWorkspaceViewModelTests
         Assert.Equal("HEAD",vm.HistoryRef);
     }
 
+    [Fact]
+    public async Task HistoryPullRecoversWhenSynchronousBusyObserverThrowsDuringSetup()
+    {
+        var token=TestContext.Current.CancellationToken;
+        var service=CreateService();
+        var original=service.Context;
+        var next=new string('b',40);
+        var vm=new RepositoryWorkspaceViewModel(service);
+        await vm.OpenRepositoryAsync(original.RootPath,token);
+        var updater=new StubUpdateService(service,next);
+        var failOnce=true;
+        vm.PropertyChanged+=(_,args)=>{
+            if(failOnce&&args.PropertyName==nameof(RepositoryWorkspaceViewModel.IsBusy)&&vm.IsBusy)
+            {
+                failOnce=false;
+                throw new InvalidOperationException("UI observer failed during busy notification");
+            }
+        };
+        var first=await vm.SwitchHistoryRefAsync(updater,"HEAD",true,token);
+        Assert.Null(first);
+        Assert.Equal("UI observer failed during busy notification",vm.ErrorMessage);
+        Assert.False(vm.IsBusy);
+        Assert.Equal(original,service.Context); // failed setup did not start Git
+        var second=await vm.SwitchHistoryRefAsync(updater,"HEAD",true,token);
+        Assert.NotNull(second);
+        Assert.Equal(next,vm.HeadSha);
+        Assert.False(vm.IsBusy);
+        Assert.Null(vm.ErrorMessage);
+    }
+
     private sealed class StubUpdateService(StubGitRepositoryService service, string next) : IGitUpdateService
     {
         public int Calls { get; private set; }

@@ -255,24 +255,67 @@ public sealed partial class RepositoryWorkspacePage
         GitMutationStatus.Text = $"Selected {ChangesList.SelectedItems.Count} path(s). Review before adding to Deploy Queue.";
     }
 
+    private string? GitMutationBlockReason()
+    {
+        if (_projectInitializing) return "The project is still loading. Wait for it to finish.";
+        if (_gitMutationInProgress) return "Another Git or project operation is already running.";
+        if (_historyBrowsing || _historySelectionLoading) return "Commit history is still loading. Wait for it to finish.";
+        if (ViewModel.IsBusy) return "The repository is busy reading or changing Git data. Wait for it to finish.";
+        if (_deployment.IsExecuting) return "A deployment is running. Stop it or wait for it to finish.";
+        if (_serverFormBusy) return "Server settings are being processed. Wait for them to finish.";
+        return null;
+    }
+
+    private void ReportGitMutationSetupError(Exception exception)
+    {
+        System.Diagnostics.Trace.TraceError("Git operation UI setup failed: {0}", exception.GetType().Name);
+        if (GitMutationStatus is not null) GitMutationStatus.Text = exception.Message;
+        if (HistorySyncStatus is not null) HistorySyncStatus.Text = exception.Message;
+        ShowError(exception.Message);
+    }
+
     private bool TryBeginGitMutation(string status)
     {
-        if (_projectInitializing || _gitMutationInProgress || ViewModel.IsBusy || _deployment.IsExecuting || _serverFormBusy)
+        if (GitMutationBlockReason() is {} blocked)
         {
-            GitMutationStatus.Text = "A Git index/commit operation is already running.";
+            GitMutationStatus.Text = blocked;
+            if(HistorySyncStatus is not null)HistorySyncStatus.Text = blocked;
             return false;
         }
 
         _gitMutationInProgress = true;
-        HideQuickOperationDetails();
-        UpdateHistoryRefActions();
-        GitMutationStatus.Text = status;
-        if(QuickOperationProgress is not null){QuickOperationProgress.Visibility=Visibility.Visible;QuickOperationProgress.IsIndeterminate=true;}
-        RefreshQuickProjectSurface();
-        return true;
+        try
+        {
+            HideQuickOperationDetails();
+            UpdateHistoryRefActions();
+            GitMutationStatus.Text = status;
+            if(HistorySyncStatus is not null)HistorySyncStatus.Text = status;
+            if(QuickOperationProgress is not null){QuickOperationProgress.Visibility=Visibility.Visible;QuickOperationProgress.IsIndeterminate=true;}
+            RefreshQuickProjectSurface();
+            return true;
+        }
+        catch(Exception ex)
+        {
+            // Callers enter their try/finally only on success. Never retain the
+            // gate if a synchronous dependency-property/UI callback fails here.
+            EndGitMutation();
+            ReportGitMutationSetupError(ex);
+            return false;
+        }
     }
 
-    private void EndGitMutation() { _gitMutationInProgress = false; UpdateHistoryRefActions(); if(QuickOperationProgress is not null)QuickOperationProgress.Visibility=Visibility.Collapsed; HideQuickOperationDetails(); RefreshQuickProjectSurface(); }
+    private void EndGitMutation()
+    {
+        _gitMutationInProgress = false;
+        try
+        {
+            UpdateHistoryRefActions();
+            if(QuickOperationProgress is not null)QuickOperationProgress.Visibility=Visibility.Collapsed;
+            HideQuickOperationDetails();
+            RefreshQuickProjectSurface();
+        }
+        catch(Exception ex) { ReportGitMutationSetupError(ex); }
+    }
 
     private void RefreshGitMutationSurface(string status)
     {

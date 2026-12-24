@@ -502,8 +502,18 @@ public partial class RepositoryWorkspaceViewModel : ObservableObject
 
     private async Task ExecuteAsync(Func<Task> operation, CancellationToken cancellationToken)
     {
-        if (IsBusy) return; IsBusy = true; ErrorMessage = null;
-        try { await operation(); } catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; } catch (Exception exception) { ErrorMessage = exception.Message; } finally { IsBusy = false; }
+        if (IsBusy) return;
+        // ObservableProperty setters synchronously notify UI observers. Include
+        // setup in the protected region so even a failed observer releases busy.
+        try
+        {
+            IsBusy = true;
+            ErrorMessage = null;
+            await operation();
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+        catch (Exception exception) { ErrorMessage = exception.Message; }
+        finally { IsBusy = false; }
     }
 
     private void ClearRepositoryState() { _diffTarget = null; PendingRange = null; RepositoryPath = null; BranchName = null; HeadSha = null; BaseRef = null; SelectedDiffText = null; DryRunPlan = null; ClearChanges(); Commits.Clear(); HistoryRefs.Clear(); HistoryRefs.Add("HEAD"); HistoryRef = "HEAD"; HistoryRefStatus=null; ClearCommitSelection(); }
