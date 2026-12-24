@@ -1,5 +1,7 @@
 using FluentFTP.Exceptions;
 using System.Net.Sockets;
+using System.Net.Security;
+using System.Security.Cryptography.X509Certificates;
 using System.Security.Authentication;
 using RaayaGitDeploy.Core.Deployment;
 
@@ -10,7 +12,8 @@ public enum FtpProbeFailure { None, CredentialUnavailable, Dns, ConnectionRefuse
 
 /// <summary>Read-only probe output; only fixed types and validated FTP status codes, never raw exception text.</summary>
 public sealed record FtpConnectionProbeResult(bool Succeeded, FtpProbeStage Stage, FtpProbeFailure Failure,
-    int? EntryCount = null, string? ReplyCode = null, RemoteTlsFailureReason? TlsReason = null, string? ExceptionType = null)
+    int? EntryCount = null, string? ReplyCode = null, RemoteTlsFailureReason? TlsReason = null, string? ExceptionType = null,
+    FtpCertificateEvidence? Certificate = null)
 {
     internal static FtpConnectionProbeResult FromException(FtpProbeStage stage, Exception exception)
     {
@@ -18,6 +21,7 @@ public sealed record FtpConnectionProbeResult(bool Succeeded, FtpProbeStage Stag
         for (Exception? current = exception; current is not null && chain.Count < 12; current = current.InnerException)
             chain.Add(current);
         var typedTls = chain.OfType<IRemoteTlsFailure>().FirstOrDefault();
+        var certificate = chain.OfType<FtpsCertificateRejectedException>().FirstOrDefault()?.Candidate;
         var command = chain.OfType<FtpCommandException>().FirstOrDefault();
         var code = command?.CompletionCode;
         if (code is not {Length: 3} || !code.All(c => c is >= '0' and <= '9')) code = null;
@@ -41,6 +45,13 @@ public sealed record FtpConnectionProbeResult(bool Succeeded, FtpProbeStage Stag
         if (typeName.Length > 80 || typeName.Any(c => !char.IsAsciiLetterOrDigit(c) && c != '_')) typeName = "Exception";
         return new(false, stage, failure, ReplyCode: code,
             TlsReason: failure == FtpProbeFailure.Tls ? typedTls?.Reason ?? RemoteTlsFailureReason.HandshakeUnknown : null,
-            ExceptionType: typeName);
+            ExceptionType: typeName,
+            Certificate: failure == FtpProbeFailure.Tls && certificate is not null ? new(
+                certificate.PolicyErrors, certificate.ChainErrors, certificate.Sha256,
+                certificate.ValidFromUtc, certificate.ValidUntilUtc) : null);
     }
 }
+
+/// <summary>Fixed validation flags and public leaf fingerprint/dates; no arbitrary certificate names or server text.</summary>
+public sealed record FtpCertificateEvidence(SslPolicyErrors PolicyErrors, X509ChainStatusFlags ChainErrors, string Sha256,
+    DateTimeOffset ValidFromUtc, DateTimeOffset ValidUntilUtc);

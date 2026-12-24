@@ -104,6 +104,12 @@ public sealed class FtpsCertificateRejectedException : AuthenticationException, 
         if (candidate.ChainErrors.HasFlag(X509ChainStatusFlags.NotTimeValid) || now < candidate.ValidFromUtc || now > candidate.ValidUntilUtc)
             return RemoteTlsFailureReason.CertificateExpiredOrNotYetValid;
         const X509ChainStatusFlags untrusted = X509ChainStatusFlags.UntrustedRoot | X509ChainStatusFlags.PartialChain;
+        const X509ChainStatusFlags revocationUnavailable = X509ChainStatusFlags.RevocationStatusUnknown | X509ChainStatusFlags.OfflineRevocation;
+        // A failure to obtain revocation evidence is not proof that the leaf is revoked or malformed.
+        // This is a diagnostic distinction only; Assess continues to reject all of these flags.
+        if ((candidate.ChainErrors & revocationUnavailable) != 0 &&
+            (candidate.ChainErrors & ~revocationUnavailable) == X509ChainStatusFlags.NoError)
+            return RemoteTlsFailureReason.CertificateRevocationUnavailable;
         if ((candidate.ChainErrors & ~untrusted) != X509ChainStatusFlags.NoError)
             return RemoteTlsFailureReason.CertificateInvalid;
         if (candidate.PolicyErrors.HasFlag(SslPolicyErrors.RemoteCertificateChainErrors) || (candidate.ChainErrors & untrusted) != 0)

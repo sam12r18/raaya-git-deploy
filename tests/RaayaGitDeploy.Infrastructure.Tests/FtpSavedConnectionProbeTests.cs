@@ -1,5 +1,7 @@
 using FluentFTP.Exceptions;
 using System.Net.Sockets;
+using System.Net.Security;
+using System.Security.Cryptography.X509Certificates;
 using System.Security.Authentication;
 using RaayaGitDeploy.Core.Deployment;
 using RaayaGitDeploy.Infrastructure.Deployment;
@@ -82,6 +84,27 @@ public sealed class FtpSavedConnectionProbeTests
         using var cts = new CancellationTokenSource();
         cts.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => new FtpRemoteTransport(_ => new Adapter(), new Resolver()).ProbeSavedConnectionAsync(Profile(), cts.Token));
+    }
+
+    [Theory]
+    [InlineData(X509ChainStatusFlags.RevocationStatusUnknown)]
+    [InlineData(X509ChainStatusFlags.OfflineRevocation | X509ChainStatusFlags.RevocationStatusUnknown)]
+    [InlineData(X509ChainStatusFlags.NotSignatureValid)]
+    public async Task RejectedCertificateProbeRetainsSpecificFlagsWithoutRawCertificateStrings(X509ChainStatusFlags flags)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var publicFingerprint = new string('A', 64);
+        var candidate = new FtpsCertificateCandidate("ftp.example.test", 21, "CN=synthetic-secret", "synthetic-secret", "synthetic-secret", now.AddDays(-1), now.AddDays(1), publicFingerprint,
+            SslPolicyErrors.RemoteCertificateChainErrors, flags, false, false, false);
+        var adapter = new Adapter(connectError: new FtpsCertificateRejectedException(candidate.Host, candidate.Port, candidate));
+        var result = await new FtpRemoteTransport(_ => adapter, new Resolver()).ProbeSavedConnectionAsync(Profile(), CancellationToken.None);
+        Assert.Equal(FtpProbeFailure.Tls, result.Failure);
+        Assert.Equal(FtpProbeStage.ConnectAndLogin, result.Stage);
+        var report = result.ToString();
+        Assert.Contains(flags.ToString(), report);
+        Assert.Contains(publicFingerprint, report);
+        Assert.DoesNotContain("synthetic-secret", report);
+        Assert.Equal(0, adapter.Lists);
     }
 
     private sealed class Resolver(Exception? error = null) : IFtpCredentialResolver

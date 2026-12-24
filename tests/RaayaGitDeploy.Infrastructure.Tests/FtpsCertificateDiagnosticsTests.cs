@@ -13,7 +13,10 @@ public sealed class FtpsCertificateDiagnosticsTests
     [InlineData(SslPolicyErrors.RemoteCertificateChainErrors, X509ChainStatusFlags.UntrustedRoot, false, RemoteTlsFailureReason.CertificateChainUntrusted)]
     [InlineData(SslPolicyErrors.RemoteCertificateChainErrors, X509ChainStatusFlags.Revoked, true, RemoteTlsFailureReason.CertificateRevoked)]
     [InlineData(SslPolicyErrors.RemoteCertificateChainErrors, X509ChainStatusFlags.NotTimeValid, true, RemoteTlsFailureReason.CertificateExpiredOrNotYetValid)]
-    [InlineData(SslPolicyErrors.RemoteCertificateChainErrors, X509ChainStatusFlags.RevocationStatusUnknown, false, RemoteTlsFailureReason.CertificateInvalid)]
+    [InlineData(SslPolicyErrors.RemoteCertificateChainErrors, X509ChainStatusFlags.RevocationStatusUnknown, false, RemoteTlsFailureReason.CertificateRevocationUnavailable)]
+    [InlineData(SslPolicyErrors.RemoteCertificateChainErrors, X509ChainStatusFlags.OfflineRevocation | X509ChainStatusFlags.RevocationStatusUnknown, false, RemoteTlsFailureReason.CertificateRevocationUnavailable)]
+    [InlineData(SslPolicyErrors.RemoteCertificateChainErrors, X509ChainStatusFlags.NotSignatureValid | X509ChainStatusFlags.RevocationStatusUnknown, false, RemoteTlsFailureReason.CertificateInvalid)]
+    [InlineData(SslPolicyErrors.RemoteCertificateChainErrors, X509ChainStatusFlags.Revoked | X509ChainStatusFlags.RevocationStatusUnknown, false, RemoteTlsFailureReason.CertificateRevoked)]
     public void Rejected_certificate_classifies_only_public_evidence(SslPolicyErrors policy, X509ChainStatusFlags chain, bool replacement, RemoteTlsFailureReason reason)
     {
         var now = DateTimeOffset.UtcNow;

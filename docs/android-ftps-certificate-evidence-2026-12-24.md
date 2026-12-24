@@ -1,0 +1,7 @@
+# Android FTPS certificate diagnostics — 2026-12-24
+
+User reproduced `FTP/ConnectAndLogin/Tls/FtpsCertificateRejectedException` on Tak30 with hostname `apitak30.ir`. Earlier cPanel FTP settings specified `ftp.apitak30.ir`, explicit FTPS port 21. This result proves rejection before login; the precise certificate fault is not established by the previous generic CertificateInvalid category. Cloud DNS unavailable; real server certificate/physical phone not verified. Do not treat website HTTPS certificate as FTP certificate.
+
+- Probe now retains fixed SSL policy and X509 chain flags, public leaf SHA256 and validity dates. No raw subject/issuer/string/credentials. Diagnostic code includes typed TLS reason; no raw exception message.
+- Pure revocation-check unavailability distinguished from revoked or otherwise invalid cert; mixed/actual invalid errors remain fail-closed. No changes to Assess, revocation checking, certificate pin policy, accepted certificates, transport or login behavior.
+- 3 new focused regression cases initially failed because diagnostic evidence was absent; 45 focused FTPS tests green (including mixed flags) + 226 Android Core tests passed. Release built with existing warnings, verified package/signature/ZIP/launcher and compact trim safeguards. APK version 1.0.18 (code 19) ARM64, SHA256 4f7c2bd37c94c0533434e2ca838db51570169fa1a915f63f33c1eaff5882085d, 8207632 bytes. Physical phone/host verification pending. No production changes.

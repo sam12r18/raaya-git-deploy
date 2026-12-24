@@ -5,7 +5,7 @@ public enum RemoteTlsFailureReason
 {
     HandshakeUnknown, CertificateMissing, CertificateInvalid,
     CertificateExpiredOrNotYetValid, CertificateRevoked,
-    CertificateChainUntrusted, HostnameMismatch, CertificatePinChanged
+    CertificateChainUntrusted, HostnameMismatch, CertificatePinChanged, CertificateRevocationUnavailable
 }
 
 public interface IRemoteTlsFailure

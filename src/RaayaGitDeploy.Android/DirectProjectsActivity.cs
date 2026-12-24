@@ -891,6 +891,7 @@ public sealed class DirectProjectsActivity:Activity
         RemoteTlsFailureReason.CertificateChainUntrusted=>"زنجیره گواهی هاست قابل اعتماد نیست؛ از سرویس‌دهنده بخواهید زنجیره معتبر یا کامل را روی FTPS تنظیم کند.",
         RemoteTlsFailureReason.HostnameMismatch=>"نام هاست با نام روی گواهی TLS مطابقت ندارد؛ آدرس رسمی FTPS اعلام‌شده توسط سرویس‌دهنده را در تنظیمات وارد کنید.",
         RemoteTlsFailureReason.CertificatePinChanged=>"گواهی فعلی با گواهی ثبت‌شده قبلی متفاوت است؛ اتصال تا بررسی گواهی جدید مسدود است. اثر انگشت جدید را از سرویس‌دهنده تأیید کنید.",
+        RemoteTlsFailureReason.CertificateRevocationUnavailable=>"بررسی آنلاین وضعیت ابطال گواهی انجام نشد. اینترنت گوشی، دسترسی به سرویس اعتبارسنجی گواهی و تنظیمات گواهی FTPS را بررسی کنید؛ اتصال به‌صورت امن مسدود ماند.",
         RemoteTlsFailureReason.CertificateInvalid=>"گواهی TLS هاست معتبر تشخیص داده نشد؛ سرویس‌دهنده باید خطای گواهی را بررسی کند.",
         _=>"اتصال امن TLS به هاست برقرار نشد؛ خطای دست‌دهی لزوماً به معنی گواهی نامعتبر نیست. «تست اتصال ذخیره‌شده» را در تنظیمات هاست اجرا کنید."
     };
@@ -922,8 +923,11 @@ public sealed class DirectProjectsActivity:Activity
             FtpProbeFailure.Access=>"دسترسی لازم برای این مرحله رد شد.",
             _=>result.Stage==FtpProbeStage.RootListing?"ورود انجام شد، اما خواندن فهرست ریشه تأیید نشد.":"این مرحله کامل نشد؛ کد تشخیصی زیر را برای بررسی ارسال کنید."
         };
-        var code=$"FTP/{result.Stage}/{result.Failure}"+(result.ReplyCode is null?"":$"/{result.ReplyCode}")+(result.ExceptionType is null?"":$"/{result.ExceptionType}");
-        return $"مرحله: {stage}\n\n{detail}\n\nکد تشخیصی: {code}";
+        var code=$"FTP/{result.Stage}/{result.Failure}"+(result.TlsReason is null?"":$"/{result.TlsReason}")+(result.ReplyCode is null?"":$"/{result.ReplyCode}")+(result.ExceptionType is null?"":$"/{result.ExceptionType}");
+        var evidence=result.Certificate is { } cert
+            ? $"\n\nTLS Policy: {cert.PolicyErrors}\nTLS Chain: {cert.ChainErrors}\nSHA256: {cert.Sha256}\nValidity (UTC): {cert.ValidFromUtc:u} — {cert.ValidUntilUtc:u}"
+            : "";
+        return $"مرحله: {stage}\n\n{detail}\n\nکد تشخیصی: {code}{evidence}";
     }
 
     private async Task TestSavedHostAsync(ServerProfile profile,CancellationToken ct)
