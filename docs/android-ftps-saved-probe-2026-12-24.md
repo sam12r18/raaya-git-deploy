@@ -1,0 +1,8 @@
+# Android 1.0.17 — read-only FTPS saved connection probe
+
+- The saved connection test uses the same strict FTPS connection/pinning workflow as publication and separates saved-profile resolution, saved credentials, connection/login, root listing and cleanup. It displays a persistent diagnostic dialog with a sanitized copy action: stage, categorized failure, three-digit FTP reply when available, and safe exception type. No raw exception messages, user names, credentials, or paths are included.
+- FTP listing uses the existing authenticated connection and retries with LIST only for explicit unsupported command codes 500/501/502/504. No downgrade, no fallback on access, data-channel, login or certificate failures. The same fallback is used by existing exact-file read comparison. Cleanup failures no longer mask primary connection failure.
+- Existing certificate trust, hostname and pin policy, transfer/exclusion and publication-state semantics are unchanged. Probe does not upload/delete files. Normal approved first-use pin behavior is preserved.
+- Verification: Android Core 226 passing tests; 39 focused actual FTP transport, trust, probe and fallback tests in an isolated xUnit runner. Release ARM64 build succeeded; APK archive, signature, launch binding and compact profile verified. Actual device/host error still unknown. No host mutation/access with credentials; public unauthenticated FTPS diagnostic attempt from this environment could not resolve the host, so does not prove a server outage.
+- Package ir.raaya.gitdeploy.test, 1.0.17, code 18, arm64-v8a, 8,207,632 bytes; same debug signing certificate as prior test builds.
+- SHA-256: 779c691c8eb413c3f4c689054bbbfe79816b5b4d717499d8adef5f1576ac8daf

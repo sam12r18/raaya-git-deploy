@@ -32,6 +32,7 @@ public sealed class DirectProjectsActivity:Activity
     private AndroidFtpSecretStore _ftpSecrets=null!;
     private AndroidSshSecretStore _sshSecrets=null!;
     private RemoteTransportRouter _transport=null!;
+    private FtpRemoteTransport _ftpTransport=null!;
     private HttpClient _http=null!;
     private DirectProject? _project;
     private IReadOnlyList<DirectProject> _projects=[];
@@ -78,9 +79,9 @@ public sealed class DirectProjectsActivity:Activity
         base.OnCreate(state);_handler=new Handler(Looper.MainLooper!);
         _workspace=new(Path.Combine(PrivatePath,"direct-projects.json"));_profiles=new(Path.Combine(PrivatePath,"direct-server-profiles.json"));
         _history=new(Path.Combine(PrivatePath,"direct-deployment-history.json"));_ftpSecrets=new(this);_sshSecrets=new(this);
-        var ftp=new FtpRemoteTransport(p=>new FluentFtpClientAdapter(p.FtpsCertificateSha256,p.FtpsCertificateAutoPinned),_ftpSecrets,_profiles);
+        _ftpTransport=new FtpRemoteTransport(p=>new FluentFtpClientAdapter(p.FtpsCertificateSha256,p.FtpsCertificateAutoPinned),_ftpSecrets,_profiles);
         _transport=new RemoteTransportRouter(new Dictionary<ServerTransportKind,IRemoteTransport>{
-            [ServerTransportKind.Ftp]=ftp,[ServerTransportKind.Ftps]=ftp,[ServerTransportKind.Sftp]=new AndroidSftpRemoteTransport(_sshSecrets)});
+            [ServerTransportKind.Ftp]=_ftpTransport,[ServerTransportKind.Ftps]=_ftpTransport,[ServerTransportKind.Sftp]=new AndroidSftpRemoteTransport(_sshSecrets)});
         _http=new HttpClient(new HttpClientHandler{AllowAutoRedirect=false}){Timeout=TimeSpan.FromSeconds(60)};
         _accounts=new(_http,new DirectGitHubAccountStore(Path.Combine(PrivatePath,"managed-github-account.json")),id=>AndroidAccessTokenStoreFactory.CreateForManagedGitHub(this,id));
         _theme=Preferences.GetString("theme","system")??"system";ApplyTheme();Render();
@@ -893,6 +894,58 @@ public sealed class DirectProjectsActivity:Activity
         RemoteTlsFailureReason.CertificateInvalid=>"گواهی TLS هاست معتبر تشخیص داده نشد؛ سرویس‌دهنده باید خطای گواهی را بررسی کند.",
         _=>"اتصال امن TLS به هاست برقرار نشد؛ خطای دست‌دهی لزوماً به معنی گواهی نامعتبر نیست. «تست اتصال ذخیره‌شده» را در تنظیمات هاست اجرا کنید."
     };
+    private static string FtpProbeMessage(FtpConnectionProbeResult result)
+    {
+        var stage=result.Stage switch
+        {
+            FtpProbeStage.SavedProfile=>"بازیابی تنظیمات ذخیره‌شده",
+            FtpProbeStage.Credentials=>"خواندن رمز ذخیره‌شده",
+            FtpProbeStage.ConnectAndLogin=>"برقراری ارتباط و ورود",
+            FtpProbeStage.RootListing=>"خواندن فهرست پوشهٔ ریشه",
+            FtpProbeStage.Cleanup=>"بستن نشست",
+            _=>"تست اتصال"
+        };
+        var detail=result.Failure switch
+        {
+            FtpProbeFailure.CredentialUnavailable=>"رمز ذخیره‌شده در دسترس نیست؛ رمز را فقط در خود برنامه دوباره وارد و ذخیره کنید.",
+            FtpProbeFailure.Dns=>"نام هاست resolve نشد؛ آدرس هاست و شبکه را بررسی کنید.",
+            FtpProbeFailure.ConnectionRefused=>"سرور اتصال به پورت تنظیم‌شده را نپذیرفت.",
+            FtpProbeFailure.Timeout=>"زمان انتظار پاسخ تمام شد؛ اتصال شبکه یا پاسخ‌گویی سرور را بررسی کنید.",
+            FtpProbeFailure.Network=>"ارتباط شبکه قطع شد یا در دسترس نبود.",
+            FtpProbeFailure.Tls=>TlsFailureMessage(result.TlsReason),
+            FtpProbeFailure.ExplicitTlsUnavailable=>"سرور FTPS صریح را نپذیرفت. پروتکل و پورت رسمی سرویس‌دهنده را بررسی کنید؛ اتصال بدون رمزگذاری انجام نشد.",
+            FtpProbeFailure.LoginRejected=>"سرور ورود FTP را نپذیرفت؛ نام کاربری، رمز و اجازه ورود را بررسی کنید.",
+            FtpProbeFailure.PathRejected=>"اتصال برقرار شد، اما سرور خواندن ریشه را نپذیرفت؛ مسیر ریشه و مجوز فهرست‌خوانی را بررسی کنید.",
+            FtpProbeFailure.DataChannel=>"کانال دادهٔ FTP برقرار نشد یا قطع شد؛ تنظیمات حالت Passive و فایروال هاست را بررسی کنید.",
+            FtpProbeFailure.ListingParser=>"فهرست سرور قابل تفسیر نبود؛ اتصال به‌تنهایی دسترسی خواندن را ثابت نمی‌کند.",
+            FtpProbeFailure.CommandRejected=>"سرور فرمان FTP را نپذیرفت؛ کد پاسخ را به پشتیبانی بدهید.",
+            FtpProbeFailure.Access=>"دسترسی لازم برای این مرحله رد شد.",
+            _=>result.Stage==FtpProbeStage.RootListing?"ورود انجام شد، اما خواندن فهرست ریشه تأیید نشد.":"این مرحله کامل نشد؛ کد تشخیصی زیر را برای بررسی ارسال کنید."
+        };
+        var code=$"FTP/{result.Stage}/{result.Failure}"+(result.ReplyCode is null?"":$"/{result.ReplyCode}")+(result.ExceptionType is null?"":$"/{result.ExceptionType}");
+        return $"مرحله: {stage}\n\n{detail}\n\nکد تشخیصی: {code}";
+    }
+
+    private async Task TestSavedHostAsync(ServerProfile profile,CancellationToken ct)
+    {
+        if(profile.Transport is ServerTransportKind.Ftp or ServerTransportKind.Ftps)
+        {
+            var result=await _ftpTransport.ProbeSavedConnectionAsync(profile,ct);
+            if(result.Succeeded){Result($"اتصال و خواندن ریشه تأیید شد ({result.EntryCount} مورد).");return;}
+            var message=FtpProbeMessage(result);
+            if(_life.IsCancellationRequested)return;
+            DialogBuilder().SetTitle("نتیجه تست اتصال هاست").SetMessage(message)
+                .SetPositiveButton("بستن",(_,_)=>{})
+                .SetNeutralButton("کپی گزارش",(_,_)=>{
+                    var clipboard=GetSystemService(ClipboardService) as global::Android.Content.ClipboardManager;
+                    if(clipboard is not null)clipboard.PrimaryClip=ClipData.NewPlainText("FTPS diagnostic",message);
+                }).Show();
+            return;
+        }
+        await _transport.ListAsync(profile,profile.RemoteRoot,ct);
+        Result("اتصال و دسترسی مسیر تأیید شد.");
+    }
+
     private static string PublicationSummary(DirectPublicationResult result)
     {
         var reason=result.Issue switch
@@ -1428,7 +1481,7 @@ public sealed class DirectProjectsActivity:Activity
         mappings.Hint="app => /core/app\npublic => /public_html";
         mappingCard.AddView(Text("هر مقصد باید با / شروع شود و در ریشه اتصال قابل دسترس باشد. برای کل مخزن از . استفاده کنید؛ مسیرهای خاص‌تر اولویت دارند.",11,true));
         AddButton(mappingCard,"+ افزودن مسیر",()=>AddMappingDialog(mappings,root));
-        if(profile is not null)AddButton(c,"تست اتصال ذخیره‌شده",()=>_=RunAsync("در حال تست اتصال",async ct=>{await _transport.ListAsync(profile,profile.RemoteRoot,ct);Result("اتصال و دسترسی مسیر تأیید شد.");},false));
+        if(profile is not null)AddButton(c,"تست اتصال ذخیره‌شده",()=>_=RunAsync("در حال تست اتصال",ct=>TestSavedHostAsync(profile,ct),false));
         AddButton(_bottom,"ذخیره تنظیمات هاست",()=>_=RunAsync("ذخیره مقصد",async ct=>{
             var transport=selectedProtocol switch{1=>ServerTransportKind.Ftp,2=>ServerTransportKind.Sftp,_=>ServerTransportKind.Ftps};
             if(!int.TryParse(port.Text,out var number))throw new ArgumentException("پورت معتبر نیست.");

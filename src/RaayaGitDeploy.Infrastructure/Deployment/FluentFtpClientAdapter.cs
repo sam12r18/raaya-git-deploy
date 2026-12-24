@@ -62,7 +62,7 @@ public sealed class FluentFtpClientAdapter(string? verifiedCertificateSha256 = n
         }
         catch (Exception ex)
         {
-            await client.DisposeAsync().ConfigureAwait(false);
+            try { await client.DisposeAsync().ConfigureAwait(false); } catch { /* Preserve the original connect failure. */ }
             if (_certificateFailure is not null && ex is not OperationCanceledException)
                 throw _certificateFailure;
             throw;
@@ -72,7 +72,9 @@ public sealed class FluentFtpClientAdapter(string? verifiedCertificateSha256 = n
     public async Task<IReadOnlyList<string>> ListAsync(string remotePath, CancellationToken cancellationToken)
     {
         var client = GetConnectedClient();
-        var items = await WithCertificateDiagnosticsAsync(() => client.GetListing(remotePath, cancellationToken)).ConfigureAwait(false);
+        var items = await FtpListingFallback.GetAsync(
+            () => WithCertificateDiagnosticsAsync(() => client.GetListing(remotePath, cancellationToken)),
+            () => WithCertificateDiagnosticsAsync(() => client.GetListing(remotePath, FtpListOption.ForceList, cancellationToken))).ConfigureAwait(false);
         return items.Select(item => item.FullName).ToArray();
     }
 
@@ -121,17 +123,14 @@ public sealed class FluentFtpClientAdapter(string? verifiedCertificateSha256 = n
         if(client.HasFeature(FtpCapability.MLST))
         {
             try{item=await WithCertificateDiagnosticsAsync(()=>client.GetObjectInfo(path,false,ct)).ConfigureAwait(false);}
-            catch(FluentFTP.Exceptions.FtpCommandException e) when(UnsupportedMetadataCommand(e)){ }
+            catch(FluentFTP.Exceptions.FtpCommandException e) when(FtpListingFallback.IsUnsupported(e)){ }
         }
         if(item is null)
         {
-            FtpListItem[] listing;
-            try{listing=await WithCertificateDiagnosticsAsync(()=>client.GetListing(parent,ct)).ConfigureAwait(false);}
-            catch(FluentFTP.Exceptions.FtpCommandException e) when(UnsupportedMetadataCommand(e))
-            {
-                // Some hosts advertise MLST but reject MLSD. LIST still establishes the exact regular file.
-                listing=await WithCertificateDiagnosticsAsync(()=>client.GetListing(parent,FtpListOption.ForceList,ct)).ConfigureAwait(false);
-            }
+            // Some hosts advertise MLST but reject MLSD. LIST still establishes the exact regular file.
+            var listing=await FtpListingFallback.GetAsync(
+                ()=>WithCertificateDiagnosticsAsync(()=>client.GetListing(parent,ct)),
+                ()=>WithCertificateDiagnosticsAsync(()=>client.GetListing(parent,FtpListOption.ForceList,ct))).ConfigureAwait(false);
             item=FtpPublicationListing.FindExactFile(path,listing);
             if(item is null)
             {
@@ -152,8 +151,6 @@ public sealed class FluentFtpClientAdapter(string? verifiedCertificateSha256 = n
             return await BoundedRemoteBlob.ReadAsync(stream,expectedSize,ct).ConfigureAwait(false);
         }).ConfigureAwait(false);
     }
-
-    private static bool UnsupportedMetadataCommand(FluentFTP.Exceptions.FtpCommandException e)=>e.CompletionCode is "500" or "501" or "502" or "504";
 
     public Task DeleteAsync(string remotePath, CancellationToken cancellationToken)
     {
