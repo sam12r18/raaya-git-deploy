@@ -78,9 +78,9 @@ public sealed class DirectProjectsActivity:Activity
     }
     private LinearLayout Column()=>new(this){Orientation=Orientation.Vertical,LayoutDirection=global::Android.Views.LayoutDirection.Rtl};
     private LinearLayout Row(){var row=new LinearLayout(this){Orientation=Orientation.Horizontal,LayoutDirection=global::Android.Views.LayoutDirection.Rtl};row.SetGravity(GravityFlags.CenterVertical);return row;}
-    private TextView Text(string text,float size=14,bool muted=false)
+    private TextView Text(string text,float size=13,bool muted=false)
     {
-        var v=new TextView(this){Text=text,TextSize=size};v.SetTextColor(muted?Muted:Ink);v.SetPadding(Dp(3),Dp(3),Dp(3),Dp(3));return v;
+        var v=new TextView(this){Text=text,TextSize=size};v.SetTextColor(muted?Muted:Ink);v.SetPadding(Dp(2),Dp(1),Dp(2),Dp(1));return v;
     }
     private global::Android.Graphics.Drawables.GradientDrawable Shape(Color fill,int radius=14)
     {
@@ -101,33 +101,33 @@ public sealed class DirectProjectsActivity:Activity
     });
     private LinearLayout Box(LinearLayout parent)
     {
-        var card=Column();card.Background=Shape(Card);card.SetPadding(Dp(12),Dp(11),Dp(12),Dp(11));
-        var lp=new LinearLayout.LayoutParams(-1,-2);lp.SetMargins(0,Dp(5),0,Dp(7));parent.AddView(card,lp);return card;
+        var card=Column();card.Background=Shape(Card);card.SetPadding(Dp(10),Dp(7),Dp(10),Dp(7));
+        var lp=new LinearLayout.LayoutParams(-1,-2);lp.SetMargins(0,Dp(3),0,Dp(4));parent.AddView(card,lp);return card;
     }
     private Button Button(string label,Action action,bool primary=false)
     {
-        var b=new Button(this){Text=label,TextSize=13};b.SetMinHeight(Dp(44));b.SetAllCaps(false);
+        var b=new Button(this){Text=label,TextSize=12};b.SetMinHeight(Dp(44));b.SetAllCaps(false);
         b.SetTextColor(primary?(_dark?Color.ParseColor("#072c25"):Color.White):Ink);
-        b.Background=Shape(primary?Accent:Card,12);b.SetPadding(Dp(7),Dp(6),Dp(7),Dp(6));
+        b.Background=Shape(primary?Accent:Card,12);b.SetPadding(Dp(6),Dp(4),Dp(6),Dp(4));
         b.Click+=(_,_)=>{if(!_busy)action();};return b;
     }
     private void AddButton(LinearLayout layout,string label,Action action,bool primary=false)
     {
-        var b=Button(label,action,primary);var lp=new LinearLayout.LayoutParams(-1,Dp(49));lp.SetMargins(0,Dp(5),0,Dp(5));layout.AddView(b,lp);
+        var b=Button(label,action,primary);var lp=new LinearLayout.LayoutParams(-1,Dp(46));lp.SetMargins(0,Dp(3),0,Dp(3));layout.AddView(b,lp);
     }
 
     private void Render()
     {
         if(_life.IsCancellationRequested)return;
-        _root=Column();_root.SetFitsSystemWindows(true);_root.SetBackgroundColor(Bg);_header=Row();_header.SetPadding(Dp(12),Dp(7),Dp(12),Dp(7));_root.AddView(_header,new LinearLayout.LayoutParams(-1,Dp(62)));
+        _root=Column();_root.SetFitsSystemWindows(true);_root.SetBackgroundColor(Bg);_header=Row();_header.SetPadding(Dp(10),Dp(5),Dp(10),Dp(5));_root.AddView(_header,new LinearLayout.LayoutParams(-1,Dp(54)));
         if(_page!="home")_header.AddView(Button("‹",Back),new LinearLayout.LayoutParams(Dp(44),Dp(44)));
         else
         {
             var brand=new ImageView(this); brand.SetImageResource(Resource.Drawable.brand_mark);
             brand.ContentDescription="رایا گیت دیپلوی";
-            _header.AddView(brand,new LinearLayout.LayoutParams(Dp(40),Dp(40)));
+            _header.AddView(brand,new LinearLayout.LayoutParams(Dp(44),Dp(44)));
         }
-        var title=Text(_page switch{"home"=>"رایا گیت دیپلوی","settings"=>"تنظیمات پروژه","history"=>"تاریخچه انتقال‌ها",_=>_project?.Name??"پروژه"},19);
+        var title=Text(_page switch{"home"=>"رایا گیت دیپلوی","settings"=>"تنظیمات پروژه","history"=>"تاریخچه انتقال‌ها",_=>_project?.Name??"پروژه"},17);
         _header.AddView(title,new LinearLayout.LayoutParams(0,-2,1));
         _header.AddView(Button("☰",Menu),new LinearLayout.LayoutParams(Dp(44),Dp(44)));
         _progress=new ProgressBar(this,null,global::Android.Resource.Attribute.ProgressBarStyleHorizontal){Max=100,Indeterminate=true,Visibility=ViewStates.Gone};
@@ -136,9 +136,9 @@ public sealed class DirectProjectsActivity:Activity
         _root.AddView(_progress,new LinearLayout.LayoutParams(-1,Dp(4)));
         _progressCaption=Text("",12,true);_progressCaption.Visibility=ViewStates.Gone;_root.AddView(_progressCaption);
         _notice=Row();_notice.SetPadding(Dp(10),0,Dp(10),0);_notice.Visibility=ViewStates.Gone;_root.AddView(_notice);
-        _scroll=new ScrollView(this){FillViewport=true};_body=Column();_body.SetPadding(Dp(15),Dp(8),Dp(15),Dp(12));_scroll.AddView(_body);
+        _scroll=new ScrollView(this){FillViewport=true};_body=Column();_body.SetPadding(Dp(12),Dp(5),Dp(12),Dp(8));_scroll.AddView(_body);
         _root.AddView(_scroll,new LinearLayout.LayoutParams(-1,0,1));
-        _bottom=Column();_bottom.SetPadding(Dp(15),Dp(5),Dp(15),Dp(10));_root.AddView(_bottom);
+        _bottom=Column();_bottom.SetPadding(Dp(12),Dp(3),Dp(12),Dp(6));_root.AddView(_bottom);
         SetContentView(_root);
         if(_page=="home")Home();else if(_page=="project")Project();else if(_page=="settings")Settings();else _body.AddView(Text("در حال خواندن تاریخچه…",14,true));
         if(_restoreScrollY is int position){_restoreScrollY=null;var scroll=_scroll;scroll.Post(()=>scroll.ScrollTo(0,position));}
@@ -192,7 +192,7 @@ public sealed class DirectProjectsActivity:Activity
         _notice.AddView(message,new LinearLayout.LayoutParams(0,-2,1));var close=Button("×",()=>_notice.Visibility=ViewStates.Gone);
         // Dismiss also while a different operation is running.
         close.Click+=(_,_)=>_notice.Visibility=ViewStates.Gone;
-        _notice.AddView(close,new LinearLayout.LayoutParams(Dp(40),Dp(40)));_notice.Visibility=ViewStates.Visible;
+        _notice.AddView(close,new LinearLayout.LayoutParams(Dp(44),Dp(44)));_notice.Visibility=ViewStates.Visible;
         var id=++_noticeId;_handler.PostDelayed(()=>{if(id==_noticeId&&!_life.IsCancellationRequested)_notice.Visibility=ViewStates.Gone;},10000);
     }
     private async Task ReloadAsync(CancellationToken ct)
@@ -201,12 +201,12 @@ public sealed class DirectProjectsActivity:Activity
     }
     private void Home()
     {
-        _body.AddView(Text("پروژه‌های من",25));
+        _body.AddView(Text("پروژه‌های من",22));
         _body.AddView(Text("پروژه را انتخاب کنید و تغییرات جدید را منتشر کنید.",13,true));
         foreach(var project in _projects)
         {
             var c=Box(_body);
-            c.AddView(Text(project.Name,19));c.AddView(Text(project.Repository,12,true));
+            c.AddView(Text(project.Name,17));c.AddView(Text(project.Repository,12,true));
             var host=_servers.FirstOrDefault(x=>x.Id==project.ProfileId);
             c.AddView(Text($"شاخه: {project.Branch}   •   {(host is null?"هاست تنظیم نشده":host.DisplayName+" · "+host.Transport)}",12,true));
             c.AddView(Text(project.FetchedAheadCount is int ahead && ahead>0?$"{ahead} کامیت جدید":project.FetchedHead is not null&&project.FetchedHead!=project.PulledHead?"تغییرات دریافت‌نشده":project.PulledHead is null?"هنوز دریافت نشده":"گیت: "+Short(project.PulledHead),12,true));
@@ -226,12 +226,12 @@ public sealed class DirectProjectsActivity:Activity
     {
         var p=_project!;var host=_servers.FirstOrDefault(x=>x.Id==p.ProfileId);
         var context=Box(_body);context.AddView(Text(p.Repository,13,true));
-        context.AddView(Text($"{p.Branch}   •   HEAD {Short(p.PulledHead)}",15));
+        context.AddView(Text($"{p.Branch}   •   HEAD {Short(p.PulledHead)}",14));
         context.AddView(Text(host is null?"مقصد تنظیم نشده":$"مقصد ذخیره شده • {host.DisplayName} · {host.Transport}",12,true));
         var toolbar=Row();_body.AddView(toolbar);
         foreach(var (label,action) in new (string,Action)[]{("Fetch",()=>_=RunAsync("دریافت شاخه‌ها و کامیت‌های جدید",FetchAsync)),("Pull",()=>_=RunAsync("دریافت نسخه انتخابی گیت",PullAsync)),("Switch",()=>_=RunAsync("خواندن شاخه‌ها",SwitchAsync,false))})
-        {var lp=new LinearLayout.LayoutParams(0,Dp(48),1);lp.SetMargins(Dp(2),0,Dp(2),0);toolbar.AddView(Button(label,action),lp);}
-        _body.AddView(Text(_aheadCount is int count?$"تاریخچه کامیت‌ها · {count} کامیت جدید":"تاریخچه کامیت‌ها",20));
+        {var lp=new LinearLayout.LayoutParams(0,Dp(44),1);lp.SetMargins(Dp(2),0,Dp(2),0);toolbar.AddView(Button(label,action),lp);}
+        _body.AddView(Text(_aheadCount is int count?$"تاریخچه کامیت‌ها · {count} کامیت جدید" :"تاریخچه کامیت‌ها",18));
         if(p.FetchedHead is not null&&p.FetchedHead!=p.PulledHead)_body.AddView(Text("نسخه جدید دریافت شده؛ Pull را بزنید.",12,true));
         if(_commits.Count==0)_body.AddView(Text("برای مشاهده کامیت‌ها Fetch و سپس Pull را بزنید.",14,true));
         else AddButton(_body,_selected.Count>0?"لغو انتخاب کامیت‌ها":_commits.Count<=DirectCommitHistory.MaxSelected?"انتخاب همه کامیت‌های نمایش‌داده‌شده":"انتخاب ۳۰ کامیت آخر",()=>{
@@ -239,7 +239,7 @@ public sealed class DirectProjectsActivity:Activity
         foreach(var c in _commits)
         {
             var card=Box(_body);card.Background=CommitCardShape(_selected.Contains(c.Sha));var top=Row();card.AddView(top);var check=new CheckBox(this){Checked=_selected.Contains(c.Sha)};check.ButtonTintList=global::Android.Content.Res.ColorStateList.ValueOf(Accent);
-            top.AddView(check);var caption=Text("●  "+c.Subject,15);top.AddView(caption,new LinearLayout.LayoutParams(0,-2,1));
+            top.AddView(check);var caption=Text(c.Subject,14);top.AddView(caption,new LinearLayout.LayoutParams(0,-2,1));
             check.CheckedChange+=(_,_)=>{
                 if(check.Checked&&_selected.Count>=DirectCommitHistory.MaxSelected&&!_selected.Contains(c.Sha))
                 {check.Checked=false;Notice("در هر آپلود حداکثر ۳۰ کامیت قابل انتخاب است.",true);return;}
@@ -251,9 +251,9 @@ public sealed class DirectProjectsActivity:Activity
             var statusButton=Button(status,()=>ConfirmCompare(c));
             statusButton.Background=Shape(PublicationColor(evidence?.State??DirectPublicationState.Unknown),12);
             statusButton.SetTextColor(Color.White);
-            details.AddView(statusButton,new LinearLayout.LayoutParams(0,Dp(42),1));
+            details.AddView(statusButton,new LinearLayout.LayoutParams(0,Dp(44),1));
             var countLabel=_files.TryGetValue(c.Sha,out var list)?$"نمایش {list.Files.Count} فایل":"نمایش فایل‌ها";
-            details.AddView(Button(countLabel,()=>_=RunAsync("خواندن فایل‌های کامیت",ct=>FilesAsync(c,ct),false)),new LinearLayout.LayoutParams(0,Dp(42),1));
+            details.AddView(Button(countLabel,()=>_=RunAsync("خواندن فایل‌های کامیت",ct=>FilesAsync(c,ct),false)),new LinearLayout.LayoutParams(0,Dp(44),1));
         }
         if(_historyHasMore)AddButton(_body,$"کامیت‌های قدیمی‌تر ({_commits.Count} دریافت شده)",()=>_=RunAsync("خواندن صفحه بعدی تاریخچه گیت",LoadOlderHistoryAsync));
         else if(_historyPage>=DirectCommitHistory.MaxPages)_body.AddView(Text("حداکثر ۶۰۰ کامیت از نسخه دریافت‌شده نمایش داده شده‌اند.",12,true));
@@ -266,9 +266,9 @@ public sealed class DirectProjectsActivity:Activity
         bool can=_selected.Count is >0 and <=DirectCommitHistory.MaxSelected&&_servers.Any(x=>x.Id==_project?.ProfileId)&&_project?.PulledHead is not null;
         var actions=Row();_bottom.AddView(actions);
         var choose=Button("انتخاب فایل‌ها",()=>_=RunAsync("آماده‌سازی فایل‌های انتخابی",ct=>UploadAsync(ct,true)));
-        choose.Enabled=can;actions.AddView(choose,new LinearLayout.LayoutParams(0,Dp(50),1));
+        choose.Enabled=can;actions.AddView(choose,new LinearLayout.LayoutParams(0,Dp(46),1));
         var button=Button("↑  آپلود همه",()=>_=RunAsync("آماده‌سازی فایل‌های انتخابی",ct=>UploadAsync(ct,false)),true);
-        button.Enabled=can;actions.AddView(button,new LinearLayout.LayoutParams(0,Dp(50),1));
+        button.Enabled=can;actions.AddView(button,new LinearLayout.LayoutParams(0,Dp(46),1));
     }
     private async Task FetchAsync(CancellationToken ct)
     {
@@ -438,11 +438,11 @@ public sealed class DirectProjectsActivity:Activity
     }
     private async Task HistoryAsync(CancellationToken ct)
     {
-        var list=await _history.LoadAsync(ct);_body.RemoveAllViews();_body.AddView(Text("تاریخچه انتقال‌ها",22));
+        var list=await _history.LoadAsync(ct);_body.RemoveAllViews();_body.AddView(Text("تاریخچه انتقال‌ها",19));
         var rows=list.Where(x=>_project is null||x.RepositoryPath=="github:"+_project.Repository&&x.ServerProfileId==_project.ProfileId).OrderByDescending(x=>x.StartedAt);
         foreach(var item in rows)
         {
-            var card=Box(_body);card.AddView(Text(item.ServerDisplayName,18));card.AddView(Text($"{item.StartedAt.ToLocalTime():yyyy/MM/dd HH:mm} · {item.Branch}",12,true));
+            var card=Box(_body);card.AddView(Text(item.ServerDisplayName,16));card.AddView(Text($"{item.StartedAt.ToLocalTime():yyyy/MM/dd HH:mm} · {item.Branch}",12,true));
             card.AddView(Text($"{item.UploadedCount} منتقل · {item.SkippedCount} رد · {item.FailedCount} خطا",14));
             if(item.SelectedCommitShas is not null)card.AddView(Text(string.Join(" · ",item.SelectedCommitShas.Select(Short)),12,true));
             AddButton(card,"جزئیات انتقال",()=>new AlertDialog.Builder(this).SetTitle("جزئیات انتقال").SetMessage(string.Join("\n\n",item.Items.Select(i=>$"{i.Operation.LocalPath}\n{i.Status} · {i.Operation.RemotePath} {i.Error??i.Operation.SkipReason}"))).SetPositiveButton("بستن",(_,_)=>{}).Show());
@@ -451,14 +451,14 @@ public sealed class DirectProjectsActivity:Activity
 
     private EditText Field(LinearLayout parent,string label,string value="",bool secret=false,bool multi=false)
     {
-        parent.AddView(Text(label,13,true));var field=new EditText(this){Text=value,TextSize=14,SaveEnabled=!secret};field.SetTextColor(Ink);field.SetHintTextColor(Muted);
-        field.SetPadding(Dp(10),Dp(8),Dp(10),Dp(8));field.Background=Shape(Bg,9);
+        parent.AddView(Text(label,13,true));var field=new EditText(this){Text=value,TextSize=13,SaveEnabled=!secret};field.SetTextColor(Ink);field.SetHintTextColor(Muted);
+        field.SetPadding(Dp(9),Dp(6),Dp(9),Dp(6));field.Background=Shape(Bg,9);
         if(secret){field.InputType=InputTypes.ClassText|InputTypes.TextVariationPassword;field.SetSingleLine(true);}else if(multi){field.InputType=InputTypes.ClassText|InputTypes.TextFlagMultiLine;field.SetMinLines(3);}else field.SetSingleLine(true);
-        parent.AddView(field,new LinearLayout.LayoutParams(-1,multi?-2:Dp(47)));return field;
+        parent.AddView(field,new LinearLayout.LayoutParams(-1,multi?-2:Dp(44)));return field;
     }
     private void Settings()
     {
-        _body.AddView(Text(_project?.Name??"پروژه جدید",24));var tabs=Row();_body.AddView(tabs);
+        _body.AddView(Text(_project?.Name??"پروژه جدید",21));var tabs=Row();_body.AddView(tabs);
         tabs.AddView(Button("GitHub",()=>{_tab="git";Render();}),new LinearLayout.LayoutParams(0,Dp(46),1));
         tabs.AddView(Button("هاست و مسیرها",()=>{if(_project is null){Notice("ابتدا اطلاعات پروژه را ذخیره کنید.",true);return;}_tab="host";Render();}),new LinearLayout.LayoutParams(0,Dp(46),1));
         if(_tab=="host"&&_project is not null)HostSettings();else GitSettings();
