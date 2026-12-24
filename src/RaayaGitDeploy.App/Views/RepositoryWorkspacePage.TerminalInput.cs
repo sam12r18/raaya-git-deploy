@@ -84,6 +84,7 @@ public sealed partial class RepositoryWorkspacePage
 
     private async Task OpenTerminalSectionAsync()
     {
+        if(_testOutputVisible){ShowTestConsole();return;}
         RefreshTerminalSurface();
         if (TerminalTabs.Selected is not null)
         {
@@ -93,7 +94,7 @@ public sealed partial class RepositoryWorkspacePage
         if (!string.IsNullOrWhiteSpace(ViewModel.RepositoryPath)) await StartTerminalAsync();
     }
 
-    private async void TerminalStart_Click(object sender, RoutedEventArgs e) => await StartTerminalAsync();
+    private async void TerminalStart_Click(object sender, RoutedEventArgs e) { if(_testRunCancellation is not null)return; if(_testOutputVisible){_testOutputVisible=false;TestConsolePane.Visibility=Visibility.Collapsed;TerminalShellPane.Visibility=Visibility.Visible;} await StartTerminalAsync(); }
 
     private async Task StartTerminalAsync()
     {

@@ -15,6 +15,7 @@ public sealed partial class RepositoryWorkspacePage
         if (!_projectHistory.SelectProject(ViewModel.RepositoryPath)) return;
         _projectInitializing = ViewModel.RepositoryPath is not null;
         ResetProjectHeaderIcon();
+        ResetTestConsoleForProject();
         _deployment.Servers.SelectedProfile = null; // never inherit another project's server
         ResetTransferMonitor();
         DeployInputPath.Text = "";

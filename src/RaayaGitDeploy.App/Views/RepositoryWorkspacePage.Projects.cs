@@ -116,6 +116,7 @@ public sealed partial class RepositoryWorkspacePage
         QuickUploadButton.IsEnabled=target is not null&&ViewModel.RepositoryPath is not null&&!HistorySelectionBusy&&selected.Length>0&&ViewModel.HistorySelectionMatches(selected);
         if(QuickCheckHostButton is not null)QuickCheckHostButton.IsEnabled=QuickUploadButton.IsEnabled;
         RefreshPublicationBadges();
+        UpdateProjectTestSurface(selected);
     }
 
     private async Task ReadQuickGitStatusAsync()
@@ -149,14 +150,18 @@ public sealed partial class RepositoryWorkspacePage
             var exclusions=new TextBox {Header="Never transfer these project paths",AcceptsReturn=true,MinHeight=95,TextWrapping=TextWrapping.NoWrap,
                 PlaceholderText="docs\ntests",Text=string.Join(Environment.NewLine,_currentProject?.ExclusionRules()??[])};
             var iconSelection = new ProjectIconEditor(this, _currentProject?.IconFile);
+            var testRules = new TestRuleEditor(_currentProject?.ValidatedTestRules()??[]);
+            if((_currentProject?.TestRules?.Count??0)==0)testRules.Panel.IsExpanded=true;
             var content=new StackPanel{Spacing=10};
             content.Children.Add(iconSelection.Panel);
             content.Children.Add(new TextBlock{Text="Bind a destination to this local project. When preview is off, Upload commits transfers ordinary reviewed files directly. Protected/sensitive transfers still require their existing safety review.",TextWrapping=TextWrapping.Wrap});
             content.Children.Add(picker);content.Children.Add(preview);
             content.Children.Add(exclusions);
             content.Children.Add(new TextBlock{Text="One repository-relative file or folder per line, for example docs or tests. Folder rules also exclude descendants, not similarly named folders. These paths are never uploaded, deleted, or compared with the host for this project.",TextWrapping=TextWrapping.Wrap});
+            content.Children.Add(testRules.Panel);
             content.Children.Add(new TextBlock{Text="Plain FTP does not encrypt credentials or files. Prefer FTPS or SFTP. Verify the destination and mapped paths before saving.",TextWrapping=TextWrapping.Wrap});
             var dialog=new ContentDialog{XamlRoot=XamlRoot,Title="Project settings",Content=new ScrollViewer{Content=content,MaxHeight=460,VerticalScrollBarVisibility=ScrollBarVisibility.Auto},PrimaryButtonText="Save settings",SecondaryButtonText="Manage targets",CloseButtonText="Cancel",DefaultButton=ContentDialogButton.Close,IsPrimaryButtonEnabled=true};
+            dialog.PrimaryButtonClick+=(_,args)=>{if(!testRules.ValidateDraft())args.Cancel=true;};
             var result=await dialog.ShowAsync();
             if(result==ContentDialogResult.Secondary){NavigateToSection(WorkspaceSection.Servers);return;}
             if(result!=ContentDialogResult.Primary)return;
@@ -165,7 +170,7 @@ public sealed partial class RepositoryWorkspacePage
             var rules=ProjectPathExclusions.Normalize(exclusions.Text.Split(new[]{'\r','\n'},StringSplitOptions.RemoveEmptyEntries).Where(line=>!string.IsNullOrWhiteSpace(line)));
             var icon=await iconSelection.SaveAsync();
             if(ViewModel.RepositoryPath!=root||HistorySelectionBusy)throw new InvalidOperationException("Project changed.");
-            await _projects.SaveProjectSettingsAsync(root,choice,preview.IsChecked==true,rules,icon,CancellationToken.None);
+            await _projects.SaveProjectSettingsAsync(root,choice,preview.IsChecked==true,rules,icon,CancellationToken.None,testRules.GetRules());
             _deployment.ConfigureProjectExclusions(rules);
             _currentProject=(await _projects.LoadAsync(CancellationToken.None)).Single(x=>string.Equals(x.RepositoryPath,root,StringComparison.OrdinalIgnoreCase));
             // Binding quick deployment does not replace a populated advanced queue or its target.

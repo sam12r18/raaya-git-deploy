@@ -400,7 +400,7 @@
           <TextBlock x:Name="HistoryCommitCount" Text="Select rows • Ctrl for multiple • Shift for range" TextTrimming="CharacterEllipsis" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
         </StackPanel>
         <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
-          <Button x:Name="QuickCheckHostButton" Content="Check host…" Click="CheckSelectedPublication_Click" ToolTipService.ToolTip="Compare selected commits with the saved host (read-only)" IsEnabled="False"/>
+          <Button x:Name="QuickRunTestsButton" Content="Run tests…" Click="QuickRunTests_Click" ToolTipService.ToolTip="Review selected commit test files" IsEnabled="False"/><Button x:Name="QuickCheckHostButton" Content="Check host…" Click="CheckSelectedPublication_Click" ToolTipService.ToolTip="Compare selected commits with the saved host (read-only)" IsEnabled="False"/>
           <Button x:Name="QuickUploadButton" Content="Upload commits…" Click="DirectCommitsUpload_Click" Style="{StaticResource AccentButtonStyle}" ToolTipService.ToolTip="Upload selected commit paths from the current checked-out HEAD to the saved destination"/>
         </StackPanel>
       </Grid>
@@ -513,7 +513,7 @@
             <TextBlock x:Name="TerminalDirectory" Text="Open a repository to start PowerShell" FontFamily="Consolas" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
         </StackPanel>
         <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-            <Button x:Name="TerminalStartButton" Click="TerminalStart_Click" ToolTipService.ToolTip="Open another PowerShell tab without stopping existing sessions" AutomationProperties.Name="New PowerShell session">
+            <Button Content="Shell" Click="TestShell_Click"/><Button Content="Test output" Click="TestOutput_Click"/><Button x:Name="TerminalStartButton" Click="TerminalStart_Click" ToolTipService.ToolTip="Open another PowerShell tab without stopping existing sessions" AutomationProperties.Name="New PowerShell session">
                 <StackPanel Orientation="Horizontal" Spacing="5"><SymbolIcon Symbol="Add"/><TextBlock Text="New terminal"/></StackPanel>
             </Button>
             <Button x:Name="TerminalExternalButton" Click="TerminalExternal_Click" Content="External PowerShell" ToolTipService.ToolTip="Open a separate PowerShell window in this repository"/>
@@ -526,9 +526,17 @@
     <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Auto" HorizontalScrollMode="Enabled" VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled">
       <StackPanel x:Name="TerminalTabStrip" Orientation="Horizontal" Spacing="6"/>
     </ScrollViewer>
-    <Border Grid.Row="2" BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" CornerRadius="10" Background="#101318">
+    <Border x:Name="TerminalShellPane" Grid.Row="2" BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" CornerRadius="10" Background="#101318">
         <WebView2 x:Name="TerminalWebView"/>
     </Border>
+    <Grid Grid.Row="2" x:Name="TestConsolePane" Visibility="Collapsed" RowSpacing="8" Style="{StaticResource WorkbenchCardGridStyle}">
+      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+      <Grid ColumnSpacing="8"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+        <StackPanel Spacing="3"><TextBlock x:Name="TestConsoleTitle" Text="Local test output" FontSize="17" FontWeight="SemiBold"/><TextBlock x:Name="TestConsoleStatus" Text="No test run in this session." TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/></StackPanel>
+        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6"><Button Content="Test history" Click="TestHistory_Click"/><Button x:Name="TestConsoleCancelButton" Content="Stop tests" Click="TestCancel_Click" IsEnabled="False"/></StackPanel>
+      </Grid>
+      <TextBox Grid.Row="1" x:Name="TestConsoleOutput" IsReadOnly="True" AcceptsReturn="True" TextWrapping="NoWrap" FontFamily="Consolas" FontSize="12" ScrollViewer.HorizontalScrollBarVisibility="Auto" ScrollViewer.VerticalScrollBarVisibility="Auto" AutomationProperties.Name="Live local test process output"/>
+    </Grid>
     <Grid Grid.Row="3" ColumnSpacing="12">
         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
         <TextBlock x:Name="TerminalState" Text="Stopped" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>

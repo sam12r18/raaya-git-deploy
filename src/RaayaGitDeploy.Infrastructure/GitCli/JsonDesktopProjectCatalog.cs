@@ -4,8 +4,15 @@ using RaayaGitDeploy.Core.Deployment;
 namespace RaayaGitDeploy.Infrastructure.GitCli;
 
 /// <summary>Local path and explicit destination binding only; never credentials.</summary>
-public sealed record DesktopProjectEntry(string RepositoryPath,string? TargetId=null,string? TargetFingerprint=null,bool PreviewBeforeUpload=false,string? TargetLabel=null,string? BranchName=null,int? Ahead=null,int? Behind=null,IReadOnlyList<DesktopCommitPublication>? Publications=null,IReadOnlyList<string>? ExcludedPaths=null,string? IconFile=null)
+public sealed record DesktopProjectEntry(string RepositoryPath,string? TargetId=null,string? TargetFingerprint=null,bool PreviewBeforeUpload=false,string? TargetLabel=null,string? BranchName=null,int? Ahead=null,int? Behind=null,IReadOnlyList<DesktopCommitPublication>? Publications=null,IReadOnlyList<string>? ExcludedPaths=null,string? IconFile=null,IReadOnlyList<ProjectTestRule>? TestRules=null,IReadOnlyList<ProjectTestRunRecord>? TestRuns=null)
 {
+    public IReadOnlyList<ProjectTestRule> ValidatedTestRules()=> (TestRules??[]).Select(ProjectTestRule.Normalize).ToArray();
+    public ProjectTestRunRecord? LastTestRun(string head,IEnumerable<string> selected)
+    {
+        var ids=selected.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var rules=ValidatedTestRules();
+        return TestRuns?.FirstOrDefault(run=>string.Equals(run.TestedHead,head,StringComparison.OrdinalIgnoreCase)&&ids.SetEquals(run.SelectedCommits)&&rules.Any(rule=>rule.Id==run.RuleId&&rule.Fingerprint==run.RuleFingerprint));
+    }
     public IReadOnlyList<string> ExclusionRules()=>ProjectPathExclusions.Normalize(ExcludedPaths);
     public CommitPublicationResult? PublicationFor(string commit,ServerProfile profile)
     {
@@ -52,19 +59,39 @@ public sealed class JsonDesktopProjectCatalog(string storagePath)
     }
 
     public Task SaveProjectSettingsAsync(string path, ServerProfile? profile, bool preview,
-        IReadOnlyList<string> exclusions, string? iconFile, CancellationToken ct)
+        IReadOnlyList<string> exclusions, string? iconFile, CancellationToken ct,IReadOnlyList<ProjectTestRule>? testRules=null)
     {
         if (iconFile is not null && !DesktopProjectIconStore.IsValidName(iconFile)) throw new ArgumentException("Invalid project icon.");
+        var normalizedRules=testRules is null?null:NormalizeTestRules(testRules);
         return UpdateAsync(path, existing =>
         {
             if (existing is null) throw new InvalidOperationException("Open the project first.");
             var rules = ProjectPathExclusions.Normalize(exclusions);
-            var changed = existing with { IconFile = iconFile, PreviewBeforeUpload = preview, ExcludedPaths = rules,
+            var changed = existing with { IconFile = iconFile, PreviewBeforeUpload = preview, ExcludedPaths = rules, TestRules=normalizedRules??existing.TestRules,
                 Publications = existing.ExclusionRules().SequenceEqual(rules, StringComparer.OrdinalIgnoreCase) ? existing.Publications : [] };
             return profile is null ? changed : changed with { TargetId = profile.Id, TargetFingerprint = ServerTargetIdentity.Fingerprint(profile),
                 TargetLabel = $"{profile.DisplayName} • {profile.Transport} {profile.Host}:{profile.Port}" };
         }, ct);
     }
+
+    public Task SaveTestRulesAsync(string path,IReadOnlyList<ProjectTestRule> rules,CancellationToken ct)
+    {
+        var validated=NormalizeTestRules(rules);
+        return UpdateAsync(path,existing=>(existing??throw new InvalidOperationException("Open the project first.")) with{TestRules=validated},ct);
+    }
+
+    private static ProjectTestRule[] NormalizeTestRules(IReadOnlyList<ProjectTestRule> rules)
+    {
+        if(rules.Count>10||rules.Select(x=>x.Id).Distinct(StringComparer.Ordinal).Count()!=rules.Count)throw new InvalidOperationException("Use at most ten uniquely identified test rules.");
+        return rules.Select(ProjectTestRule.Normalize).ToArray();
+    }
+
+    public Task RecordTestRunAsync(string path,ProjectTestRunRecord run,CancellationToken ct)=>UpdateAsync(path,existing=>
+    {
+        if(existing is null||!existing.ValidatedTestRules().Any(rule=>rule.Id==run.RuleId&&rule.Fingerprint==run.RuleFingerprint))throw new InvalidOperationException("The configured test rule changed. Result was not recorded for this project.");
+        if(run.TestedHead.Length is not (40 or 64)||!run.TestedHead.All(Uri.IsHexDigit)||run.SelectedCommits.Count is 0 or >100||run.SelectedCommits.Any(sha=>sha.Length is not (40 or 64)||!sha.All(Uri.IsHexDigit))||run.TestPaths.Count>200||run.Commands.Count>200||!Enum.IsDefined(run.State)||run.FinishedAt<run.StartedAt)throw new InvalidOperationException("Invalid test execution evidence.");
+        return existing with{TestRuns=new[]{run}.Concat(existing.TestRuns??[]).Take(40).ToArray()};
+    },ct);
 
     public Task RecordBranchAsync(string path,string? branch,int? ahead,int? behind,CancellationToken ct) =>
         UpdateAsync(path,existing=>(existing??throw new InvalidOperationException("Open the project first.")) with

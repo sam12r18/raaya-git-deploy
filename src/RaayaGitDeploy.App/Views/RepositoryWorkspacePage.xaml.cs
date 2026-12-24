@@ -53,7 +53,7 @@ public sealed partial class RepositoryWorkspacePage : Page
         _terminalRefreshTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
         _terminalRefreshTimer.Tick += (_, _) => RefreshTerminalSurface();
         _terminalRefreshTimer.Start();
-        Unloaded += async (_, _) => { _quickNoticeTimer?.Stop(); _transferMonitorTimer?.Stop(); await DisposeTerminalWorkspaceAsync(); };
+        Unloaded += async (_, _) => { _testRunCancellation?.Cancel(); _testOutputTimer?.Stop(); _quickNoticeTimer?.Stop(); _transferMonitorTimer?.Stop(); await DisposeTerminalWorkspaceAsync(); };
         Loaded += Workspace_Loaded;
         UpdateSectionSurface();
     }
