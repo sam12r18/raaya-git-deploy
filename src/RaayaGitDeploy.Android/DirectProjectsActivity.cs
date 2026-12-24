@@ -415,10 +415,10 @@ public sealed class DirectProjectsActivity:Activity
             AddEqualAction(row,Button(connected?"ویرایش توکن":"اتصال مجدد",()=>EditConnection(account.Id)));
             if(connected)
             {
-                AddEqualAction(row,Button("بررسی اتصال",()=>_=RunAsync("بررسی "+account.DisplayName,async ct=>{
+                AddEqualAction(row,Button("بررسی هویت",()=>_=RunAsync("بررسی "+account.DisplayName,async ct=>{
                     var verified=await ConnectionGit(account).GetAuthenticatedUserAsync(ct);
                     if(verified.ActualUserId!=account.ActualUserId)throw new InvalidOperationException("هویت توکن با حساب ذخیره‌شده سازگار نیست.");
-                    Result("اتصال "+account.DisplayName+" تأیید شد.");
+                    Result("هویت "+account.DisplayName+" تأیید شد؛ دسترسی مخزن باید جداگانه بررسی شود.");
                 })));
                 AddButton(group,"قطع اتصال",()=>DialogBuilder().SetTitle("قطع اتصال "+account.DisplayName)
                     .SetMessage("فقط توکن همین اتصال پاک می‌شود؛ پروژه‌ها، تنظیمات هاست و سایر توکن‌ها باقی می‌مانند. برای ادامه این پروژه‌ها می‌توانید همین اتصال را مجدداً برقرار کنید.")
@@ -442,11 +442,9 @@ public sealed class DirectProjectsActivity:Activity
         if(prior is not null)card.AddView(Ltr("@"+prior.Login,13,true));
         var title=Field(card,"عنوان اتصال *",prior?.DisplayName??"");title.Hint="مثلاً شخصی، تک‌سی یا کتابنو";
         var token=Field(card,"توکن شخصی GitHub (PAT)",secret:true,paste:true);token.Hint="github_pat_…";
-        AddButton(card,"↗  ساخت توکن در GitHub",()=>{
-            try{StartActivity(new Intent(Intent.ActionView,global::Android.Net.Uri.Parse("https://github.com/settings/personal-access-tokens/new?name=Raaya+Git+Deploy&contents=read")));}
-            catch(ActivityNotFoundException){Notice("مرورگری برای بازکردن لینک در دستگاه پیدا نشد.",true);}
-        });
-        card.AddView(Text("در Resource owner مالک درست را انتخاب کنید. اگر برای چند سازمان توکن دارید، هرکدام را با عنوان مستقل اضافه کنید. دسترسی نوشتن لازم نیست.",12,true));
+        var owner=Field(card,"مالک مخزن برای ساخت توکن (اختیاری)",technical:true);owner.Hint="sam12r18 / tak30pay";
+        AddButton(card,"↗  ساخت توکن در GitHub",()=>OpenNewGitHubToken(owner.Text));
+        card.AddView(Text("در Resource owner مالک درست را انتخاب کنید. Repository access باید شامل مخزن موردنظر باشد. توکن Pending تا تأیید سازمان به مخزن خصوصی دسترسی ندارد. دسترسی نوشتن لازم نیست.",12,true));
         var buttons=Row();_bottom.AddView(buttons);
         AddEqualAction(buttons,Button(prior is null?"اتصال و ذخیره":"ذخیره توکن",()=>_=RunAsync("تأیید هویت GitHub",async ct=>{
             var value=token.Text?.Trim()??"";if(value.Length==0)throw new InvalidOperationException("توکن GitHub را وارد کنید.");
@@ -455,7 +453,7 @@ public sealed class DirectProjectsActivity:Activity
             if(_project?.GitHubAccountId==saved.Id){ResetCommitHistory();_selected.Clear();_files.Clear();_checks.Clear();}
             // Newly added connection is only a local draft choice, never silently relinks an existing project.
             if(_accountReturnPage=="settings"&&(_project is null||!ProjectLinked(_project)))_settingsConnectionId=saved.Id;
-            Result("اتصال "+saved.DisplayName+" تأیید و ذخیره شد.");
+            Result("هویت "+saved.DisplayName+" تأیید و توکن ذخیره شد؛ دسترسی مخزن را در تنظیمات پروژه بررسی کنید.");
         }),true));
         AddEqualAction(buttons,Button("انصراف",()=>{_accountEditing=false;_editingConnectionId=null;Render();}));
     }
@@ -970,66 +968,230 @@ public sealed class DirectProjectsActivity:Activity
         Tab("هاست و مسیرها","host",()=>{if(_project is null){Notice("ابتدا اطلاعات پروژه را ذخیره کنید.",true);return;}if(_tab!="host"){_tab="host";Render();}});
         if(_tab=="host"&&_project is not null)HostSettings();else GitSettings();
     }
+    private void OpenNewGitHubToken(string? resourceOwner)
+    {
+        var owner=(resourceOwner??"").Trim();
+        if(owner.Length>0&&!global::System.Text.RegularExpressions.Regex.IsMatch(owner,@"\A[A-Za-z0-9][A-Za-z0-9-]{0,38}\z"))
+        {Notice("نام مالک را به صورت نام کاربری یا سازمان GitHub وارد کنید.",true);return;}
+        var url="https://github.com/settings/personal-access-tokens/new?name=Raaya+Git+Deploy&contents=read";
+        if(owner.Length>0)url+="&target_name="+Uri.EscapeDataString(owner);
+        try{StartActivity(new Intent(Intent.ActionView,global::Android.Net.Uri.Parse(url)));}
+        catch(ActivityNotFoundException){Notice("مرورگری برای ساخت توکن پیدا نشد.",true);}
+    }
+
+    private void OpenGitHubTokenSettings()
+    {
+        try{StartActivity(new Intent(Intent.ActionView,global::Android.Net.Uri.Parse("https://github.com/settings/personal-access-tokens")));}
+        catch(ActivityNotFoundException){Notice("مرورگری برای بازکردن تنظیمات توکن پیدا نشد.",true);}
+    }
+
+    private string AccessMessage(DirectGitHubAccessDiagnostic diagnostic)
+    {
+        var stage=diagnostic.Stage switch{
+            DirectGitHubAccessStage.Repository=>"مشخصات مخزن",
+            DirectGitHubAccessStage.BranchCatalog=>"فهرست شاخه‌ها",
+            _=>"شاخه انتخاب‌شده"
+        };
+        return diagnostic.Status switch{
+            DirectGitHubAccessStatus.Success=>"دسترسی خواندن مخزن و شاخه تأیید شد.",
+            DirectGitHubAccessStatus.AuthenticationRequired=>"توکن نامعتبر یا منقضی است (401). اتصال را دوباره برقرار کنید.",
+            DirectGitHubAccessStatus.RateLimited=>"محدودیت درخواست GitHub؛ کمی بعد دوباره بررسی کنید.",
+            DirectGitHubAccessStatus.NotFoundOrInaccessible when diagnostic.Stage==DirectGitHubAccessStage.Repository=>"GitHub مشخصات مخزن را با این توکن ارائه نکرد (404). برای مخزن خصوصی، Resource owner، Repository access و تأیید سازمان را بررسی کنید؛ وجود مخزن رد نشده است.",
+            DirectGitHubAccessStatus.NotFoundOrInaccessible=>"مشخصات مخزن پیدا شد؛ خواندن شاخه‌ها با این توکن ممکن نیست (404). مجوز Contents: Read-only را بررسی کنید.",
+            DirectGitHubAccessStatus.Forbidden=>"GitHub دسترسی به "+stage+" را نپذیرفت (403). مجوز توکن، سیاست یا تأیید سازمان را بررسی کنید.",
+            DirectGitHubAccessStatus.NoBranches=>"مخزن قابل خواندن است، اما شاخه‌ای برای انتشار وجود ندارد.",
+            DirectGitHubAccessStatus.BranchNotFoundOrInaccessible=>"مخزن قابل خواندن است؛ شاخه انتخاب‌شده پیدا نشد یا قابل دسترسی نیست (404). شاخه دیگری انتخاب کنید.",
+            DirectGitHubAccessStatus.NetworkError=>"ارتباط با GitHub برقرار نشد؛ اینترنت را بررسی و دوباره تلاش کنید.",
+            DirectGitHubAccessStatus.InvalidResponse=>"پاسخ GitHub برای "+stage+" معتبر نبود؛ تنظیمات را ذخیره نکنید و دوباره تلاش کنید.",
+            _=>"بررسی "+stage+" کامل نشد. دوباره تلاش کنید."
+        };
+    }
+
+    private LinearLayout PickerHeader(LinearLayout shell,Dialog dialog,string title,string? subtitle=null)
+    {
+        var header=Row();header.SetPadding(Dp(12),Dp(7),Dp(12),Dp(7));header.SetBackgroundColor(Card);
+        var labels=Column();labels.AddView(Heading(title,18));if(subtitle is not null)labels.AddView(Text(subtitle,11,true));
+        header.AddView(labels,new LinearLayout.LayoutParams(0,-2,1));
+        header.AddView(IconButton(Resource.Drawable.ui_close,"بستن پنجره",dialog.Dismiss,true),new LinearLayout.LayoutParams(Dp(44),Dp(44)));
+        shell.AddView(header);var line=new View(this);line.SetBackgroundColor(Line);shell.AddView(line,new LinearLayout.LayoutParams(-1,Dp(1)));return header;
+    }
+
+    private void ShowPicker(Dialog dialog,LinearLayout shell,bool fullPage,int height=360)
+    {
+        dialog.SetContentView(shell);dialog.Show();
+        if(dialog.Window is Window window)
+        {
+            window.SetBackgroundDrawable(new global::Android.Graphics.Drawables.ColorDrawable(fullPage?Bg:Color.Transparent));
+            window.SetSoftInputMode(SoftInput.AdjustResize|SoftInput.StateAlwaysHidden);
+            var metrics=Resources!.DisplayMetrics!;
+            window.SetLayout(fullPage?-1:Math.Min(metrics.WidthPixels-Dp(28),Dp(480)),fullPage?-1:Math.Min(metrics.HeightPixels-Dp(80),Dp(height)));
+            window.SetDimAmount(.5f);
+        }
+    }
+
+    private void ChooseConnection(IReadOnlyList<DirectGitHubAccount> available,DirectGitHubAccount? selected,Action<DirectGitHubAccount> onSelected)
+    {
+        var dialog=new Dialog(this);
+        var shell=Column();shell.Background=Bordered(Card,18);shell.ClipToOutline=true;
+        PickerHeader(shell,dialog,"انتخاب اتصال GitHub","توکن همین پروژه را مشخص کنید");
+        var list=Column();list.SetPadding(Dp(12),Dp(4),Dp(12),Dp(8));
+        var scroll=new ScrollView(this){FillViewport=false};scroll.AddView(list);shell.AddView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+        foreach(var account in available)
+        {
+            var active=account.Id==selected?.Id;
+            var row=Box(list);row.Background=Bordered(active?Surface:Card,12,active?Accent:Line);
+            var identity=Row();row.AddView(identity);
+            var icon=new ImageView(this);icon.SetImageResource(Resource.Drawable.ui_git);icon.SetColorFilter(active?Accent:Muted);icon.SetPadding(Dp(7),Dp(7),Dp(7),Dp(7));icon.Background=Shape(Surface,10);
+            identity.AddView(icon,new LinearLayout.LayoutParams(Dp(40),Dp(40)));
+            var labels=Column();labels.SetPadding(Dp(8),0,Dp(8),0);labels.AddView(Heading(account.DisplayName,14));
+            var login=Ltr("@"+account.Login,12,true);login.Gravity=GravityFlags.Right;labels.AddView(login,new LinearLayout.LayoutParams(-1,-2));
+            identity.AddView(labels,new LinearLayout.LayoutParams(0,-2,1));
+            identity.AddView(Tag(active?"انتخاب‌شده":"آماده",active?Accent:Muted,Surface));
+            row.Clickable=true;row.Focusable=true;row.ContentDescription=account.DisplayName+"، "+(active?"انتخاب‌شده":"انتخاب اتصال");
+            row.Click+=(_,_)=>{if(_busy)return;onSelected(account);dialog.Dismiss();};
+        }
+        var footer=Column();footer.SetPadding(Dp(12),0,Dp(12),Dp(10));shell.AddView(footer);
+        AddButton(footer,"انصراف",dialog.Dismiss);
+        ShowPicker(dialog,shell,false,Math.Clamp(165+available.Count*85,240,480));
+    }
+
     private void ChooseRepository(DirectGitHubAccount account,EditText name,EditText repository,EditText branch)
     {
-        _=RunAsync("خواندن مخزن‌های مجاز",async ct=>{
-            var client=ConnectionGit(account);
-            DirectGitHubRepositoryCatalog catalog;
-            bool listUnavailable=false;
-            try{catalog=await client.GetRepositoryCatalogAsync(ct);}
-            catch(HttpRequestException){catalog=new([],false);listUnavailable=true;}
-            var dialog=new Dialog(this);
-            var shell=Column();shell.Background=Bordered(Card,18);shell.SetPadding(Dp(13),Dp(12),Dp(13),Dp(12));
-            var head=Row();head.AddView(Heading("انتخاب مخزن",17),new LinearLayout.LayoutParams(0,-2,1));
-            head.AddView(IconButton(Resource.Drawable.ui_close,"بستن پنجره",dialog.Dismiss),new LinearLayout.LayoutParams(Dp(44),Dp(44)));shell.AddView(head);
-            shell.AddView(Text("اتصال: "+account.DisplayName+" · @"+account.Login,12,true));
-            var search=Field(shell,"جستجوی مخزن GitHub",repository.Text??"",paste:true,technical:true);search.Hint="owner/repo";
-            var status=Text("",11,true);shell.AddView(status);
-            var scroll=new ScrollView(this){FillViewport=false};var rows=Column();scroll.AddView(rows);shell.AddView(scroll,new LinearLayout.LayoutParams(-1,0,1));
-            var foot=Row();shell.AddView(foot);
-            DirectGitHubRepository? direct=null;
-            bool IsExact(string q){try{_ = DirectGitHubRepositoryIdentity.Normalize(q);return true;}catch(ArgumentException){return false;}}
-            Button? lookup=null;lookup=Button("بررسی مستقیم",()=>_=RunAsync("بررسی مخزن در GitHub",async token=>{
-                var query=search.Text??"";
-                if(!IsExact(query))return;
-                status.Text="در حال بررسی مستقیم…";
-                try{
-                    var found=await client.TryGetRepositoryAsync(query,token);
-                    if(!dialog.IsShowing||search.Text!=query)return;
-                    direct=found;Filter();
-                    if(found is null)status.Text="مخزن با این توکن پیدا نشد؛ مالک و دسترسی سازمان را بررسی کنید.";
-                    else status.Text="مخزن مستقیماً تأیید شد.";
-                }catch(DirectGitHubAuthenticationException){if(dialog.IsShowing)status.Text="توکن نامعتبر یا منقضی است؛ اتصال را بررسی کنید.";await RefreshAccountLocalAsync(token);}
-                catch(HttpRequestException){if(dialog.IsShowing)status.Text="بررسی مستقیم ممکن نشد؛ دسترسی سازمان یا اتصال اینترنت را بررسی کنید.";}
-            },false),true);
-            void Filter()
+        var client=ConnectionGit(account);
+        var dialog=new Dialog(this);
+        var shell=Column();shell.SetFitsSystemWindows(true);shell.SetBackgroundColor(Bg);
+        PickerHeader(shell,dialog,"مخزن‌های GitHub","جستجو، انتخاب و بررسی دسترسی");
+        var filters=Column();filters.SetPadding(Dp(13),Dp(7),Dp(13),Dp(7));shell.AddView(filters);
+        var connection=Box(filters);connection.SetPadding(Dp(11),Dp(8),Dp(11),Dp(8));var connectionRow=Row();connection.AddView(connectionRow);
+        var icon=new ImageView(this);icon.SetImageResource(Resource.Drawable.ui_git);icon.SetColorFilter(Accent);icon.SetPadding(Dp(6),Dp(6),Dp(6),Dp(6));icon.Background=Shape(Surface,9);
+        connectionRow.AddView(icon,new LinearLayout.LayoutParams(Dp(34),Dp(34)));
+        var accountLabels=Column();accountLabels.SetPadding(Dp(8),0,Dp(8),0);accountLabels.AddView(Heading(account.DisplayName,14));var login=Ltr("@"+account.Login,11,true);login.Gravity=GravityFlags.Right;accountLabels.AddView(login,new LinearLayout.LayoutParams(-1,-2));connectionRow.AddView(accountLabels,new LinearLayout.LayoutParams(0,-2,1));
+        connectionRow.AddView(Tag("توکن انتخاب‌شده",Accent,Surface));
+        var search=Field(filters,"نام یا آدرس مخزن",repository.Text??"",paste:true,technical:true);search.Hint="owner/repo";
+        search.ImeOptions=global::Android.Views.InputMethods.ImeAction.Search;
+        var count=Text("در حال دریافت فهرست…",12,true);count.SetPadding(Dp(3),Dp(5),Dp(3),0);filters.AddView(count);
+        var bar=new ProgressBar(this,null,global::Android.Resource.Attribute.ProgressBarStyleHorizontal){Indeterminate=true,Visibility=ViewStates.Gone};bar.IndeterminateTintList=global::Android.Content.Res.ColorStateList.ValueOf(Accent);filters.AddView(bar,new LinearLayout.LayoutParams(-1,Dp(3)));
+        var scroll=new ScrollView(this){FillViewport=true};var rows=Column();rows.SetPadding(Dp(13),0,Dp(13),Dp(9));scroll.AddView(rows);shell.AddView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+        var footer=Column();footer.SetPadding(Dp(13),Dp(8),Dp(13),Dp(10));footer.SetBackgroundColor(Card);shell.AddView(footer);
+        var foot=Row();footer.AddView(foot);
+        DirectGitHubRepositoryCatalog catalog=new([],false);bool listLoaded=false,listUnavailable=false,working=false;
+        DirectGitHubAccessDiagnostic? diagnostic=null;
+        string? directQuery=null;
+        int limit=40;
+        Button? lookup=null,refresh=null;
+        bool IsExact(string q){try{_ = DirectGitHubRepositoryIdentity.Normalize(q);return true;}catch(ArgumentException){return false;}}
+        void Choose(DirectGitHubRepository repo)
+        {
+            if(working||_busy)return;
+            repository.Text=repo.FullName;branch.Text=repo.DefaultBranch;
+            if(string.IsNullOrWhiteSpace(name.Text))name.Text=repo.FullName.Split('/')[1];dialog.Dismiss();
+        }
+        void AddRepository(DirectGitHubRepository repo,bool verified=false)
+        {
+            var split=repo.FullName.Split('/',2);var item=Box(rows);item.SetPadding(Dp(11),Dp(9),Dp(11),Dp(9));item.Background=Bordered(Card,12,verified?Accent:Line);
+            var main=Row();item.AddView(main);var graphic=new ImageView(this);graphic.SetImageResource(Resource.Drawable.ui_folder);graphic.SetColorFilter(Accent);graphic.Background=Shape(Surface,9);graphic.SetPadding(Dp(7),Dp(7),Dp(7),Dp(7));main.AddView(graphic,new LinearLayout.LayoutParams(Dp(36),Dp(36)));
+            var identity=Column();identity.SetPadding(Dp(8),0,Dp(8),0);
+            var owner=Ltr(split[0],11,true);owner.Gravity=GravityFlags.Right;identity.AddView(owner,new LinearLayout.LayoutParams(-1,-2));
+            var repoName=Ltr(split.Length==2?split[1]:repo.FullName,15,false);repoName.Typeface=Font(true);repoName.Gravity=GravityFlags.Right;identity.AddView(repoName,new LinearLayout.LayoutParams(-1,-2));main.AddView(identity,new LinearLayout.LayoutParams(0,-2,1));
+            var arrow=new ImageView(this);arrow.SetImageResource(Resource.Drawable.ui_forward);arrow.SetColorFilter(Muted);main.AddView(arrow,new LinearLayout.LayoutParams(Dp(18),Dp(18)));
+            var info=Row();info.SetPadding(0,Dp(5),0,0);item.AddView(info);info.AddView(Tag(repo.IsPrivate?"خصوصی":"عمومی",Muted,Surface));info.AddView(new Space(this),new LinearLayout.LayoutParams(Dp(6),1));info.AddView(Ltr(repo.DefaultBranch,11,true),new LinearLayout.LayoutParams(0,-2,1));if(verified)info.AddView(Tag("دسترسی تأیید",Accent,Surface));
+            item.Clickable=true;item.Focusable=true;item.ContentDescription="انتخاب "+repo.FullName;item.Click+=(_,_)=>Choose(repo);
+        }
+        void Filter()
+        {
+            if(!dialog.IsShowing)return;
+            var query=search.Text??"";rows.RemoveAllViews();bar.Visibility=working?ViewStates.Visible:ViewStates.Gone;
+            lookup!.Enabled=!working&&IsExact(query)&&Connected(account);refresh!.Enabled=!working&&Connected(account);
+            var matches=catalog.Filter(query).ToList();
+            var tested=directQuery==query?diagnostic:null;
+            if(tested?.Status==DirectGitHubAccessStatus.Success&&tested.Repository is DirectGitHubRepository verified)
             {
-                rows.RemoveAllViews();var query=search.Text??"";
-                lookup!.Enabled=IsExact(query)&&Connected(account);
-                var matches=catalog.Filter(query).ToList();
-                if(direct is not null&&!matches.Any(r=>r.FullName.Equals(direct.FullName,StringComparison.OrdinalIgnoreCase)))matches.Insert(0,direct);
-                status.Text=listUnavailable?"فهرست GitHub در دسترس نیست؛ نام کامل مخزن را مستقیماً بررسی کنید.":$"{matches.Count} مخزن مجاز"+(catalog.IsComplete?"":" · فهرست محدود است؛ از بررسی مستقیم استفاده کنید.");
-                foreach(var repo in matches.Take(60))
+                matches.RemoveAll(r=>r.FullName.Equals(verified.FullName,StringComparison.OrdinalIgnoreCase));
+                matches.Insert(0,verified);
+            }
+            else if(tested is not null&&IsExact(query))
+            {
+                var failedRepo=DirectGitHubRepositoryIdentity.Normalize(query);
+                matches.RemoveAll(r=>r.FullName.Equals(failedRepo,StringComparison.OrdinalIgnoreCase));
+            }
+            count.Text=working?"در حال ارتباط با GitHub…":listUnavailable?"فهرست GitHub در دسترس نیست":!listLoaded?"فهرست هنوز دریافت نشده":$"{matches.Count} نتیجه از {catalog.Repositories.Count} مخزن"+(catalog.IsComplete?"":" · فهرست محدود");
+            if(tested is not null)
+            {
+                var outcome=Box(rows);var success=tested.Status==DirectGitHubAccessStatus.Success;
+                outcome.Background=Bordered(success?Surface:Card,13,success?Accent:Color.ParseColor(_dark?"#8b4e56":"#dba6ad"));
+                outcome.AddView(Heading(success?"دسترسی مخزن تأیید شد":"نتیجه بررسی دسترسی",14));outcome.AddView(Text(AccessMessage(tested),12,true));
+                if(!success)
                 {
-                    var item=Box(rows);item.AddView(Ltr(repo.FullName,13,false));item.AddView(Text((repo.IsPrivate?"خصوصی":"عمومی")+" • "+repo.DefaultBranch,11,true));
-                    item.Clickable=true;item.Focusable=true;item.ContentDescription=repo.FullName;
-                    item.Click+=(_,_)=>{if(_busy)return;repository.Text=repo.FullName;branch.Text=repo.DefaultBranch;if(string.IsNullOrWhiteSpace(name.Text))name.Text=repo.FullName.Split('/')[1];dialog.Dismiss();};
+                    if(tested.HttpStatus is global::System.Net.HttpStatusCode httpStatus)outcome.AddView(Ltr("HTTP "+(int)httpStatus,11,true));
+                    if(IsExact(query))
+                    {
+                        var owner=DirectGitHubRepositoryIdentity.Normalize(query).Split('/')[0];
+                        AddButton(outcome,"ساخت توکن خواندنی برای "+owner,()=>OpenNewGitHubToken(owner),true);
+                    }
+                    AddButton(outcome,"باز کردن تنظیمات توکن در GitHub",OpenGitHubTokenSettings);
                 }
-                if(matches.Count==0)rows.AddView(Text("مخزن پیدا نشد. برای مخزن سازمانی توکن با Resource owner همان سازمان لازم است. نام کامل owner/repo یا لینک مخزن را وارد کنید و بررسی مستقیم بزنید.",12,true));
-                if(matches.Count>60)rows.AddView(Text("برای دیدن سایر مخزن‌ها نام یا مالک را دقیق‌تر جستجو کنید.",12,true));
             }
-            AddEqualAction(foot,lookup!);AddEqualAction(foot,Button("انصراف",dialog.Dismiss));
-            search.TextChanged+=(_,_)=>{direct=null;Filter();};Filter();
-            dialog.SetContentView(shell);dialog.Show();
-            if(dialog.Window is Window window)
+            if(matches.Count==0&&!working&&tested is null)
             {
-                window.SetBackgroundDrawable(new global::Android.Graphics.Drawables.ColorDrawable(Color.Transparent));
-                window.SetSoftInputMode(SoftInput.AdjustResize|SoftInput.StateAlwaysHidden);
-                var metrics=Resources!.DisplayMetrics!;
-                window.SetLayout(Math.Min(metrics.WidthPixels-Dp(28),Dp(480)),Math.Min(metrics.HeightPixels-Dp(90),Dp(540)));
-                window.SetDimAmount(.5f);
+                var empty=Box(rows);empty.SetPadding(Dp(14),Dp(16),Dp(14),Dp(16));empty.SetGravity(GravityFlags.Center);
+                var art=new ImageView(this);art.SetImageResource(Resource.Drawable.ui_folder);art.SetColorFilter(Muted);empty.AddView(art,new LinearLayout.LayoutParams(Dp(48),Dp(48)));
+                var title=Heading(listUnavailable?"فهرست قابل دریافت نیست":string.IsNullOrWhiteSpace(query)?"مخزنی در دسترس نیست":"نتیجه‌ای مطابق جستجو نیست",15);title.Gravity=GravityFlags.Center;empty.AddView(title);
+                var hint=Text("با نام مالک یا مخزن جستجو کنید. برای مخزن سازمانی که در فهرست نیست، آدرس کامل owner/repo را وارد و دسترسی را مستقیماً بررسی کنید.",12,true);hint.Gravity=GravityFlags.Center;empty.AddView(hint);
+                AddButton(empty,"تنظیمات توکن GitHub",OpenGitHubTokenSettings);
             }
+            int rendered=0;
+            foreach(var repo in matches.Take(limit)){AddRepository(repo,tested?.Status==DirectGitHubAccessStatus.Success&&tested.Repository?.FullName.Equals(repo.FullName,StringComparison.OrdinalIgnoreCase)==true);rendered++;}
+            if(rendered<matches.Count)AddButton(rows,$"نمایش {Math.Min(40,matches.Count-rendered)} مخزن دیگر",()=>{limit+=40;Filter();});
+            if(!Connected(account)){var disconnected=Box(rows);disconnected.AddView(Text("توکن این اتصال معتبر نیست. به مدیریت اتصال برگردید و آن را دوباره برقرار کنید.",12));}
+        }
+        void LoadCatalog()=>_=RunAsync("خواندن فهرست مخزن‌ها",async ct=>{
+            working=true;diagnostic=null;directQuery=null;Filter();
+            try{catalog=await client.GetRepositoryCatalogAsync(ct);listLoaded=true;listUnavailable=false;}
+            catch(DirectGitHubAuthenticationException){catalog=new([],false);listUnavailable=true;await RefreshAccountLocalAsync(ct);}
+            catch(HttpRequestException){catalog=new([],false);listUnavailable=true;}
+            catch(InvalidOperationException){catalog=new([],false);listUnavailable=true;}
+            catch(global::System.Text.Json.JsonException){catalog=new([],false);listUnavailable=true;}
+            catch(global::System.OperationCanceledException)when(!ct.IsCancellationRequested){catalog=new([],false);listUnavailable=true;}
+            finally{working=false;Filter();}
         },false);
+        void Lookup()=>_=RunAsync("بررسی دسترسی مخزن",async ct=>{
+            string query=search.Text??"";if(!IsExact(query))return;working=true;diagnostic=null;directQuery=null;Filter();
+            try{
+                var tested=await client.DiagnoseRepositoryAccessAsync(query,null,ct);
+                if(tested.Status==DirectGitHubAccessStatus.AuthenticationRequired)await RefreshAccountLocalAsync(ct);
+                if(dialog.IsShowing&&search.Text==query){diagnostic=tested;directQuery=query;}
+            }finally{working=false;Filter();}
+        },false);
+        refresh=Button("بازخوانی فهرست",LoadCatalog);lookup=Button("بررسی مستقیم دسترسی",Lookup,true);
+        AddEqualAction(foot,lookup,46);AddEqualAction(foot,refresh,46);
+        search.TextChanged+=(_,_)=>{diagnostic=null;directQuery=null;limit=40;Filter();scroll.ScrollTo(0,0);};
+        search.EditorAction+=(_,e)=>{if(e.ActionId==global::Android.Views.InputMethods.ImeAction.Search){if(lookup.Enabled)Lookup();e.Handled=true;}};
+        ShowPicker(dialog,shell,true);Filter();LoadCatalog();
+    }
+
+    private void ChooseProjectBranch(IReadOnlyList<DirectGitHubBranch> branches,EditText field)
+    {
+        var dialog=new Dialog(this);var shell=Column();shell.Background=Bordered(Card,18);shell.ClipToOutline=true;
+        PickerHeader(shell,dialog,"انتخاب شاخه","شاخه مورد استفاده برای دریافت فایل‌ها");
+        var top=Column();top.SetPadding(Dp(12),0,Dp(12),0);shell.AddView(top);var search=Field(top,"جستجوی شاخه",technical:true);search.Hint="main";
+        var scroll=new ScrollView(this){FillViewport=false};var list=Column();list.SetPadding(Dp(12),Dp(3),Dp(12),Dp(8));scroll.AddView(list);shell.AddView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+        void RenderBranches()
+        {
+            list.RemoveAllViews();var hits=branches.Where(b=>b.Name.Contains(search.Text??"",StringComparison.OrdinalIgnoreCase)).ToArray();
+            foreach(var branch in hits.Take(80))
+            {
+                var selected=string.Equals(branch.Name,field.Text,StringComparison.Ordinal);var row=Box(list);row.Background=Bordered(selected?Surface:Card,11,selected?Accent:Line);
+                var content=Row();row.AddView(content);content.AddView(Ltr(branch.Name,14,false),new LinearLayout.LayoutParams(0,-2,1));
+                if(selected)content.AddView(Tag("انتخاب‌شده",Accent,Surface));
+                row.Clickable=true;row.Focusable=true;row.ContentDescription="انتخاب شاخه "+branch.Name;
+                row.Click+=(_,_)=>{field.Text=branch.Name;dialog.Dismiss();};
+            }
+            if(hits.Length==0)list.AddView(Text("شاخه‌ای مطابق جستجو نیست.",12,true));
+            if(hits.Length>80)list.AddView(Text("برای مشاهده سایر شاخه‌ها، جستجو را دقیق‌تر کنید.",12,true));
+        }
+        search.TextChanged+=(_,_)=>RenderBranches();RenderBranches();
+        var foot=Column();foot.SetPadding(Dp(12),0,Dp(12),Dp(8));shell.AddView(foot);AddButton(foot,"انصراف",dialog.Dismiss);
+        ShowPicker(dialog,shell,false,Math.Clamp(250+branches.Count*56,300,540));
     }
 
     private void GitSettings()
@@ -1042,13 +1204,14 @@ public sealed class DirectProjectsActivity:Activity
         heading.AddView(Heading("اتصال GitHub پروژه",14),new LinearLayout.LayoutParams(0,-2,1));
         heading.AddView(Button("مدیریت",()=>OpenAccount("settings")),new LinearLayout.LayoutParams(Dp(80),Dp(44)));
         if(available.Length==0){accountCard.AddView(Text("ابتدا یک اتصال GitHub ذخیره کنید.",12,true));return;}
-        Button? choose=null;
-        string ChosenLabel()=>chosen is null?"انتخاب اتصال":chosen.DisplayName+" · @"+chosen.Login+(Connected(chosen)?"":" (قطع اتصال)");
-        choose=Button(ChosenLabel(),()=>DialogBuilder().SetTitle("انتخاب اتصال GitHub")
-            .SetItems(available.Select(a=>a.DisplayName+" · @"+a.Login).ToArray(),(_,e)=>{
-                chosen=available[e.Which];_settingsConnectionId=chosen.Id;choose!.Text=ChosenLabel();
-            }).SetNegativeButton("انصراف",(_,_)=>{}).Show());
-        accountCard.AddView(choose,new LinearLayout.LayoutParams(-1,Dp(48)));
+        var selectedRow=Row();selectedRow.SetPadding(Dp(1),Dp(6),Dp(1),Dp(2));accountCard.AddView(selectedRow);
+        var identity=Column();var selectedTitle=Heading(chosen?.DisplayName??"انتخاب اتصال",14);identity.AddView(selectedTitle);
+        var selectedLogin=Ltr(chosen is null?"":("@"+chosen.Login),11,true);selectedLogin.Gravity=GravityFlags.Right;identity.AddView(selectedLogin,new LinearLayout.LayoutParams(-1,-2));
+        var selectedState=Text("نیاز به اتصال مجدد",11,true);selectedState.Visibility=chosen is not null&&!Connected(chosen)?ViewStates.Visible:ViewStates.Gone;identity.AddView(selectedState);
+        selectedRow.AddView(identity,new LinearLayout.LayoutParams(0,-2,1));
+        selectedRow.AddView(Button("تغییر اتصال",()=>ChooseConnection(available,chosen,account=>{
+            chosen=account;_settingsConnectionId=account.Id;selectedTitle.Text=account.DisplayName;selectedLogin.Text="@"+account.Login;selectedState.Visibility=ViewStates.Gone;
+        })),new LinearLayout.LayoutParams(Dp(106),Dp(44)));
         accountCard.AddView(Text("انتخاب این اتصال فقط پس از ذخیره و تأیید دسترسی مخزن، روی همین پروژه اعمال می‌شود.",11,true));
         DirectGitHubAccount RequireConnection()=>Connected(chosen)?chosen!:throw new InvalidOperationException("اتصال GitHub این پروژه را انتخاب کنید.");
         var c=Box(_body);c.AddView(Heading("مشخصات پروژه",15));
@@ -1062,11 +1225,16 @@ public sealed class DirectProjectsActivity:Activity
             var canonical=DirectGitHubRepositoryIdentity.Normalize(repo.Text??"");
             var list=await ConnectionGit(RequireConnection()).GetBranchesAsync(canonical,ct);
             if(list.Count==0)throw new InvalidOperationException("شاخه‌ای در مخزن پیدا نشد.");
-            var names=list.Select(b=>b.Name).ToArray();
-            DialogBuilder().SetTitle("انتخاب شاخه").SetItems(names,(_,e)=>branch.Text=names[e.Which]).SetNegativeButton("انصراف",(_,_)=>{}).Show();
+            ChooseProjectBranch(list,branch);
         },false));
         pickers.SetPadding(0,Dp(7),0,Dp(2));foreach(var control in new[]{repoButton,branchButton})AddEqualAction(pickers,control);
-        c.AddView(Text("نام مخزن یا لینک کامل GitHub پذیرفته می‌شود. شاخه و دسترسی هنگام ذخیره بررسی می‌شوند.",11,true));
+        var check=Button("بررسی دسترسی مخزن و شاخه",()=>_=RunAsync("بررسی دسترسی",async ct=>{
+            var account=RequireConnection();var result=await ConnectionGit(account).DiagnoseRepositoryAccessAsync(repo.Text??"",branch.Text??"",ct);
+            if(result.Status==DirectGitHubAccessStatus.AuthenticationRequired)await RefreshAccountLocalAsync(ct);
+            if(result.Status!=DirectGitHubAccessStatus.Success)throw new InvalidOperationException(AccessMessage(result));
+            Result(AccessMessage(result));
+        },false));c.AddView(check,new LinearLayout.LayoutParams(-1,Dp(44)));
+        c.AddView(Text("نام مخزن یا لینک کامل GitHub پذیرفته می‌شود. بررسی فقط خواندنی است؛ اتصال پس از ذخیره اعمال می‌شود.",11,true));
         var options=Box(_body);options.AddView(Heading("تنظیمات انتشار",15));
         var preview=new Switch(this){Text="پیش‌نمایش پیش از آپلود",Checked=p?.PreviewBeforeUpload??false,ShowText=false,SwitchMinWidth=Dp(46),SwitchPadding=Dp(8),SplitTrack=false};preview.SetTextColor(Ink);preview.Typeface=Font();
         var track=new global::Android.Graphics.Drawables.StateListDrawable();
@@ -1089,10 +1257,13 @@ public sealed class DirectProjectsActivity:Activity
             var initial=p is null?DirectProject.Create(name.Text??"",repository,selectedBranch,"unconfigured",account.Login):(p with{Name=(name.Text??"").Trim()});
             var next=initial.LinkGitHub(account,repository,selectedBranch);
             next=(next with{PreviewBeforeUpload=preview.Checked}).WithExcludedPaths((exclusions.Text??"").Split('\n',StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries));
-            var client=ConnectionGit(account);var actual=await client.GetRepositoryAsync(repository,ct);
-            var branches=await client.GetBranchesAsync(actual.FullName,ct);
-            if(!branches.Any(b=>StringComparer.Ordinal.Equals(b.Name,selectedBranch)))throw new InvalidOperationException("شاخه انتخاب‌شده در مخزن پیدا نشد.");
-            next=next.LinkGitHub(account,actual.FullName,selectedBranch);
+            var client=ConnectionGit(account);var diagnosis=await client.DiagnoseRepositoryAccessAsync(repository,selectedBranch,ct);
+            if(diagnosis.Status!=DirectGitHubAccessStatus.Success||diagnosis.Repository is null)
+            {
+                if(diagnosis.Status==DirectGitHubAccessStatus.AuthenticationRequired)await RefreshAccountLocalAsync(ct);
+                throw new InvalidOperationException(AccessMessage(diagnosis));
+            }
+            next=next.LinkGitHub(account,diagnosis.Repository.FullName,selectedBranch);
             await _workspace.SaveAsync(next,ct);_project=next;_settingsConnectionId=account.Id;await ReloadAsync(ct);ResetCommitHistory();_selected.Clear();_files.Clear();_checks.Clear();_tab="host";
             Result("پروژه به اتصال «"+account.DisplayName+"» متصل شد؛ مقصد هاست را بررسی کنید.");
         }),true);

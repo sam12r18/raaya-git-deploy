@@ -25,6 +25,18 @@ public sealed record DirectGitHubRepositoryCatalog(IReadOnlyList<DirectGitHubRep
 }
 
 public sealed record DirectGitHubBranch(string Name, string HeadSha);
+
+public enum DirectGitHubAccessStage { Repository, BranchCatalog, Branch }
+public enum DirectGitHubAccessStatus
+{
+    Success, NotFoundOrInaccessible, Forbidden, RateLimited, AuthenticationRequired,
+    NoBranches, BranchNotFoundOrInaccessible, NetworkError, InvalidResponse, UnexpectedHttpStatus
+}
+
+/// <summary>Safe read-only diagnostic; no response body, exception message, token or URL is retained.</summary>
+public sealed record DirectGitHubAccessDiagnostic(DirectGitHubAccessStage Stage,DirectGitHubAccessStatus Status,
+    DirectGitHubRepository? Repository=null,DirectGitHubBranch? Branch=null,HttpStatusCode? HttpStatus=null);
+
 public sealed record DirectGitHubCommit(string Sha, string Subject, string Author, DateTimeOffset? AuthoredAt);
 public sealed record DirectGitHubFile(string Path, string Status, string? PreviousPath, int Additions, int Deletions, string? Patch, string? BlobSha = null);
 public sealed record DirectGitHubCommitFiles(string CommitSha, IReadOnlyList<DirectGitHubFile> Files, bool IsComplete);
@@ -47,11 +59,7 @@ public sealed class DirectGitHubClient(HttpClient http, IAccessTokenStore tokens
     {
         var canonical=DirectGitHubRepositoryIdentity.Normalize(repository);
         using var document=await GetAsync(RepoPath(canonical),ct).ConfigureAwait(false);
-        var root=document.RootElement;
-        var fullName=RequiredString(root,"full_name");
-        if(!string.Equals(canonical,fullName,StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException("GitHub returned a different repository.");
-        return new(fullName,root.GetProperty("private").GetBoolean(),RequiredString(root,"default_branch"));
+        return ParseRepository(document.RootElement,canonical);
     }
 
     public Task<IReadOnlyList<DirectGitHubRepository>> GetRepositoriesAsync(CancellationToken ct) =>
@@ -104,6 +112,92 @@ public sealed class DirectGitHubClient(HttpClient http, IAccessTokenStore tokens
     {
         try{return await GetRepositoryAsync(repository,ct).ConfigureAwait(false);}
         catch(HttpRequestException error) when(error.StatusCode==HttpStatusCode.NotFound){return null;}
+    }
+
+    /// <summary>
+    /// Probe Metadata, Contents/list-branches and the exact selected (or default) branch.
+    /// A GitHub 404 deliberately does not assert that a private repository or branch is absent.
+    /// Public read success does not imply write access. All requests use this connection only.
+    /// </summary>
+    public async Task<DirectGitHubAccessDiagnostic> DiagnoseRepositoryAccessAsync(string repository,string? branch,CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var canonical=DirectGitHubRepositoryIdentity.Normalize(repository);
+        var selected=string.IsNullOrWhiteSpace(branch)?null:ValidateDiagnosticBranch(branch);
+        var stage=DirectGitHubAccessStage.Repository;
+        DirectGitHubRepository? metadata=null;
+        HttpStatusCode? httpStatus=null;
+        bool rateLimited=false;
+        void Observe(HttpResponseMessage response)
+        {
+            httpStatus=response.StatusCode;
+            rateLimited=response.StatusCode==HttpStatusCode.TooManyRequests||
+                response.StatusCode==HttpStatusCode.Forbidden&&(
+                    response.Headers.TryGetValues("X-RateLimit-Remaining",out var remaining)&&remaining.Any(value=>value.Trim()=="0")||
+                    response.Headers.TryGetValues("Retry-After",out var retry)&&retry.Any(value=>!string.IsNullOrWhiteSpace(value)));
+        }
+        void Next(DirectGitHubAccessStage next){stage=next;httpStatus=null;rateLimited=false;}
+        DirectGitHubAccessDiagnostic Result(DirectGitHubAccessStatus status,DirectGitHubBranch? verified=null)=>
+            new(stage,status,metadata,verified,httpStatus);
+        try
+        {
+            using(var document=await GetAsync(RepoPath(canonical),ct,Observe).ConfigureAwait(false))
+                metadata=ParseRepository(document.RootElement,canonical);
+            Next(DirectGitHubAccessStage.BranchCatalog);
+            using(var list=await GetAsync(RepoPath(metadata.FullName)+"/branches?per_page=1",ct,Observe).ConfigureAwait(false))
+            {
+                var count=list.RootElement.GetArrayLength();
+                if(count==0)return Result(DirectGitHubAccessStatus.NoBranches);
+                if(count!=1)return Result(DirectGitHubAccessStatus.InvalidResponse);
+                _=ParseDiagnosticBranch(list.RootElement[0]);
+            }
+            Next(DirectGitHubAccessStage.Branch);
+            var expected=selected??ValidateDiagnosticBranch(metadata.DefaultBranch);
+            using var exact=await GetAsync(RepoPath(metadata.FullName)+"/branches/"+Uri.EscapeDataString(expected),ct,Observe).ConfigureAwait(false);
+            var actual=ParseDiagnosticBranch(exact.RootElement);
+            return string.Equals(expected,actual.Name,StringComparison.Ordinal)
+                ?Result(DirectGitHubAccessStatus.Success,actual):Result(DirectGitHubAccessStatus.InvalidResponse);
+        }
+        catch(DirectGitHubAuthenticationException){return Result(DirectGitHubAccessStatus.AuthenticationRequired);}
+        catch(HttpRequestException error)
+        {
+            // HTTP status and limited structured headers are sufficient. Never surface server
+            // bodies or exception messages (which could contain private request information).
+            httpStatus=error.StatusCode??httpStatus;
+            if(rateLimited||httpStatus==HttpStatusCode.TooManyRequests)return Result(DirectGitHubAccessStatus.RateLimited);
+            if(httpStatus==HttpStatusCode.Unauthorized)return Result(DirectGitHubAccessStatus.AuthenticationRequired);
+            if(httpStatus==HttpStatusCode.Forbidden)return Result(DirectGitHubAccessStatus.Forbidden);
+            if(httpStatus==HttpStatusCode.NotFound)return Result(stage==DirectGitHubAccessStage.Branch
+                ?DirectGitHubAccessStatus.BranchNotFoundOrInaccessible:DirectGitHubAccessStatus.NotFoundOrInaccessible);
+            return Result(error.StatusCode is null?DirectGitHubAccessStatus.NetworkError:DirectGitHubAccessStatus.UnexpectedHttpStatus);
+        }
+        catch(OperationCanceledException) when(!ct.IsCancellationRequested){return Result(DirectGitHubAccessStatus.NetworkError);}
+        catch(IOException){return Result(DirectGitHubAccessStatus.NetworkError);}
+        catch(Exception error) when(error is JsonException or InvalidOperationException or KeyNotFoundException or ArgumentException or FormatException or OverflowException)
+        {return Result(DirectGitHubAccessStatus.InvalidResponse);}
+    }
+
+    private static DirectGitHubRepository ParseRepository(JsonElement root,string canonical)
+    {
+        var fullName=RequiredString(root,"full_name");
+        if(!string.Equals(canonical,fullName,StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("GitHub returned a different repository.");
+        return new(fullName,root.GetProperty("private").GetBoolean(),RequiredString(root,"default_branch"));
+    }
+
+    private static DirectGitHubBranch ParseDiagnosticBranch(JsonElement item) =>
+        new(ValidateDiagnosticBranch(RequiredString(item,"name")),RequireSha(RequiredString(item.GetProperty("commit"),"sha")));
+
+    private static string ValidateDiagnosticBranch(string branch)
+    {
+        // Git ref names may contain slashes, % and #; encode a validated complete name as a
+        // single URI path segment. Reject traversal/dot segments before constructing the URL.
+        if(branch.Length is <1 or >256||branch=="@"||branch.StartsWith('-')||branch.EndsWith('.')||
+            branch.Contains("..",StringComparison.Ordinal)||branch.Contains("@{",StringComparison.Ordinal)||
+            branch.Any(c=>char.IsWhiteSpace(c)||char.IsControl(c)||"~^:?*[\\".Contains(c))||
+            branch.Split('/').Any(part=>part.Length==0||part.StartsWith('.')||part.EndsWith(".lock",StringComparison.Ordinal)))
+            throw new ArgumentException("Expected a valid Git branch name.","branch");
+        return branch;
     }
 
     public Task<IReadOnlyList<DirectGitHubBranch>> GetBranchesAsync(string repository, CancellationToken ct) =>
@@ -254,6 +348,7 @@ public sealed class DirectGitHubClient(HttpClient http, IAccessTokenStore tokens
         request.Headers.Add("X-GitHub-Api-Version", "2022-11-28");
 
         using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+        inspectHeaders?.Invoke(response);
         if (response.StatusCode == HttpStatusCode.Unauthorized)
         {
             await tokens.ClearAsync(ct).ConfigureAwait(false);
@@ -261,7 +356,6 @@ public sealed class DirectGitHubClient(HttpClient http, IAccessTokenStore tokens
         }
         // Do not mistake rate limiting or repository-level authorization for expired credentials.
         response.EnsureSuccessStatusCode();
-        inspectHeaders?.Invoke(response);
         await using var stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
         return await JsonDocument.ParseAsync(stream, cancellationToken: ct).ConfigureAwait(false);
     }
