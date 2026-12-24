@@ -40,6 +40,12 @@ Android now targets independent GitHub → FTP/FTPS deployment, even when the de
 - Added immutable ancestor→HEAD range, complete-tree checks, Git blob SHA/size verification, private staging before first upload, explicit mapped selection/overwrite confirmation, per-item results and direct history baseline only after complete range success. Limits: 20 MiB/blob, 150 MiB/batch, 500 uploads/2000 preview rows; no remote deletes, symlinks/submodules/executable mode or LFS publishing. Android device and real host acceptance pending. No automatic deletes or premature advancement of the successful baseline.
 - Existing experimental Mobile Companion remains separate and unchanged in its underlying authorization contracts.
 
+### Encrypted project vault sync (owner decision 2026-12-24)
+
+- Optional RaayaHub sign-in on Windows and Android; end-to-end encrypted vault, no server-side access to project passwords or tokens.
+- Client-only unlock and offline recovery, independent account authentication, device revocation, conflict-safe encrypted snapshots and explicit credential migration.
+- Proposed only; no credential transfer or server API has been enabled. See [encrypted vault sync design](superpowers/specs/2026-12-24-encrypted-project-vault-sync-fa.md). The existing Project Workspace remains unchanged.
+
 ---
 
 ## Current acceptance recovery — 2026-12-01
