@@ -107,7 +107,7 @@ public sealed class DeploymentWorkspaceViewModel
             { errors.Add($"{Path.GetRelativePath(root, item.LocalPath)}: {ex.Message}"); }
         }
         if (errors.Count != 0)
-            throw new InvalidOperationException("Selected paths cannot be mapped. Cancel and deselect these files or update Targets & mappings.\n" + string.Join("\n", errors));
+            throw new InvalidOperationException("Selected paths cannot be mapped. Cancel and deselect these files or update the project folder mappings.\n" + string.Join("\n", errors));
         direct.RefreshDryRunPreview(root);
         if (!direct.CanDeploy || direct.PreviewReview?.Operations.Any(operation => operation.Kind == DeploymentOperationKind.Delete) != false)
             throw new InvalidOperationException("This upload selection is incomplete or stale.");
@@ -160,7 +160,7 @@ public sealed class DeploymentWorkspaceViewModel
             { errors.Add($"{Path.GetRelativePath(context.RootPath, Path.GetFullPath(item.LocalPath, context.RootPath))}: {ex.Message}"); }
         }
         if (errors.Count != 0)
-            throw new InvalidOperationException("Selected paths cannot be mapped. Cancel and deselect these rows or update Targets & mappings, then try again.\n" + string.Join("\n", errors));
+            throw new InvalidOperationException("Selected paths cannot be mapped. Cancel and deselect these rows or update the project folder mappings, then try again.\n" + string.Join("\n", errors));
         var direct = new DeploymentWorkspaceViewModel(new DeploymentQueueViewModel(), Servers.ForReview(target),
             _dryRun, _planner, _executor, _historyStore, _git);
         direct.ConfigureProjectExclusions(_projectExclusions);

@@ -64,3 +64,6 @@ runpy.run_path(str(root/"scripts/verify-pull-merge.py"))
 runpy.run_path(str(root/"scripts/verify-project-identity-refresh.py"))
 
 runpy.run_path(str(root/"scripts/verify-offline-code-editor.py"))
+
+runpy.run_path(str(root/"scripts/verify-saved-command-scope.py"))
+runpy.run_path(str(root/"scripts/verify-android-project-targets.py"))

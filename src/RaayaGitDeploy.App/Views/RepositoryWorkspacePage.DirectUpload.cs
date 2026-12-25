@@ -159,7 +159,7 @@ public sealed partial class RepositoryWorkspacePage
             var selection = await readSelection();
             await LoadProjectExclusionsAsync(selection.Context.RootPath);
             await _deployment.LoadServersAsync(CancellationToken.None);
-            if (_deployment.Servers.Profiles.Count == 0) throw new InvalidOperationException("Add a deployment target in Targets & mappings first.");
+            if (_deployment.Servers.Profiles.Count == 0) throw new InvalidOperationException("Bind a deployment destination in Project settings first.");
             // The project workspace uses its explicitly saved destination, never an inherited server.
             var quick = ViewModel.SelectedSection == WorkspaceSection.Commits && queueSelection is null && projectFiles is null;
             var bound = quick ? QuickTarget() ?? throw new InvalidOperationException("Bind a current target in Project settings first.") : null;

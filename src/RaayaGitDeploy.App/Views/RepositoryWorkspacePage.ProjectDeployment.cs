@@ -16,7 +16,7 @@ public sealed partial class RepositoryWorkspacePage
         _projectInitializing = ViewModel.RepositoryPath is not null;
         ResetProjectHeaderIcon();
         ResetTestConsoleForProject();
-        _deployment.Servers.SelectedProfile = null; // never inherit another project's server
+        _deployment.Servers.ConfigureProjectDestination(_ => null); // never inherit another project's destination
         ResetTransferMonitor();
         DeployInputPath.Text = "";
         DeployResultText.Text = "";

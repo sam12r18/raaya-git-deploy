@@ -187,8 +187,11 @@ public sealed class FtpRemoteTransport : IRemoteTransport, IRemoteBlobReader
     {
         var current = (await _profileStore!.LoadAsync(cancellationToken).ConfigureAwait(false))
             .FirstOrDefault(profile => profile.Id == expected.Id);
-        if (current is null || current.KeyReference != expected.KeyReference ||
-            ServerTargetIdentity.Fingerprint(current) != ServerTargetIdentity.Fingerprint(expected))
+        if (current is null || current.UsesProjectDestination || current.KeyReference != expected.KeyReference ||
+            current.AuthenticationMode != expected.AuthenticationMode ||
+            (expected.UsesProjectDestination
+                ? !ServerProfilePolicy.HasSameConnection(current,expected.Host,expected.Port,expected.Username,expected.Transport)
+                : ServerTargetIdentity.Fingerprint(current) != ServerTargetIdentity.Fingerprint(expected)))
             throw new InvalidOperationException("The saved FTPS target changed or is no longer available. Save the target and run Dry Run again.");
         return current;
     }

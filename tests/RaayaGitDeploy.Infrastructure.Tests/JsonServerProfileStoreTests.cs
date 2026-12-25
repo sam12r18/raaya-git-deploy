@@ -9,6 +9,17 @@ public sealed class JsonServerProfileStoreTests : IDisposable
     private readonly string _root = Path.Combine(Path.GetTempPath(), "raaya-git-deploy-tests", Guid.NewGuid().ToString("N"));
 
     [Fact]
+    public async Task Derived_project_target_cannot_overwrite_raw_connection()
+    {
+        var ct=TestContext.Current.CancellationToken;
+        var store=new JsonServerProfileStore(Path.Combine(_root,"servers.json"));
+        var raw=ServerProfilePolicy.Create("shared","Shared","example.test",22,"user","/legacy","key",ServerTransportKind.Sftp);
+        await store.UpsertAsync(raw,ct);
+        await Assert.ThrowsAsync<InvalidDataException>(()=>store.UpsertAsync(raw with {RemoteRoot="/project",UsesProjectDestination=true},ct));
+        Assert.Equal(raw,Assert.Single(await store.LoadAsync(ct)));
+    }
+
+    [Fact]
     public async Task UpsertLoadDelete_PersistsNonSecretServerConfiguration()
     {
         Directory.CreateDirectory(_root);

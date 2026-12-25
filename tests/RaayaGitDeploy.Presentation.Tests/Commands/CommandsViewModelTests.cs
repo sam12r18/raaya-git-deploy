@@ -73,6 +73,68 @@ public sealed class CommandsViewModelTests
         Assert.Equal(@"C:\repo", Assert.Single(executor.Executions).WorkingDirectory);
     }
 
+    [Fact]
+    public async Task ProjectCommandsAreIsolatedAndLegacyGlobalCommandsRemainAvailable()
+    {
+        var a = Path.Combine(Path.GetTempPath(), "project-a");
+        var b = Path.Combine(Path.GetTempPath(), "project-b");
+        var global = new SavedCommand("global", "Global", "git status", null);
+        var first = new SavedCommand("a", "Project A", "dotnet test", null, a);
+        var second = new SavedCommand("b", "Project B", "npm test", null, b);
+        var store = new FakeSavedCommandStore(global, first, second);
+        var executor = new FakeCommandExecutionService();
+        var sut = new CommandsViewModel(store, executor);
+        var ct=TestContext.Current.CancellationToken;
+
+        await sut.LoadAsync(ct);
+        Assert.Equal(global, Assert.Single(sut.Commands));
+        sut.SetRepository(a);
+        await sut.LoadAsync(ct);
+        Assert.Equal(new[]{first,global},sut.Commands);
+        sut.SetRepository(b);
+        Assert.Empty(sut.Commands);
+        await sut.LoadAsync(ct);
+        Assert.Equal(new[]{second,global},sut.Commands);
+        sut.SelectedCommand=first;
+        await Assert.ThrowsAsync<InvalidOperationException>(()=>sut.RunSelectedAsync(ct));
+        await Assert.ThrowsAsync<InvalidOperationException>(()=>sut.DeleteSelectedAsync(ct));
+        await Assert.ThrowsAsync<InvalidOperationException>(()=>sut.SaveAsync(first with {ProjectRepositoryPath=null},ct));
+        Assert.Empty(executor.Executions);
+        var added=new SavedCommand("new-b","New","git status",null,b);
+        await sut.SaveAsync(added,ct);
+        Assert.Contains(added,sut.Commands);
+        sut.SetRepository(a);
+        await sut.LoadAsync(ct);
+        Assert.DoesNotContain(added,sut.Commands);
+        Assert.Contains(global,sut.Commands);
+        Assert.Contains(first,sut.Commands);
+    }
+
+    [Fact]
+    public async Task LateCommandLoadCannotRestorePreviousProjectCommands()
+    {
+        var a = Path.Combine(Path.GetTempPath(), "project-a");
+        var b = Path.Combine(Path.GetTempPath(), "project-b");
+        var command=new SavedCommand("a","A","git status",null,a);
+        var store=new DelayedCommandStore();
+        var sut=new CommandsViewModel(store,new FakeCommandExecutionService());
+        sut.SetRepository(a);
+        var pending=sut.LoadAsync(CancellationToken.None);
+        sut.SetRepository(b);
+        store.Pending.SetResult(new[]{command});
+        await pending;
+        Assert.Empty(sut.Commands);
+    }
+
+    private sealed class DelayedCommandStore : ISavedCommandStore
+    {
+        public TaskCompletionSource<IReadOnlyList<SavedCommand>> Pending {get;}=new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public string StoragePath=>"memory://delayed";
+        public Task<IReadOnlyList<SavedCommand>> LoadAsync(CancellationToken ct)=>Pending.Task;
+        public Task UpsertAsync(SavedCommand command,CancellationToken ct)=>throw new NotSupportedException();
+        public Task DeleteAsync(string id,CancellationToken ct)=>throw new NotSupportedException();
+    }
+
     private sealed class FakeSavedCommandStore(params SavedCommand[] commands) : ISavedCommandStore
     {
         private readonly List<SavedCommand> _commands = [.. commands];

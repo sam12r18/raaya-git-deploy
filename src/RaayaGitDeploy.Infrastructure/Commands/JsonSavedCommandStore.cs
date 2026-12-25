@@ -116,5 +116,7 @@ public sealed class JsonSavedCommandStore : ISavedCommandStore
         ArgumentException.ThrowIfNullOrWhiteSpace(command.Id);
         ArgumentException.ThrowIfNullOrWhiteSpace(command.Name);
         ArgumentException.ThrowIfNullOrWhiteSpace(command.CommandText);
+        if(command.ProjectRepositoryPath is not null && !SavedCommand.SameProject(command.ProjectRepositoryPath, command.ProjectRepositoryPath))
+            throw new InvalidOperationException("Project command must have a valid absolute repository path.");
     }
 }

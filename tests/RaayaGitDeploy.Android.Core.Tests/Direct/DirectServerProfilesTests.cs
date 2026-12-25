@@ -75,14 +75,29 @@ public sealed class DirectServerProfilesTests
     }
 
     [Fact]
-    public async Task Test_only_reads_the_saved_root()
+    public async Task Test_connection_reads_account_root_not_legacy_project_destination()
     {
         var transport = new RecordingTransport();
         var coordinator = new DirectServerProfiles(new MemoryProfiles(), new MemorySecrets(), transport);
         var saved = await coordinator.SaveAsync(Draft() with { RemoteRoot = "/public_html", Mappings = "public => /public_html" }, "secret", false, CancellationToken.None);
         Assert.Equal(1, await coordinator.TestAsync(saved.Id, CancellationToken.None));
-        Assert.Equal("/public_html", transport.Listed);
+        Assert.Equal("/", transport.Listed);
+        Assert.True(transport.Profile!.UsesProjectDestination);
         Assert.Equal(saved.KeyReference, transport.Profile!.KeyReference);
+    }
+
+    [Fact]
+    public async Task ConnectionEditorCannotOverwriteLegacyPathsAndNewHostsHaveNoProjectMapping()
+    {
+        var profiles=new MemoryProfiles();var secrets=new MemorySecrets();
+        var service=new DirectServerProfiles(profiles,secrets,new RecordingTransport());
+        var legacy=await service.SaveAsync(Draft(),"secret",false,CancellationToken.None);
+        var edited=await service.SaveConnectionAsync(Draft(legacy.Id) with{RemoteRoot="/other",Mappings=". => /other"},"",false,CancellationToken.None);
+        Assert.Equal(legacy.RemoteRoot,edited.RemoteRoot);
+        Assert.Equal(legacy.PathMappings,edited.PathMappings);
+        Assert.Equal(legacy.KeyReference,edited.KeyReference);
+        var created=await service.SaveConnectionAsync(Draft() with{RemoteRoot="/other",Mappings=". => /other"},"new",false,CancellationToken.None);
+        Assert.Equal("/",created.RemoteRoot);Assert.Null(created.PathMappings);
     }
 
     private sealed class MemoryProfiles : IServerProfileStore

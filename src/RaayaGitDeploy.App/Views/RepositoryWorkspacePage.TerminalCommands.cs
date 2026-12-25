@@ -12,6 +12,7 @@ public sealed partial class RepositoryWorkspacePage
     private bool _shortcutMenuArmed;
     private bool _shortcutExecuting;
     private bool _shortcutListLoading;
+    private bool _shortcutReloadPending;
     private int _shortcutMenuGeneration;
     private TerminalTab? _shortcutArmedTab;
 
@@ -50,12 +51,13 @@ public sealed partial class RepositoryWorkspacePage
 
     private async Task LoadTerminalShortcutListAsync()
     {
-        if (_shortcutListLoading) return;
+        if (_shortcutListLoading){_shortcutReloadPending=true;return;}
         _shortcutListLoading = true;
         _shortcutListBinding = true;
         _shortcutMenuArmed = false;
         try
         {
+            _commands.SetRepository(ViewModel.RepositoryPath);
             await _commands.LoadAsync(CancellationToken.None);
             TerminalSavedCommandsPicker.ItemsSource = _commands.Commands.ToArray();
             TerminalSavedCommandsPicker.SelectedIndex = -1;
@@ -66,6 +68,20 @@ public sealed partial class RepositoryWorkspacePage
             _shortcutListBinding = _shortcutListLoading = false;
             RefreshTerminalShortcutAvailability(TerminalTabs.Selected);
         }
+        if(_shortcutReloadPending){_shortcutReloadPending=false;await LoadTerminalShortcutListAsync();}
+    }
+
+    private void InvalidateTerminalShortcutList()
+    {
+        var previousBinding=_shortcutListBinding;
+        _shortcutListBinding=true;
+        _shortcutMenuGeneration++;
+        _shortcutArmedTab=null;
+        _shortcutMenuArmed=false;
+        try{TerminalSavedCommandsPicker.ItemsSource=Array.Empty<SavedCommand>();TerminalSavedCommandsPicker.SelectedIndex=-1;}
+        finally{_shortcutListBinding=previousBinding;}
+        if(_shortcutListLoading)_shortcutReloadPending=true;
+        RefreshTerminalShortcutAvailability(TerminalTabs.Selected);
     }
 
     private void RefreshTerminalShortcutAvailability(TerminalTab? tab)
@@ -124,7 +140,8 @@ public sealed partial class RepositoryWorkspacePage
             ShowError("Select and save a command before running it.");
             return;
         }
-        if (!string.Equals(CommandName.Text.Trim(), selected.Name, StringComparison.Ordinal) ||
+        if ((CommandGlobal.IsChecked == true) != (selected.ProjectRepositoryPath is null) ||
+            !string.Equals(CommandName.Text.Trim(), selected.Name, StringComparison.Ordinal) ||
             !string.Equals(CommandText.Text.Trim(), selected.CommandText, StringComparison.Ordinal) ||
             !string.Equals(CommandWorkingDirectory.Text.Trim(), selected.WorkingDirectoryOverride ?? string.Empty, StringComparison.Ordinal))
         {
@@ -149,6 +166,11 @@ public sealed partial class RepositoryWorkspacePage
             ShowError(blockReason ?? "No live PowerShell tab.");
             return;
         }
+        if (!selected.IsAvailableForProject(ViewModel.RepositoryPath)||!_commands.Commands.Contains(selected))
+        {
+            ShowError("This saved command is not available for the current project.");
+            return;
+        }
         if (!CommandMatchesTerminal(selected, tab))
         {
             ShowError("Only single-line commands are supported; the current shell directory must match the command's required directory. Open the correct directory or edit the command.");
@@ -162,7 +184,7 @@ public sealed partial class RepositoryWorkspacePage
         }
         try
         {
-            if (TerminalShortcutBlockReason(tab) is not null || !CommandMatchesTerminal(selected, tab))
+            if (TerminalShortcutBlockReason(tab) is not null || !selected.IsAvailableForProject(ViewModel.RepositoryPath)||!_commands.Commands.Contains(selected)||!CommandMatchesTerminal(selected, tab))
             {
                 ShowError("The shell changed. Nothing was sent.");
                 return;

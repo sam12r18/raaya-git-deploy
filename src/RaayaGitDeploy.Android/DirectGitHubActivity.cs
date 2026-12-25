@@ -270,13 +270,8 @@ public sealed class DirectGitHubActivity : Activity
 
     private void StartDeployment(DirectGitHubCommit baseline)
     {
-        if (_repository is null || _branch is null) return;
-        var intent = new global::Android.Content.Intent(this, typeof(DirectDeploymentActivity));
-        intent.PutExtra("repository", _repository.FullName);
-        intent.PutExtra("branch", _branch.Name);
-        intent.PutExtra("base", baseline.Sha);
-        intent.PutExtra("head", _branch.HeadSha);
-        StartActivity(intent);
+        // A raw server selection has no project-specific destination. Use the saved project workflow.
+        StartActivity(new global::Android.Content.Intent(this,typeof(DirectProjectsActivity)));
     }
 
     private void Render()

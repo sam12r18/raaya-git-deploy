@@ -32,6 +32,7 @@ public sealed class DirectDeploymentService(IDirectGitSource git, IServerProfile
         string profileId, CancellationToken ct)
     {
         _current = null;
+        if(profiles is DirectProjectTargetStore scope)scope.RequireScope(repository,branch,headSha,projectId);
         var profile = await ProfileAsync(profileId, ct).ConfigureAwait(false);
         await RequireHeadAsync(repository, branch, headSha, ct).ConfigureAwait(false);
         if (!await git.IsAncestorAsync(repository, baseSha, headSha, ct).ConfigureAwait(false))
@@ -61,7 +62,7 @@ public sealed class DirectDeploymentService(IDirectGitSource git, IServerProfile
 
         var fingerprint = ServerTargetIdentity.Fingerprint(profile);
         var baseline = (await history.LoadAsync(ct).ConfigureAwait(false)).FirstOrDefault(run => run.BaselineAdvanced && run.Succeeded
-            && run.ServerProfileId == profile.Id && run.ServerTargetFingerprint == fingerprint
+            && run.ProjectId == projectId && run.ServerProfileId == profile.Id && run.ServerTargetFingerprint == fingerprint
             && run.RepositoryPath == "github:" + repository && run.Branch == branch && run.ToHead is not null);
         var baselineEligible = baseline?.ToHead is null || string.Equals(baseline.ToHead, baseSha, StringComparison.OrdinalIgnoreCase);
         return _current = new(repository, branch, baseSha, headSha, profile.Id,
@@ -80,6 +81,7 @@ public sealed class DirectDeploymentService(IDirectGitSource git, IServerProfile
     private async Task<DirectDeploymentPreview> BuildCommitPreviewAsync(string repository,string branch,string pulledHead,
         IReadOnlyList<string> selectedCommits,string profileId,bool requireCurrentHead,CancellationToken ct)
     {
+        if(profiles is DirectProjectTargetStore scope)scope.RequireScope(repository,branch,pulledHead,projectId);
         if (git is not IDirectCommitSource commitSource)
             throw new InvalidOperationException("Commit metadata is unavailable.");
         var selected = selectedCommits.ToHashSet(StringComparer.OrdinalIgnoreCase);

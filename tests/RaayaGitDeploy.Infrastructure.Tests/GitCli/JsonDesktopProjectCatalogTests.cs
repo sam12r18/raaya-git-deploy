@@ -6,6 +6,45 @@ namespace RaayaGitDeploy.Infrastructure.Tests.GitCli;
 public sealed class JsonDesktopProjectCatalogTests
 {
     [Fact]
+    public async Task Shared_connection_keeps_project_folders_and_legacy_fingerprint_isolated()
+    {
+        var ct=TestContext.Current.CancellationToken;
+        var folder=Path.Combine(Path.GetTempPath(),Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        try
+        {
+            var file=Path.Combine(folder,"projects.json");
+            var connection=ServerProfilePolicy.Create("shared","Shared","ftp.example.test",21,"account","/legacy","credential:shared",ServerTransportKind.Ftps);
+            var first=Path.Combine(folder,"a");var second=Path.Combine(folder,"b");
+            var legacy=new DesktopProjectEntry(first,connection.Id,ServerTargetIdentity.Fingerprint(connection));
+            await File.WriteAllTextAsync(file,System.Text.Json.JsonSerializer.Serialize(new[]{legacy,new DesktopProjectEntry(second)},new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web)),ct);
+            var catalog=new JsonDesktopProjectCatalog(file);
+            await catalog.CaptureLegacyDestinationAsync(first,[connection],ct);
+            var migrated=(await catalog.LoadAsync(ct)).Single(x=>x.RepositoryPath==first);
+            Assert.Equal("/legacy",migrated.ProjectRemoteRoot);
+            Assert.Equal(legacy.TargetFingerprint,migrated.TargetFingerprint);
+            var a=DesktopProjectEntry.WithProjectDestination(connection,"/a",[new("public","/a/site")]);
+            var b=DesktopProjectEntry.WithProjectDestination(connection,"/b",[new("public","/b/site")]);
+            await catalog.SaveProjectSettingsAsync(first,a,false,[],null,ct);
+            await catalog.SaveProjectSettingsAsync(second,b,false,[],null,ct);
+            var reloaded=await new JsonDesktopProjectCatalog(file).LoadAsync(ct);
+            var changedRaw=connection with {RemoteRoot="/raw-changed"};
+            var effectiveA=reloaded.Single(x=>x.RepositoryPath==first).ResolveTarget([changedRaw])!;
+            var effectiveB=reloaded.Single(x=>x.RepositoryPath==second).ResolveTarget([changedRaw])!;
+            Assert.True(effectiveA.UsesProjectDestination);
+            Assert.Equal(effectiveA.Id,effectiveB.Id);
+            Assert.Equal(connection.KeyReference,effectiveA.KeyReference);
+            Assert.Equal("/a/site/index.php",DeploymentPathMappings.Resolve(effectiveA.PathMappings!,"public/index.php"));
+            Assert.Equal("/b/site/index.php",DeploymentPathMappings.Resolve(effectiveB.PathMappings!,"public/index.php"));
+            Assert.NotEqual(ServerTargetIdentity.Fingerprint(effectiveA),ServerTargetIdentity.Fingerprint(effectiveB));
+            Assert.Null(reloaded[0].ResolveTarget([changedRaw with {Host="other.example.test"}]));
+            Assert.Null(legacy.ResolveTarget([changedRaw]));
+            Assert.DoesNotContain("credential:shared",await File.ReadAllTextAsync(file,ct));
+        }
+        finally {Directory.Delete(folder,true);}
+    }
+
+    [Fact]
     public async Task IconSettingsPersistPerProjectWithoutRequiringHostAndPreserveTarget()
     {
         var directory = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
@@ -105,7 +144,7 @@ public sealed class JsonDesktopProjectCatalogTests
             Assert.Equal("prod",saved.TargetId);
             Assert.False(saved.PreviewBeforeUpload);
             Assert.Equal("main • 3 incoming / 2 ahead",saved.GitSummary);
-            Assert.Same(target,saved.ResolveTarget([target]));
+            Assert.Equal(ServerTargetIdentity.Fingerprint(target),ServerTargetIdentity.Fingerprint(saved.ResolveTarget([target])!));
             Assert.Null(saved.ResolveTarget([target with{Host="changed.example.test"}]));
             Assert.Null(records.Single(p=>p.RepositoryPath==second).ResolveTarget([target]));
             Assert.DoesNotContain("private-reference",await File.ReadAllTextAsync(file,ct));

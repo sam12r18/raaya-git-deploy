@@ -6,6 +6,33 @@ namespace RaayaGitDeploy.Presentation.Tests.Deployment;
 public sealed class ServersViewModelTests
 {
     [Fact]
+    public async Task Project_scope_keeps_raw_connection_and_effective_destination_separate()
+    {
+        var raw=Profile("shared","Shared");
+        var store=new FakeStore(raw);
+        var sut=new ServersViewModel(store,new FakeTransport());
+        sut.ConfigureProjectDestination(connections=>connections.SingleOrDefault() is {} c ? c with {RemoteRoot="/a",UsesProjectDestination=true}:null);
+        await sut.LoadAsync(CancellationToken.None);
+        var a=Assert.Single(sut.Profiles);
+        Assert.Equal("/a",a.RemoteRoot);
+        Assert.Same(raw,Assert.Single(sut.Connections));
+        sut.SelectedConnection=raw;
+        Assert.Same(a,sut.SelectedProfile);
+        await sut.LoadAsync(CancellationToken.None);
+        Assert.Same(a,sut.SelectedProfile);
+        sut.ConfigureProjectDestination(connections=>connections.SingleOrDefault() is {} c ? c with {RemoteRoot="/b",UsesProjectDestination=true}:null);
+        var b=Assert.Single(sut.Profiles);
+        Assert.Equal("/b",b.RemoteRoot);
+        Assert.NotEqual(ServerTargetIdentity.Fingerprint(a),ServerTargetIdentity.Fingerprint(b));
+        Assert.DoesNotContain(a,sut.Profiles);
+        Assert.Throws<InvalidOperationException>(()=>{_ = sut.SaveAsync(b,CancellationToken.None);});
+        sut.ConfigureProjectDestination(_=>null);
+        Assert.Empty(sut.Profiles);
+        Assert.Null(sut.SelectedProfile);
+        Assert.Single(sut.Connections);
+    }
+
+    [Fact]
     public async Task Load_selects_first_profile_without_testing_connection()
     {
         var profile = Profile("primary", "Primary");

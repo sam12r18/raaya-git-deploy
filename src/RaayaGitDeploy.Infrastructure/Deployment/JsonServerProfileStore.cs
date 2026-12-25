@@ -73,6 +73,7 @@ public sealed class JsonServerProfileStore : IServerProfileStore
 
     private static void Validate(ServerProfile profile)
     {
+        if(profile.UsesProjectDestination) throw new InvalidDataException("A derived project destination cannot be saved as a connection.");
         ArgumentException.ThrowIfNullOrWhiteSpace(profile.Id);
         ArgumentException.ThrowIfNullOrWhiteSpace(profile.DisplayName);
         ArgumentException.ThrowIfNullOrWhiteSpace(profile.Host);

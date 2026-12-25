@@ -7,7 +7,7 @@ namespace RaayaGitDeploy.Android.Core.Direct;
 
 /// <summary>Non-secret project metadata; per-project access credentials live in platform keystore stores.</summary>
 public sealed record DirectProject(string Id, string Name, string Repository, string Branch, string ProfileId,
-    string GitHubUser, string? FetchedHead = null, string? PulledHead = null, bool PreviewBeforeUpload = false, int? FetchedAheadCount = null, IReadOnlyList<DirectPublicationEvidence>? Publications = null, IReadOnlyList<string>? ExcludedPaths = null, long? GitHubAccountId = null)
+    string GitHubUser, string? FetchedHead = null, string? PulledHead = null, bool PreviewBeforeUpload = false, int? FetchedAheadCount = null, IReadOnlyList<DirectPublicationEvidence>? Publications = null, IReadOnlyList<string>? ExcludedPaths = null, long? GitHubAccountId = null, DirectProjectDestination? Destination = null)
 {
     public static DirectProject Create(string name, string repository, string branch, string profileId, string githubUser) =>
         new DirectProject(Guid.NewGuid().ToString("N"),name.Trim(),repository.Trim(),branch.Trim(),profileId.Trim(),githubUser.Trim()).Validate();
@@ -35,6 +35,16 @@ public sealed record DirectProject(string Id, string Name, string Repository, st
         var previous=ProjectPathExclusions.Normalize(ExcludedPaths);
         return (this with {ExcludedPaths=normalized,Publications=previous.SequenceEqual(normalized,StringComparer.OrdinalIgnoreCase)?Publications:null}).Validate();
     }
+    public DirectProject WithDestination(ServerProfile host,string root,IEnumerable<DeploymentPathMapping>? mappings)
+    {
+        var destination=DirectProjectDestination.Create(host,root,mappings);
+        var matching=Publications?.Where(p=>p.Result.TargetFingerprint==destination.TargetFingerprint).ToArray();
+        return (this with{ProfileId=host.Id,Destination=destination,Publications=matching}).Validate();
+    }
+
+    public ServerProfile? ResolveTarget(IEnumerable<ServerProfile> hosts)=>
+        Destination?.Resolve(hosts.SingleOrDefault(h=>h.Id==ProfileId));
+
     public DirectProject WithPublication(string commit,DirectPublicationResult result)
     {
         ValidateSha(commit);
@@ -61,6 +71,7 @@ public sealed record DirectProject(string Id, string Name, string Repository, st
         if (FetchedHead is not null) ValidateSha(FetchedHead);
         if (PulledHead is not null) ValidateSha(PulledHead);
         _ = ProjectPathExclusions.Normalize(ExcludedPaths);
+        Destination?.Validate();
         return this;
     }
     private static bool ValidText(string? value,int max) => !string.IsNullOrWhiteSpace(value) && value.Length <= max && !value.Any(char.IsControl);

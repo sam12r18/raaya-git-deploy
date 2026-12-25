@@ -7,6 +7,8 @@ public sealed class CommandsViewModel
     private readonly ISavedCommandStore _store;
     private readonly ICommandExecutionService _executor;
     private string? _repositoryPath;
+    private long _projectVersion;
+    public string? RepositoryPath => _repositoryPath;
 
     public CommandsViewModel(ISavedCommandStore store, ICommandExecutionService executor)
     {
@@ -21,14 +23,26 @@ public sealed class CommandsViewModel
 
     public void SetRepository(string? repositoryPath)
     {
-        _repositoryPath = string.IsNullOrWhiteSpace(repositoryPath) ? null : repositoryPath;
+        var next = string.IsNullOrWhiteSpace(repositoryPath) ? null : repositoryPath;
+        if ((_repositoryPath is null && next is null) || SavedCommand.SameProject(_repositoryPath,next)) return;
+        _repositoryPath = next;
+        _projectVersion++;
+        Commands = [];
         SelectedCommand = null;
         ExecutionStatus = null;
     }
 
+    private IReadOnlyList<SavedCommand> Filter(IReadOnlyList<SavedCommand> commands) =>
+        commands.Where(command => command.IsAvailableForProject(_repositoryPath))
+            .OrderBy(command => command.ProjectRepositoryPath is null ? 1 : 0)
+            .ThenBy(command => command.Name, StringComparer.CurrentCultureIgnoreCase).ToArray();
+
     public async Task LoadAsync(CancellationToken cancellationToken)
     {
-        Commands = await _store.LoadAsync(cancellationToken);
+        var version = _projectVersion;
+        var loaded = await _store.LoadAsync(cancellationToken);
+        if(version != _projectVersion)return;
+        Commands = Filter(loaded);
         SelectedCommand = null;
         ExecutionStatus = null;
     }
@@ -36,8 +50,18 @@ public sealed class CommandsViewModel
     public async Task SaveAsync(SavedCommand command, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(command);
+        var version = _projectVersion;
+        if(!command.IsAvailableForProject(_repositoryPath))
+            throw new InvalidOperationException("The selected command belongs to another project.");
+        var loaded = await _store.LoadAsync(cancellationToken);
+        if(version != _projectVersion)throw new InvalidOperationException("Project changed. Review the command again.");
+        var existing = loaded.FirstOrDefault(item=>item.Id==command.Id);
+        if(existing is not null && !existing.IsAvailableForProject(_repositoryPath))
+            throw new InvalidOperationException("Cannot overwrite another project's command.");
         await _store.UpsertAsync(command, cancellationToken);
-        Commands = await _store.LoadAsync(cancellationToken);
+        loaded = await _store.LoadAsync(cancellationToken);
+        if(version != _projectVersion)return;
+        Commands = Filter(loaded);
         SelectedCommand = Commands.FirstOrDefault(item => item.Id == command.Id);
         ExecutionStatus = $"Saved '{command.Name}'.";
     }
@@ -45,8 +69,16 @@ public sealed class CommandsViewModel
     public async Task DeleteSelectedAsync(CancellationToken cancellationToken)
     {
         var selected = SelectedCommand ?? throw new InvalidOperationException("Select a saved command before deleting it.");
+        if(!selected.IsAvailableForProject(_repositoryPath)||!Commands.Contains(selected))
+            throw new InvalidOperationException("Select a command available for this project.");
+        var version = _projectVersion;
+        var loaded = await _store.LoadAsync(cancellationToken);
+        if(version != _projectVersion || !loaded.Contains(selected))
+            throw new InvalidOperationException("Project or saved command changed; refresh and review.");
         await _store.DeleteAsync(selected.Id, cancellationToken);
-        Commands = await _store.LoadAsync(cancellationToken);
+        loaded = await _store.LoadAsync(cancellationToken);
+        if(version != _projectVersion)return;
+        Commands = Filter(loaded);
         SelectedCommand = null;
         ExecutionStatus = $"Deleted '{selected.Name}'.";
     }
@@ -57,6 +89,8 @@ public sealed class CommandsViewModel
             throw new InvalidOperationException("Wait for the current saved command to finish before starting another one.");
 
         var selected = SelectedCommand ?? throw new InvalidOperationException("Select a saved command before running it.");
+        if(!selected.IsAvailableForProject(_repositoryPath)||!Commands.Contains(selected))
+            throw new InvalidOperationException("Select a command available for this project.");
         var workingDirectory = string.IsNullOrWhiteSpace(selected.WorkingDirectoryOverride)
             ? _repositoryPath
             : selected.WorkingDirectoryOverride;

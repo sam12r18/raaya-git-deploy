@@ -11,6 +11,24 @@ public sealed class FtpsAutomaticPinTransportTests
     private static readonly string ReplacementPin = new('B', 64);
 
     [Fact]
+    public async Task Derived_target_pins_connection_without_changing_legacy_root_and_rejects_changed_credentials()
+    {
+        var raw=Profile();
+        var store=new Store(raw);
+        var target=raw with {RemoteRoot="/project",PathMappings=[new(".", "/project/site")],UsesProjectDestination=true};
+        var uploads=0;
+        var transport=new FtpRemoteTransport(p=>new Adapter(p.FtpsCertificateSha256 is null?Rejected(p,FirstPin,true):null,
+            onUpload:()=>uploads++),new Resolver(),store);
+        await transport.UploadAsync(target,"local","/project/site/file",CancellationToken.None);
+        Assert.Equal(1,uploads);
+        Assert.Equal(raw.RemoteRoot,store.Profile.RemoteRoot);
+        Assert.False(store.Profile.UsesProjectDestination);
+        Assert.Equal(FirstPin,store.Profile.FtpsCertificateSha256);
+        await Assert.ThrowsAsync<InvalidOperationException>(()=>transport.UploadAsync(target with {KeyReference="changed"},"local","/project/site/file",CancellationToken.None));
+        Assert.Equal(1,uploads);
+    }
+
+    [Fact]
     public async Task FirstSavedDeploymentPinsOnlyAfterEncryptedLoginAndRootListingAndBeforeMutation()
     {
         var profile = Profile();

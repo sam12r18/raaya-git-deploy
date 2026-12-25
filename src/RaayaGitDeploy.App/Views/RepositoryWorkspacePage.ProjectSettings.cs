@@ -8,6 +8,10 @@ namespace RaayaGitDeploy.App.Views;
 
 public sealed partial class RepositoryWorkspacePage
 {
+    private sealed record ProjectConnectionOption(ServerProfile Profile)
+    {
+        public string Label => $"{Profile.DisplayName} • {Profile.Transport} • {Profile.Host}:{Profile.Port}";
+    }
     private WorkspaceSection _settingsReturnSection;
     private DesktopProjectEntry? _settingsOriginal;
     private ProjectIconEditor? _settingsIcon;
@@ -43,10 +47,12 @@ public sealed partial class RepositoryWorkspacePage
             if (_deployment.Servers.HasError) throw new InvalidOperationException(_deployment.Servers.StatusMessage??"Could not load targets.");
             var entry=(await _projects.LoadAsync(CancellationToken.None)).SingleOrDefault(p=>SameSettingsRoot(p.RepositoryPath,root));
             if (entry is null || !SameSettingsRoot(ViewModel.RepositoryPath,root)) throw new InvalidOperationException("The selected project is no longer available.");
-            var choices=_deployment.Servers.Profiles.Select(p=>new UploadTargetOption(p)).ToArray();
+            var choices=_deployment.Servers.Connections.Select(p=>new ProjectConnectionOption(p)).ToArray();
             ProjectSettingsTarget.ItemsSource=choices;
-            var target=entry.ResolveTarget(_deployment.Servers.Profiles);
-            ProjectSettingsTarget.SelectedItem=choices.FirstOrDefault(x=>ReferenceEquals(x.Profile,target));
+            var target=entry.ResolveTarget(_deployment.Servers.Connections);
+            ProjectSettingsTarget.SelectedItem=target is null ? null : choices.FirstOrDefault(x=>x.Profile.Id==target.Id);
+            ProjectSettingsRemoteRoot.Text=entry.ProjectRemoteRoot??target?.RemoteRoot??string.Empty;
+            ProjectSettingsPathMappings.Text=string.Join(Environment.NewLine,(entry.ProjectPathMappings??target?.PathMappings??[]).Select(rule=>$"{rule.LocalPrefix} => {rule.RemoteDirectory}"));
             ProjectSettingsName.Text=entry.Name;
             ProjectSettingsDisplayName.Text=entry.DisplayName??string.Empty;
             ProjectSettingsPreview.IsChecked=entry.PreviewBeforeUpload;
@@ -75,7 +81,7 @@ public sealed partial class RepositoryWorkspacePage
     {
         _settingsBusy=busy;
         ProjectSettingsColumns.IsHitTestVisible=!busy;
-        ProjectSettingsTarget.IsEnabled=ProjectSettingsPreview.IsEnabled=ProjectSettingsExclusions.IsEnabled=
+        ProjectSettingsTarget.IsEnabled=ProjectSettingsRemoteRoot.IsEnabled=ProjectSettingsPathMappings.IsEnabled=ProjectSettingsPreview.IsEnabled=ProjectSettingsExclusions.IsEnabled=
             ProjectSettingsDisplayName.IsEnabled=ProjectSettingsResetName.IsEnabled=!busy&&_settingsOriginal is not null;
         ProjectSettingsIconHost.IsEnabled=ProjectSettingsTestsHost.IsEnabled=!busy&&_settingsOriginal is not null;
         ProjectSettingsManageTargets.IsEnabled=!busy;
@@ -103,9 +109,25 @@ public sealed partial class RepositoryWorkspacePage
     private void ProjectSettingsTarget_SelectionChanged(object sender,SelectionChangedEventArgs e)
     {
         if (!_projectSettingsOpen) return;
+        if(!_settingsPopulating && ProjectSettingsTarget.SelectedItem is ProjectConnectionOption option && option.Profile.Id!=_settingsOriginal?.TargetId)
+        {
+            ProjectSettingsRemoteRoot.Text=string.Empty;
+            ProjectSettingsPathMappings.Text=string.Empty;
+        }
         UpdateSettingsTargetHint();
         MarkSettingsEdited();
     }
+    private void ProjectSettingsDestination_Changed(object sender,TextChangedEventArgs e)
+    {
+        if(ProjectSettingsTargetHint is null || ProjectSettingsRemoteRoot is null || ProjectSettingsPathMappings is null) return;
+        UpdateSettingsTargetHint();
+        MarkSettingsEdited();
+    }
+
+    private ServerProfile ReadProjectDestination(ServerProfile connection) =>
+        DesktopProjectEntry.WithProjectDestination(connection, ProjectSettingsRemoteRoot.Text,
+            DeploymentPathMappings.Parse(ProjectSettingsPathMappings.Text,ProjectSettingsRemoteRoot.Text));
+
     private void ProjectSettingsDisplayName_Changed(object sender,TextChangedEventArgs e)=>MarkSettingsEdited();
     private void ProjectSettingsResetName_Click(object sender,RoutedEventArgs e)
     {
@@ -115,9 +137,21 @@ public sealed partial class RepositoryWorkspacePage
     private void ProjectSettingsExclusions_Changed(object sender,TextChangedEventArgs e)=>MarkSettingsEdited();
     private void UpdateSettingsTargetHint()
     {
-        ProjectSettingsTargetHint.Text=ProjectSettingsTarget.SelectedItem is UploadTargetOption option
-            ? $"Selected: {option.Label}"
-            : "No verified destination selected. Saving other settings will preserve any previous binding; select a saved target to bind one.";
+        if(ProjectSettingsTargetHint is null || ProjectSettingsRemoteRoot is null || ProjectSettingsPathMappings is null) return;
+        if(ProjectSettingsTarget.SelectedItem is not ProjectConnectionOption option)
+        {
+            ProjectSettingsTargetHint.Text=_settingsOriginal?.TargetId is null ?
+                "Choose a saved connection and enter the project's remote root." :
+                "No verified destination. The previous binding is retained but unavailable; choose a connection and explicitly verify its paths to rebind.";
+            return;
+        }
+        try
+        {
+            var target=ReadProjectDestination(option.Profile);
+            ProjectSettingsTargetHint.Text=$"Effective destination: {option.Label} • {target.RemoteRoot} • {target.PathMappings?.Count??0} mapping(s)";
+        }
+        catch(Exception ex) when(ex is ArgumentException or InvalidOperationException)
+        { ProjectSettingsTargetHint.Text="Destination not valid: "+ex.Message; }
     }
 
     private void ProjectSettingsColumns_SizeChanged(object sender,SizeChangedEventArgs e)
@@ -148,9 +182,15 @@ public sealed partial class RepositoryWorkspacePage
             var testRules=testEditor.GetRules();
             var displayName=ProjectSettingsDisplayName.Text;
             _=DesktopProjectEntry.NormalizeDisplayName(displayName);
-            var choice=(ProjectSettingsTarget.SelectedItem as UploadTargetOption)?.Profile;
-            if (choice is not null && !_deployment.Servers.Profiles.Contains(choice))
-                throw new InvalidOperationException("The chosen target changed. Reopen Project settings and choose the intended target.");
+            var connection=(ProjectSettingsTarget.SelectedItem as ProjectConnectionOption)?.Profile;
+            if (connection is not null && !_deployment.Servers.Connections.Contains(connection))
+                throw new InvalidOperationException("The chosen connection changed. Reopen Project settings and choose the intended connection.");
+            if(connection is null && (!string.Equals(ProjectSettingsRemoteRoot.Text.Trim(),original.ProjectRemoteRoot??string.Empty,StringComparison.Ordinal) ||
+                !string.Equals(ProjectSettingsPathMappings.Text.Trim(),string.Join(Environment.NewLine,(original.ProjectPathMappings??[]).Select(rule=>$"{rule.LocalPrefix} => {rule.RemoteDirectory}")).Trim(),StringComparison.Ordinal)))
+                throw new InvalidOperationException("Choose a connection before changing project folders.");
+            var choice=connection is null?null:ReadProjectDestination(connection);
+            if(_deployment.Queue.Items.Count>0 && choice is not null && (choice.Id!=original.TargetId || ServerTargetIdentity.Fingerprint(choice)!=original.TargetFingerprint))
+                throw new InvalidOperationException("Complete or clear the deployment queue before changing its project destination.");
             var rules=ProjectPathExclusions.Normalize(ProjectSettingsExclusions.Text.Split(['\r','\n'],StringSplitOptions.RemoveEmptyEntries).Where(line=>!string.IsNullOrWhiteSpace(line)));
             var preview=ProjectSettingsPreview.IsChecked==true;
             var icon=await iconEditor.SaveAsync();
@@ -168,7 +208,7 @@ public sealed partial class RepositoryWorkspacePage
             _currentProject=saved;
             _deployment.ConfigureProjectExclusions(rules);
             // Preserve a populated advanced queue and its active destination.
-            if (_deployment.Queue.Items.Count==0) _deployment.Servers.SelectedProfile=QuickTarget();
+            ConfigureCurrentProjectDestination();
             await RefreshProjectHeaderIconAsync();
             RefreshDeploymentSurface();
             await RefreshProjectsAsync();

@@ -25,7 +25,8 @@ public sealed class DirectProjectsActivity:Activity
     private bool _accountEditing;
     private long? _editingConnectionId;
     private long? _settingsConnectionId;
-    private string _accountReturnPage="home",_settingsReturnPage="project",_historyReturnPage="home";
+    private string _accountReturnPage="home",_settingsReturnPage="project",_historyReturnPage="home",_hostsReturnPage="home";
+    private ServerProfile? _editingHost;
     private DirectProject? _historyScope;
     private JsonServerProfileStore _profiles=null!;
     private JsonDeploymentHistoryStore _history=null!;
@@ -241,8 +242,8 @@ public sealed class DirectProjectsActivity:Activity
             _header.AddView(brand,new LinearLayout.LayoutParams(Dp(38),Dp(38)));
         }
         var brandText=Column();brandText.SetPadding(Dp(9),0,Dp(9),0);brandText.SetGravity(GravityFlags.Right);
-        brandText.AddView(Heading(_page switch{"home"=>"رایا گیت دیپلوی","settings"=>"تنظیمات پروژه","account"=>"مدیریت اتصال گیت","history"=>"تاریخچه انتقال‌ها",_=>_project?.Name??"پروژه"},15));
-        var subtitle=_page switch{"home"=>"Git → Host","settings"=>_project?.Name??"پروژه جدید","account"=>"حساب‌ها و توکن‌های GitHub","history"=>_historyScope?.Name??"همه پروژه‌ها",_=>_project?.Repository??""};
+        brandText.AddView(Heading(_page switch{"home"=>"رایا گیت دیپلوی","settings"=>"تنظیمات پروژه","account"=>"مدیریت اتصال گیت","history"=>"تاریخچه انتقال‌ها","hosts"=>"مدیریت اتصال هاست","host-editor"=>"اتصال هاست",_=>_project?.Name??"پروژه"},15));
+        var subtitle=_page switch{"home"=>"Git → Host","settings"=>_project?.Name??"پروژه جدید","account"=>"حساب‌ها و توکن‌های GitHub","history"=>_historyScope?.Name??"همه پروژه‌ها","hosts"=>"اتصال‌های مشترک","host-editor"=>_editingHost?.DisplayName??"اتصال جدید",_=>_project?.Repository??""};
         brandText.AddView(Text(subtitle,10,true),new LinearLayout.LayoutParams(-1,-2));_header.AddView(brandText,new LinearLayout.LayoutParams(0,-2,1));
         var menu=IconButton(Resource.Drawable.ui_menu,"منو",Menu);_header.AddView(menu,new LinearLayout.LayoutParams(Dp(44),Dp(44)));
         var headerLine=new View(this);headerLine.SetBackgroundColor(Line);_root.AddView(headerLine,new LinearLayout.LayoutParams(-1,Dp(1)));
@@ -257,13 +258,15 @@ public sealed class DirectProjectsActivity:Activity
         _bottom=Column();_bottom.SetBackgroundColor(Card);_bottom.SetPadding(Dp(15),Dp(7),Dp(15),Dp(7));
         var bottomLine=new View(this);bottomLine.SetBackgroundColor(Line);_root.AddView(bottomLine,new LinearLayout.LayoutParams(-1,Dp(1)));_root.AddView(_bottom);
         SetContentView(_root);
-        if(_page=="home")Home();else if(_page=="project")Project();else if(_page=="settings")Settings();else if(_page=="account")AccountSettings();else _body.AddView(Text("در حال خواندن تاریخچه…",14,true));
+        if(_page=="home")Home();else if(_page=="project")Project();else if(_page=="settings")Settings();else if(_page=="account")AccountSettings();else if(_page=="hosts")HostConnections();else if(_page=="host-editor")HostConnectionEditor();else _body.AddView(Text("در حال خواندن تاریخچه…",14,true));
         if(_restoreScrollY is int position){_restoreScrollY=null;var scroll=_scroll;scroll.Post(()=>scroll.ScrollTo(0,position));}
     }
     private void Show(string page){_page=page;if(page=="home"){if(_pendingKey is not null){Array.Clear(_pendingKey);_pendingKey=null;}_project=null;}Render();}
     private void Back()
     {
         if(_busy)return;
+        if(_page=="host-editor"){if(_pendingKey is not null){Array.Clear(_pendingKey);_pendingKey=null;} _editingHost=null;Show("hosts");return;}
+        if(_page=="hosts"){if(_hostsReturnPage=="history")OpenHistory(_historyScope,_historyReturnPage);else Show(_hostsReturnPage);return;}
         if(_page=="account"){if(_accountEditing){_accountEditing=false;_editingConnectionId=null;Render();return;}if(_accountReturnPage=="history")OpenHistory(_historyScope,_historyReturnPage);else Show(_accountReturnPage);return;}
         if(_page=="history"){var previous=_historyReturnPage;_historyScope=null;Show(previous=="project"&&_project is null?"home":previous);return;}
         if(_pendingKey is not null){Array.Clear(_pendingKey);_pendingKey=null;}
@@ -304,6 +307,7 @@ public sealed class DirectProjectsActivity:Activity
         }
         Item(Resource.Drawable.ui_folder,"پروژه‌ها",()=>Show("home"));
         Item(Resource.Drawable.ui_git,"مدیریت اتصال گیت",()=>OpenAccount(_page=="account"?_accountReturnPage:_page));
+        Item(Resource.Drawable.ui_settings,"مدیریت اتصال هاست",()=>OpenHosts(_page is "hosts" or "host-editor"?_hostsReturnPage:_page));
         Item(Resource.Drawable.ui_history,"تاریخچه همه پروژه‌ها",()=>OpenHistory(null,_page));
         Item(Resource.Drawable.ui_theme,"تم برنامه",ThemeDialog);
         Rule(sheet);
@@ -356,7 +360,7 @@ public sealed class DirectProjectsActivity:Activity
         catch(global::System.Security.Authentication.AuthenticationException){failure=TlsFailureMessage(RemoteTlsFailureReason.HandshakeUnknown);}
         catch(InvalidOperationException ex){failure=ex.Message;}
         catch(Exception){failure="عملیات انجام نشد. اتصال، دسترسی و تنظیمات پروژه را بررسی کنید.";}
-        finally{_busy=false;if(!_life.IsCancellationRequested){if(rerender&&(failure is null||(_page!="settings"&&(_page!="account"||!_accountEditing))))Render();_progress.Visibility=ViewStates.Gone;_progressCaption.Visibility=ViewStates.Gone;if(failure is not null){_queuedNotice=null;Notice(failure,true);}else if(_queuedNotice is not null){var message=_queuedNotice;_queuedNotice=null;Notice(message,warning:_queuedNoticeWarning);_queuedNoticeWarning=false;}}}
+        finally{_busy=false;if(!_life.IsCancellationRequested){if(rerender&&(failure is null||(_page!="settings"&&_page!="host-editor"&&(_page!="account"||!_accountEditing))))Render();_progress.Visibility=ViewStates.Gone;_progressCaption.Visibility=ViewStates.Gone;if(failure is not null){_queuedNotice=null;Notice(failure,true);}else if(_queuedNotice is not null){var message=_queuedNotice;_queuedNotice=null;Notice(message,warning:_queuedNoticeWarning);_queuedNoticeWarning=false;}}}
     }
     private string? _queuedNotice;
     private bool _queuedNoticeWarning;
@@ -379,7 +383,19 @@ public sealed class DirectProjectsActivity:Activity
     }
     private async Task ReloadAsync(CancellationToken ct)
     {
-        _projects=await _workspace.LoadAsync(ct);_servers=await _profiles.LoadAsync(ct);await RefreshAccountLocalAsync(ct);
+        _projects=await _workspace.LoadAsync(ct);_servers=await _profiles.LoadAsync(ct);
+        var history=await _history.LoadAsync(ct);bool migrated=false;
+        foreach(var project in _projects.Where(p=>p.Destination is null))
+        {
+            var host=_servers.SingleOrDefault(h=>h.Id==project.ProfileId);
+            if(host is not null&&DirectProjectDestination.Legacy(project,host,_projects,history) is { } destination)
+            {
+                await _workspace.SaveAsync(project with{Destination=destination},ct);migrated=true;
+            }
+        }
+        if(migrated)_projects=await _workspace.LoadAsync(ct);
+        if(_project is { } current)_project=_projects.SingleOrDefault(p=>p.Id==current.Id)??current;
+        await RefreshAccountLocalAsync(ct);
     }
     private async Task RefreshAccountLocalAsync(CancellationToken ct)
     {
@@ -506,8 +522,8 @@ public sealed class DirectProjectsActivity:Activity
             top.AddView(avatar,new LinearLayout.LayoutParams(Dp(43),Dp(43)));
             var identity=Column();identity.SetPadding(Dp(10),0,Dp(10),0);identity.AddView(Heading(project.Name,15));var repoLabel=Ltr(project.Repository);repoLabel.Gravity=GravityFlags.Right;identity.AddView(repoLabel,new LinearLayout.LayoutParams(-1,-2));top.AddView(identity,new LinearLayout.LayoutParams(0,-2,1));
             var arrow=new ImageView(this);arrow.SetImageResource(Resource.Drawable.ui_forward);arrow.SetColorFilter(Muted);top.AddView(arrow,new LinearLayout.LayoutParams(Dp(18),Dp(18)));Rule(c);
-            var host=_servers.FirstOrDefault(x=>x.Id==project.ProfileId);var info=Row();c.AddView(info);
-            info.AddView(Tag(project.Branch,Blue,Surface));info.AddView(Text(host is null?"هاست تنظیم نشده":host.DisplayName+" · "+host.Transport,11,true),new LinearLayout.LayoutParams(0,-2,1));
+            var host=project.ResolveTarget(_servers);var info=Row();c.AddView(info);
+            info.AddView(Tag(project.Branch,Blue,Surface));info.AddView(Text(host is null?"هاست تنظیم نشده":host.DisplayName+" · "+host.Transport+" · "+host.RemoteRoot,11,true),new LinearLayout.LayoutParams(0,-2,1));
             var status=!ProjectLinked(project)?"نیاز به اتصال به حساب GitHub":project.FetchedAheadCount is int ahead&&ahead>0?$"{ahead} کامیت جدید":project.FetchedHead is not null&&project.FetchedHead!=project.PulledHead?"تغییرات دریافت‌نشده":project.PulledHead is null?"هنوز دریافت نشده":"گیت: "+Short(project.PulledHead);
             var cardFooter=Row();cardFooter.AddView(Text(status,11,true),new LinearLayout.LayoutParams(0,-2,1));
             var settings=IconButton(Resource.Drawable.ui_settings,"تنظیمات "+project.Name,()=>OpenProjectSettings(project,"home"));
@@ -516,7 +532,12 @@ public sealed class DirectProjectsActivity:Activity
         }
     }
     private DirectGitHubClient Git()=>ConnectionGit(Connection(_project?.GitHubAccountId));
-    private DirectDeploymentService Deploy()=>new(Git(),_profiles,_transport,_history,Path.Combine(CachePath,"direct-deploy-stage"),_project?.ExcludedPaths,_project?.Id);
+    private DirectDeploymentService Deploy()
+    {
+        var project=_project??throw new InvalidOperationException("پروژه را انتخاب کنید.");
+        if(project.ResolveTarget(_servers) is null)throw new InvalidOperationException("ابتدا مسیرهای مقصد همین پروژه را تأیید و ذخیره کنید.");
+        return new(Git(),new DirectProjectTargetStore(_workspace,_profiles,project),_transport,_history,Path.Combine(CachePath,"direct-deploy-stage"),project.ExcludedPaths,project.Id);
+    }
     private void Open(DirectProject project)
     {
         _project=project;_branches=[];ResetCommitHistory();_selected.Clear();_files.Clear();_checks.Clear();_aheadCount=project.FetchedAheadCount;
@@ -529,7 +550,7 @@ public sealed class DirectProjectsActivity:Activity
     }
     private void Project()
     {
-        var p=_project!;var host=_servers.FirstOrDefault(x=>x.Id==p.ProfileId);
+        var p=_project!;var host=p.ResolveTarget(_servers);
         var context=Box(_body);
         if(!ProjectLinked(p)){
             context.AddView(Text("اتصال GitHub این پروژه در دسترس نیست؛ اتصال را از تنظیمات بررسی کنید.",12,true));
@@ -539,7 +560,7 @@ public sealed class DirectProjectsActivity:Activity
         var gitContext=Row();gitContext.AddView(Tag(p.Branch,Blue,Surface));gitContext.AddView(Ltr($"HEAD {Short(p.PulledHead)}"),new LinearLayout.LayoutParams(0,-2,1));context.AddView(gitContext);
         Rule(context);
         var projectActions=Row();
-        projectActions.AddView(Text(host is null?"مقصد تنظیم نشده":$"{host.DisplayName} · {host.Transport}",12,true),new LinearLayout.LayoutParams(0,-2,1));
+        projectActions.AddView(Text(host is null?"مقصد تنظیم نشده":$"{host.DisplayName} · {host.Transport} · {host.RemoteRoot}",12,true),new LinearLayout.LayoutParams(0,-2,1));
         projectActions.AddView(IconButton(Resource.Drawable.ui_history,"تاریخچه همین پروژه",()=>OpenHistory(p,"project")),new LinearLayout.LayoutParams(Dp(44),Dp(44)));
         projectActions.AddView(new Space(this),new LinearLayout.LayoutParams(Dp(8),1));
         projectActions.AddView(IconButton(Resource.Drawable.ui_settings,"تنظیمات همین پروژه",()=>OpenProjectSettings(p,"project")),new LinearLayout.LayoutParams(Dp(44),Dp(44)));
@@ -588,7 +609,7 @@ public sealed class DirectProjectsActivity:Activity
         _bottom.RemoveAllViews();var summary=Row();summary.AddView(Heading($"{_selected.Count} کامیت انتخاب‌شده",12),new LinearLayout.LayoutParams(0,-2,1));
         if(_selected.Count>0)summary.AddView(Button("لغو انتخاب",()=>{_selected.Clear();Render();}),new LinearLayout.LayoutParams(Dp(100),Dp(44)));
         var summaryParams=new LinearLayout.LayoutParams(-1,-2);summaryParams.BottomMargin=Dp(6);_bottom.AddView(summary,summaryParams);
-        bool can=ProjectLinked(_project)&&_selected.Count is >0 and <=DirectCommitHistory.MaxSelected&&_servers.Any(x=>x.Id==_project?.ProfileId)&&_project?.PulledHead is not null;
+        bool can=ProjectLinked(_project)&&_selected.Count is >0 and <=DirectCommitHistory.MaxSelected&&_project?.ResolveTarget(_servers) is not null&&_project?.PulledHead is not null;
         var actions=Row();_bottom.AddView(actions);
         var choose=Button("انتخاب فایل‌ها",()=>_=RunAsync("آماده‌سازی فایل‌های انتخابی",ct=>UploadAsync(ct,true)));
         choose.Enabled=can;AddEqualAction(actions,choose,46);
@@ -932,6 +953,7 @@ public sealed class DirectProjectsActivity:Activity
 
     private async Task TestSavedHostAsync(ServerProfile profile,CancellationToken ct)
     {
+        if(!profile.UsesProjectDestination)profile=profile with{RemoteRoot="/",PathMappings=null,UsesProjectDestination=true};
         if(profile.Transport is ServerTransportKind.Ftp or ServerTransportKind.Ftps)
         {
             var result=await _ftpTransport.ProbeSavedConnectionAsync(profile,ct);
@@ -971,7 +993,7 @@ public sealed class DirectProjectsActivity:Activity
         DialogBuilder().SetTitle("بررسی وضعیت هاست").SetMessage("آیا می‌خواهید فایل‌های این کامیت با سرور بررسی شوند؟")
             .SetPositiveButton("بله",(_,_)=>_=RunAsync("مقایسه فایل‌ها",async ct=>{
                 var p=_project!;var progress=new Progress<(int Completed,int Total)>(x=>Progress($"بررسی فایل {x.Completed} از {x.Total}",x.Total==0?0:100*x.Completed/x.Total));
-                var host=_servers.FirstOrDefault(x=>x.Id==p.ProfileId)??throw new InvalidOperationException("ابتدا هاست پروژه را تنظیم کنید.");
+                var host=p.ResolveTarget(_servers)??throw new InvalidOperationException("ابتدا مقصد همین پروژه را تأیید و ذخیره کنید.");
                 DirectPublicationResult result;
                 try{result=await Deploy().CompareCommitAsync(p.Repository,p.Branch,p.PulledHead!,c.Sha,p.ProfileId,ct,progress);}
                 catch(global::System.OperationCanceledException)when(ct.IsCancellationRequested){throw;}
@@ -1460,10 +1482,61 @@ public sealed class DirectProjectsActivity:Activity
             Result("پروژه به اتصال «"+account.DisplayName+"» متصل شد؛ مقصد هاست را بررسی کنید.");
         }),true);
     }
+    private void OpenHosts(string returnPage){_hostsReturnPage=returnPage;_editingHost=null;Show("hosts");}
+    private void HostConnections()
+    {
+        _body.AddView(Heading("اتصال‌های مشترک هاست",18));
+        _body.AddView(Text("هر اتصال می‌تواند برای چند پروژه استفاده شود؛ مسیر انتشار در تنظیمات هر پروژه است.",12,true));
+        foreach(var host in _servers)
+        {
+            var card=Box(_body);card.AddView(Heading(host.DisplayName,15));
+            card.AddView(Ltr($"{host.Transport} · {host.Host}:{host.Port} · {host.Username}"));
+            AddButton(card,"ویرایش اتصال",()=>{_editingHost=host;Show("host-editor");});
+        }
+        AddButton(_bottom,"+ افزودن اتصال هاست",()=>{_editingHost=null;Show("host-editor");},true);
+    }
     private void HostSettings()
     {
-        var project=_project!;var profile=_servers.FirstOrDefault(x=>x.Id==project.ProfileId);var c=Box(_body);c.AddView(Heading("اتصال به هاست",15));
-        var name=Field(c,"عنوان سرور",profile?.DisplayName??project.Name);var host=Field(c,"آدرس هاست",profile?.Host??"");
+        var project=_project!;var card=Box(_body);card.AddView(Heading("اتصال مشترک هاست",15));
+        var hosts=_servers.ToArray();var choices=new[]{"انتخاب اتصال..."}.Concat(hosts.Select(h=>$"{h.DisplayName} · {h.Transport} · {h.Host}:{h.Port}")).ToArray();
+        var selector=new Spinner(this);
+        selector.Adapter=new ArrayAdapter<string>(this,global::Android.Resource.Layout.SimpleSpinnerDropDownItem,choices);
+        var selected=Array.FindIndex(hosts,h=>h.Id==project.ProfileId)+1;selector.SetSelection(selected);card.AddView(selector);
+        AddButton(card,"مدیریت اتصال‌های هاست",()=>OpenHosts("settings"));
+        var prior=hosts.FirstOrDefault(h=>h.Id==project.ProfileId);
+        var mappingCard=Box(_body);mappingCard.AddView(Heading("مسیرهای انتشار این پروژه",15));
+        if(project.Destination is null&&prior is not null)
+            mappingCard.AddView(Text("مسیرهای قبلی فقط به عنوان پیش‌نویس نمایش داده شده‌اند. قبل از انتشار، آنها را برای همین پروژه بررسی و ذخیره کنید.",12,true));
+        if(project.Destination is not null&&project.ResolveTarget(hosts) is null)
+            mappingCard.AddView(Text("اتصال ذخیره‌شده تغییر کرده؛ مقصد را دوباره بررسی و تأیید کنید.",12,true));
+        var rootValue=project.Destination?.RemoteRoot??prior?.RemoteRoot??"/";
+        var oldMappings=project.Destination?.Mappings??prior?.PathMappings??[];
+        var root=Field(mappingCard,"ریشه مقصد پروژه",rootValue,technical:true);
+        var mappings=Field(mappingCard,"نگاشت‌ها؛ هر خط پوشه => مقصد",string.Join("\n",oldMappings.Select(m=>$"{m.LocalPrefix} => {m.RemoteDirectory}")),multi:true);
+        mappings.Hint="app => /core/app\npublic => /public_html";
+        mappingCard.AddView(Text("نگاشت‌ها فقط برای همین پروژه ذخیره می‌شوند. اگر خالی باشند، ریشه مقصد اعمال می‌شود؛ برای نگاشت صریح کل مخزن از . استفاده کنید.",11,true));
+        AddButton(mappingCard,"+ افزودن مسیر",()=>AddMappingDialog(mappings,root));
+        if(project.ResolveTarget(hosts) is { } savedTarget)AddButton(mappingCard,"تست مقصد ذخیره‌شده",()=>_=RunAsync("در حال تست مقصد",ct=>TestSavedHostAsync(savedTarget,ct),false));
+        AddButton(_bottom,"تأیید و ذخیره مقصد پروژه",()=>_=RunAsync("ذخیره مقصد پروژه",async ct=>{
+            var index=selector.SelectedItemPosition-1;
+            if(index<0||index>=hosts.Length)throw new InvalidOperationException("ابتدا اتصال مشترک هاست را انتخاب کنید.");
+            var chosen=hosts[index];
+            var latest=(await _profiles.LoadAsync(ct)).SingleOrDefault(h=>h.Id==chosen.Id);
+            if(latest is null||latest.KeyReference!=chosen.KeyReference||!ServerProfilePolicy.HasSameConnection(latest,chosen.Host,chosen.Port,chosen.Username,chosen.Transport))
+                throw new InvalidOperationException("اتصال هاست تغییر کرده؛ تنظیمات را دوباره باز کنید.");
+            if(DirectHostFormPresentation.MappingError(mappings.Text??"",root.Text??"/") is string issue)throw new ArgumentException(issue);
+            var rules=DeploymentPathMappings.Parse(mappings.Text??"",root.Text??"/");
+            var next=project.WithDestination(latest,root.Text??"/",rules);
+            await _workspace.SaveAsync(next,ct);_project=next;await ReloadAsync(ct);_checks.Clear();
+            if(_settingsReturnPage=="home"){_page="home";_project=null;}else{_page="project";if(_project is not null&&RestoreHistory(_project))RestoreFiles(_project);}
+            Result("مقصد همین پروژه ذخیره شد؛ اتصال و مسیر پروژه‌های دیگر تغییر نکرد.");
+        }),true);
+    }
+
+    private void HostConnectionEditor()
+    {
+        var profile=_editingHost;var c=Box(_body);c.AddView(Heading("اتصال به هاست",15));
+        var name=Field(c,"عنوان سرور",profile?.DisplayName??"");var host=Field(c,"آدرس هاست",profile?.Host??"");
         c.AddView(Text("پروتکل",13,true));string[] protocols=["FTPS","FTP","SFTP / SSH"];
         int selectedProtocol=profile?.Transport switch{ServerTransportKind.Ftp=>1,ServerTransportKind.Sftp=>2,_=>0};
         Button? protocolButton=null;EditText? port=null;Action? updateProtocolUi=null;
@@ -1480,17 +1553,16 @@ public sealed class DirectProjectsActivity:Activity
         var plain=new CheckBox(this){Text="اتصال FTP بدون رمزگذاری را آگاهانه می‌پذیرم"};plain.SetTextColor(Ink);plain.Typeface=Font();plain.ButtonTintList=global::Android.Content.Res.ColorStateList.ValueOf(Accent);c.AddView(plain);
         updateProtocolUi=()=>{sshFields.Visibility=selectedProtocol==2?ViewStates.Visible:ViewStates.Gone;plain.Visibility=selectedProtocol==1?ViewStates.Visible:ViewStates.Gone;plain.Checked=false;};updateProtocolUi();
         
-        var mappingCard=Box(_body);mappingCard.AddView(Heading("مسیرهای انتشار",15));var root=Field(mappingCard,"ریشه اتصال",profile?.RemoteRoot??"/",technical:true);
-        var mappings=Field(mappingCard,"نگاشت‌ها؛ هر خط پوشه => مقصد",profile?.PathMappings is null?"":string.Join("\n",profile.PathMappings.Select(m=>$"{m.LocalPrefix} => {m.RemoteDirectory}")),multi:true);
-        mappings.Hint="app => /core/app\npublic => /public_html";
-        mappingCard.AddView(Text("هر مقصد باید با / شروع شود و در ریشه اتصال قابل دسترس باشد. برای کل مخزن از . استفاده کنید؛ مسیرهای خاص‌تر اولویت دارند.",11,true));
-        AddButton(mappingCard,"+ افزودن مسیر",()=>AddMappingDialog(mappings,root));
+        c.AddView(Text("مسیرهای انتشار در تنظیمات هر پروژه ذخیره می‌شوند. تغییر اتصال مشترک، مقصدهای پروژه‌ها را تغییر نمی‌دهد.",12,true));
         if(profile is not null)AddButton(c,"تست اتصال ذخیره‌شده",()=>_=RunAsync("در حال تست اتصال",ct=>TestSavedHostAsync(profile,ct),false));
-        AddButton(_bottom,"ذخیره تنظیمات هاست",()=>_=RunAsync("ذخیره مقصد",async ct=>{
+        AddButton(_bottom,"ذخیره اتصال هاست",()=>_=RunAsync("ذخیره اتصال",async ct=>{
             var transport=selectedProtocol switch{1=>ServerTransportKind.Ftp,2=>ServerTransportKind.Sftp,_=>ServerTransportKind.Ftps};
             if(!int.TryParse(port.Text,out var number))throw new ArgumentException("پورت معتبر نیست.");
-            if(DirectHostFormPresentation.MappingError(mappings.Text??"",root.Text??"/") is string issue)throw new ArgumentException(issue);
-            var draft=new DirectServerDraft(profile?.Id,name.Text??"",host.Text??"",number,user.Text??"",root.Text??"/",mappings.Text??"",transport);
+            var draft=new DirectServerDraft(profile?.Id,name.Text??"",host.Text??"",number,user.Text??"",profile?.RemoteRoot??"/",string.Join("\n",(profile?.PathMappings??[]).Select(m=>$"{m.LocalPrefix} => {m.RemoteDirectory}")),transport);
+            if(profile is not null&&!ServerProfilePolicy.HasSameConnection(profile,draft.Host,number,draft.Username,transport)&&_projects.Any(p=>p.ProfileId==profile.Id))
+            {
+                if(!await ConfirmAsync("تغییر اتصال مشترک","تغییر میزبان، حساب یا پروتکل ممکن است مقصدهای پروژه‌های متصل را نامعتبر کند. تا تأیید مجدد مسیرهای پروژه، انتقال انجام نخواهد شد.",ct))return;
+            }
             var pwd=password.Text;ServerProfile saved;
             if(transport==ServerTransportKind.Sftp)
             {
@@ -1503,20 +1575,22 @@ public sealed class DirectProjectsActivity:Activity
                     creds=new DirectSshCredentials(_pendingKey is null?pwd:null,_pendingKey is null?null:Convert.ToBase64String(_pendingKey),_pendingKey is null?null:pwd,fingerprint.Text!).Validate();
                     if(creds.KeyBase64 is not null){using var verifiedKey=AndroidSftpRemoteTransport.ParseKey(creds);}
                 }
-                var reference="android-ssh:"+Guid.NewGuid().ToString("N");await _sshSecrets.SaveAsync(reference,creds,ct);
+                var reference=!hasNew&&same?profile!.KeyReference:"android-ssh:"+Guid.NewGuid().ToString("N");
+                bool newReference=reference!=profile?.KeyReference;if(newReference)await _sshSecrets.SaveAsync(reference,creds,ct);
                 try{
-                    saved=ServerProfilePolicy.Create(profile?.Id??Guid.NewGuid().ToString("N"),draft.DisplayName,draft.Host,number,draft.Username,draft.RemoteRoot,reference,transport,DeploymentPathMappings.Parse(draft.Mappings,draft.RemoteRoot));
+                    saved=ServerProfilePolicy.Create(profile?.Transport==ServerTransportKind.Sftp?profile!.Id:Guid.NewGuid().ToString("N"),draft.DisplayName,draft.Host,number,draft.Username,profile?.Transport==ServerTransportKind.Sftp?profile!.RemoteRoot:"/",reference,transport,profile?.Transport==ServerTransportKind.Sftp?profile!.PathMappings:null);
+                    if(profile?.Transport==ServerTransportKind.Sftp)saved=saved with{RemoteRoot=profile.RemoteRoot,PathMappings=profile.PathMappings};
                     await _profiles.UpsertAsync(saved,ct);
-                }catch{await _sshSecrets.ClearAsync(reference,CancellationToken.None);throw;}
-                if(profile?.Transport==ServerTransportKind.Sftp)await _sshSecrets.ClearAsync(profile.KeyReference,CancellationToken.None);
+                }catch{if(newReference)await _sshSecrets.ClearAsync(reference,CancellationToken.None);throw;}
+                if(newReference&&profile?.Transport==ServerTransportKind.Sftp)await _sshSecrets.ClearAsync(profile.KeyReference,CancellationToken.None);
             }
             else {
                 // A protocol change receives a new profile and secret to avoid treating an SSH reference as an FTP password.
                 if(profile is not null&&profile.Transport==ServerTransportKind.Sftp)draft=draft with{Id=null};
-                saved=await new DirectServerProfiles(_profiles,_ftpSecrets,_transport).SaveAsync(draft,pwd,plain.Checked,ct);
+                saved=await new DirectServerProfiles(_profiles,_ftpSecrets,_transport).SaveConnectionAsync(draft,pwd,plain.Checked,ct);
             }
             if(_pendingKey is not null){Array.Clear(_pendingKey);_pendingKey=null;}
-            _project=project with{ProfileId=saved.Id,Publications=null};await _workspace.SaveAsync(_project,ct);password.Text="";await ReloadAsync(ct);_checks.Clear();if(_settingsReturnPage=="home"){_page="home";_project=null;}else{_page="project";if(_project is not null&&RestoreHistory(_project))RestoreFiles(_project);}Result("هاست و مسیرها ذخیره شدند.");
+            password.Text="";await ReloadAsync(ct);_checks.Clear();_editingHost=null;_page="hosts";Result("اتصال «"+saved.DisplayName+"» ذخیره شد؛ مقصد هر پروژه جداگانه تنظیم می‌شود.");
         }),true);
     }
     private void PickKey()

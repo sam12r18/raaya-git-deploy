@@ -58,6 +58,25 @@ public sealed class JsonSavedCommandStoreTests : IDisposable
         Assert.Single(Directory.GetFiles(_root, "commands.json.corrupt-*"));
     }
 
+    [Fact]
+    public async Task LegacyJsonRemainsGlobalAndProjectScopeRoundTrips()
+    {
+        Directory.CreateDirectory(_root);
+        var path=Path.Combine(_root,"commands.json");
+        var ct=TestContext.Current.CancellationToken;
+        await File.WriteAllTextAsync(path,"""[{"id":"legacy","name":"Old","commandText":"git status","workingDirectoryOverride":null}]""",ct);
+        var store=new JsonSavedCommandStore(path);
+        var legacy=Assert.Single(await store.LoadAsync(ct));
+        Assert.Null(legacy.ProjectRepositoryPath);
+        var scoped=new SavedCommand("project","Project","npm test",null,Path.Combine(_root,"repo"));
+        await store.UpsertAsync(scoped,ct);
+        var loaded=await store.LoadAsync(ct);
+        Assert.Contains(legacy,loaded);
+        Assert.Contains(scoped,loaded);
+        Assert.True(legacy.IsAvailableForProject(_root));
+        Assert.False(scoped.IsAvailableForProject(_root));
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_root)) Directory.Delete(_root, recursive: true);

@@ -4,7 +4,7 @@ using RaayaGitDeploy.Core.Deployment;
 namespace RaayaGitDeploy.Infrastructure.GitCli;
 
 /// <summary>Local path and explicit destination binding only; never credentials.</summary>
-public sealed record DesktopProjectEntry(string RepositoryPath,string? TargetId=null,string? TargetFingerprint=null,bool PreviewBeforeUpload=false,string? TargetLabel=null,string? BranchName=null,int? Ahead=null,int? Behind=null,IReadOnlyList<DesktopCommitPublication>? Publications=null,IReadOnlyList<string>? ExcludedPaths=null,string? IconFile=null,IReadOnlyList<ProjectTestRule>? TestRules=null,IReadOnlyList<ProjectTestRunRecord>? TestRuns=null,string? DisplayName=null,string? GroupName=null)
+public sealed record DesktopProjectEntry(string RepositoryPath,string? TargetId=null,string? TargetFingerprint=null,bool PreviewBeforeUpload=false,string? TargetLabel=null,string? BranchName=null,int? Ahead=null,int? Behind=null,IReadOnlyList<DesktopCommitPublication>? Publications=null,IReadOnlyList<string>? ExcludedPaths=null,string? IconFile=null,IReadOnlyList<ProjectTestRule>? TestRules=null,IReadOnlyList<ProjectTestRunRecord>? TestRuns=null,string? DisplayName=null,string? GroupName=null,string? ProjectRemoteRoot=null,IReadOnlyList<DeploymentPathMapping>? ProjectPathMappings=null)
 {
     public IReadOnlyList<ProjectTestRule> ValidatedTestRules()=> (TestRules??[]).Select(ProjectTestRule.Normalize).ToArray();
     public ProjectTestRunRecord? LastTestRun(string head,IEnumerable<string> selected)
@@ -52,13 +52,38 @@ public sealed record DesktopProjectEntry(string RepositoryPath,string? TargetId=
         var expectedFingerprint=chosen is null?original.TargetFingerprint:ServerTargetIdentity.Fingerprint(chosen);
         return string.Equals(RepositoryPath,original.RepositoryPath,OperatingSystem.IsWindows()?StringComparison.OrdinalIgnoreCase:StringComparison.Ordinal)
             && DisplayName==(displayName is null ? original.DisplayName : NormalizeDisplayName(displayName))
-            && TargetId==expectedId && TargetFingerprint==expectedFingerprint && PreviewBeforeUpload==preview && IconFile==iconFile
+            && TargetId==expectedId && TargetFingerprint==expectedFingerprint
+            && (chosen is null
+                ? ProjectRemoteRoot==original.ProjectRemoteRoot && (ProjectPathMappings??[]).SequenceEqual(original.ProjectPathMappings??[])
+                : ProjectRemoteRoot==chosen.RemoteRoot && (ProjectPathMappings??[]).SequenceEqual(DeploymentPathMappings.Normalize(chosen.PathMappings,chosen.RemoteRoot)))
+            && PreviewBeforeUpload==preview && IconFile==iconFile
             && ExclusionRules().SequenceEqual(ProjectPathExclusions.Normalize(exclusions),StringComparer.OrdinalIgnoreCase)
             && ValidatedTestRules().Select(r=>r.Fingerprint).SequenceEqual(testRules.Select(ProjectTestRule.Normalize).Select(r=>r.Fingerprint),StringComparer.Ordinal);
     }
-    public ServerProfile? ResolveTarget(IEnumerable<ServerProfile> profiles) =>
-        TargetId is null || TargetFingerprint is null ? null : profiles.SingleOrDefault(p=>p.Id==TargetId&&
-            string.Equals(ServerTargetIdentity.Fingerprint(p),TargetFingerprint,StringComparison.Ordinal));
+    // A project holds only non-secret path data. Effective targets reuse the saved
+    // connection ID, endpoint, credential reference and TLS trust.
+    public static ServerProfile WithProjectDestination(ServerProfile connection, string remoteRoot, IReadOnlyList<DeploymentPathMapping>? mappings)
+    {
+        ArgumentNullException.ThrowIfNull(connection);
+        if(connection.UsesProjectDestination)throw new ArgumentException("Select a saved connection, not a derived destination.");
+        return ServerProfilePolicy.Create(connection.Id, connection.DisplayName, connection.Host, connection.Port,
+            connection.Username, remoteRoot, connection.KeyReference, connection.Transport, mappings,
+            connection.FtpsCertificateSha256, connection.FtpsCertificateAutoPinned) with { UsesProjectDestination = true };
+    }
+
+    public ServerProfile? ResolveTarget(IEnumerable<ServerProfile> connections)
+    {
+        if(TargetId is null || TargetFingerprint is null) return null;
+        var connection=connections.SingleOrDefault(p=>p.Id==TargetId);
+        if(connection is null || connection.UsesProjectDestination) return null;
+        try
+        {
+            var target = ProjectRemoteRoot is null ? connection : WithProjectDestination(connection, ProjectRemoteRoot, ProjectPathMappings);
+            return string.Equals(ServerTargetIdentity.Fingerprint(target),TargetFingerprint,StringComparison.Ordinal) ? target : null;
+        }
+        catch(ArgumentException) { return null; }
+        catch(InvalidOperationException) { return null; }
+    }
 }
 
 public sealed record DesktopCommitPublication(string CommitSha,CommitPublicationResult Result);
@@ -95,6 +120,16 @@ public sealed class JsonDesktopProjectCatalog(string storagePath)
         }finally{_gate.Release();}
     }
 
+    // Legacy profiles may still carry path defaults. Copy only an exact matching
+    // binding; an edited or missing legacy profile remains unbound until explicit save.
+    public Task CaptureLegacyDestinationAsync(string path,IReadOnlyList<ServerProfile> connections,CancellationToken ct) =>
+        UpdateAsync(path,existing=>
+        {
+            if(existing is null) throw new InvalidOperationException("Open the project first.");
+            if(existing.ProjectRemoteRoot is not null || existing.ResolveTarget(connections) is not {} legacy) return existing;
+            return existing with {ProjectRemoteRoot=legacy.RemoteRoot,ProjectPathMappings=DeploymentPathMappings.Normalize(legacy.PathMappings,legacy.RemoteRoot)};
+        },ct);
+
     public Task BindAsync(string path,ServerProfile profile,bool preview,CancellationToken ct,IReadOnlyList<string>? exclusions=null)
     {
         ArgumentNullException.ThrowIfNull(profile);
@@ -103,7 +138,7 @@ public sealed class JsonDesktopProjectCatalog(string storagePath)
             var rules=exclusions is null?existing.ExclusionRules():ProjectPathExclusions.Normalize(exclusions);
             var same=existing.ExclusionRules().SequenceEqual(rules,StringComparer.OrdinalIgnoreCase);
             return existing with{ExcludedPaths=rules,Publications=same?existing.Publications:[],TargetId=profile.Id,TargetFingerprint=ServerTargetIdentity.Fingerprint(profile),
-                TargetLabel=$"{profile.DisplayName} • {profile.Transport} {profile.Host}:{profile.Port}",PreviewBeforeUpload=preview};
+                TargetLabel=$"{profile.DisplayName} • {profile.Transport} {profile.Host}:{profile.Port}",ProjectRemoteRoot=profile.RemoteRoot,ProjectPathMappings=DeploymentPathMappings.Normalize(profile.PathMappings,profile.RemoteRoot),PreviewBeforeUpload=preview};
         },ct);
     }
 
@@ -120,7 +155,7 @@ public sealed class JsonDesktopProjectCatalog(string storagePath)
             var changed = existing with { DisplayName = displayName is null ? existing.DisplayName : normalizedName, IconFile = iconFile, PreviewBeforeUpload = preview, ExcludedPaths = rules, TestRules=normalizedRules??existing.TestRules,
                 Publications = existing.ExclusionRules().SequenceEqual(rules, StringComparer.OrdinalIgnoreCase) ? existing.Publications : [] };
             return profile is null ? changed : changed with { TargetId = profile.Id, TargetFingerprint = ServerTargetIdentity.Fingerprint(profile),
-                TargetLabel = $"{profile.DisplayName} • {profile.Transport} {profile.Host}:{profile.Port}" };
+                TargetLabel = $"{profile.DisplayName} • {profile.Transport} {profile.Host}:{profile.Port}", ProjectRemoteRoot=profile.RemoteRoot,ProjectPathMappings=DeploymentPathMappings.Normalize(profile.PathMappings,profile.RemoteRoot) };
         }, ct);
     }
 

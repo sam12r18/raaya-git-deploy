@@ -36,6 +36,7 @@ public sealed partial class RepositoryWorkspacePage : Page
         _terminal = terminalViewModel ?? throw new ArgumentNullException(nameof(terminalViewModel));
         _commands = commandsViewModel ?? throw new ArgumentNullException(nameof(commandsViewModel));
         _deployment = deploymentViewModel ?? throw new ArgumentNullException(nameof(deploymentViewModel));
+        _deployment.Servers.ConfigureProjectDestination(_ => null);
         _openCoordinator = openCoordinator ?? throw new ArgumentNullException(nameof(openCoordinator));
         _ftpCredentials = ftpCredentials ?? throw new ArgumentNullException(nameof(ftpCredentials));
         InitializeComponent();
@@ -124,7 +125,7 @@ public sealed partial class RepositoryWorkspacePage : Page
         }
     }
 
-    private async Task LoadDeploymentAsync() { try { if (_projectInitializing || _serverFormBusy || _deployment.IsExecuting || _gitMutationInProgress) return; await _deployment.LoadServersAsync(CancellationToken.None); RefreshDeploymentSurface(); PopulateServerEditor(_deployment.Servers.SelectedProfile); } catch (Exception ex) { ShowError(ex.Message); } }
+    private async Task LoadDeploymentAsync() { try { if (_projectInitializing || _serverFormBusy || _deployment.IsExecuting || _gitMutationInProgress) return; await _deployment.LoadServersAsync(CancellationToken.None); RefreshDeploymentSurface(); PopulateServerEditor(_deployment.Servers.SelectedConnection); } catch (Exception ex) { ShowError(ex.Message); } }
     private Task LoadHistoryAsync() => LoadProjectHistoryAsync();
     private void RefreshDeploymentSurface()
     {
@@ -138,9 +139,9 @@ public sealed partial class RepositoryWorkspacePage : Page
         _refreshingServerList = true;
         try
         {
-            if (!ReferenceEquals(ServersList.ItemsSource, _deployment.Servers.Profiles))
-                ServersList.ItemsSource = _deployment.Servers.Profiles;
-            ServersList.SelectedItem = _deployment.Servers.SelectedProfile;
+            if (!ReferenceEquals(ServersList.ItemsSource, _deployment.Servers.Connections))
+                ServersList.ItemsSource = _deployment.Servers.Connections;
+            ServersList.SelectedItem = _deployment.Servers.SelectedConnection;
         }
         finally { _refreshingServerList = false; }
         var review = _deployment.PreviewReview;
@@ -312,10 +313,8 @@ public sealed partial class RepositoryWorkspacePage : Page
     private void ServersList_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_refreshingServerList || _serverFormBusy || _gitMutationInProgress || ViewModel.IsBusy || _deployment.IsExecuting) return;
-        var prior = _deployment.Servers.SelectedProfile;
-        _deployment.Servers.SelectedProfile = ServersList.SelectedItem as ServerProfile;
-        if (prior != _deployment.Servers.SelectedProfile) ClearBaselineInput();
-        PopulateServerEditor(_deployment.Servers.SelectedProfile);
+        _deployment.Servers.SelectedConnection = ServersList.SelectedItem as ServerProfile;
+        PopulateServerEditor(_deployment.Servers.SelectedConnection);
         RefreshDeploymentSurface();
     }
 
@@ -333,8 +332,6 @@ public sealed partial class RepositoryWorkspacePage : Page
             ServerName.Text = profile?.DisplayName ?? string.Empty;
             ServerHost.Text = profile?.Host ?? string.Empty;
             ServerUsername.Text = profile?.Username ?? string.Empty;
-            ServerRemoteRoot.Text = profile?.RemoteRoot ?? "/";
-            ServerMappings.Text = profile?.PathMappings is { } mappings ? string.Join(Environment.NewLine, mappings.Select(rule => $"{rule.LocalPrefix} => {rule.RemoteDirectory}")) : string.Empty;
             ServerKeyReference.Text = profile?.Transport == ServerTransportKind.Sftp ? profile.KeyReference : string.Empty;
             // Do not repopulate the PasswordBox with a stored secret.
             ServerPassword.Password = string.Empty;
@@ -373,7 +370,7 @@ public sealed partial class RepositoryWorkspacePage : Page
     }
 
     private bool CanReuseSavedPassword() =>
-        _deployment.Servers.SelectedProfile is { } saved &&
+        _deployment.Servers.SelectedConnection is { } saved &&
         MatchesSavedConnection(saved) && _ftpCredentials.HasSavedPassword(saved);
 
     private void UpdateSavedPasswordHint()
@@ -419,11 +416,11 @@ public sealed partial class RepositoryWorkspacePage : Page
 
     private async Task RefreshSavedCertificateBeforeEditingAsync()
     {
-        if (_deployment.Servers.SelectedProfile is not { } previous || previous.Transport != ServerTransportKind.Ftps)
+        if (_deployment.Servers.SelectedConnection is not { } previous || previous.Transport != ServerTransportKind.Ftps)
             return;
 
         await _deployment.Servers.LoadAsync(CancellationToken.None);
-        if (_deployment.Servers.SelectedProfile is not { } latest || latest.Id != previous.Id ||
+        if (_deployment.Servers.SelectedConnection is not { } latest || latest.Id != previous.Id ||
             ServerTargetIdentity.Fingerprint(latest) != ServerTargetIdentity.Fingerprint(previous) ||
             latest.KeyReference != previous.KeyReference)
             throw new InvalidOperationException("The saved FTPS target changed. Reselect it before saving or testing.");
@@ -447,10 +444,10 @@ public sealed partial class RepositoryWorkspacePage : Page
     {
         // Preserve all unsaved edits; testing an existing target only updates the public
         // certificate fingerprint of that exact saved connection, not its password or mapping.
-        if (_deployment.Servers.SelectedProfile is { } selected && selected.Id == draft.Id && MatchesSavedConnection(selected))
+        if (_deployment.Servers.SelectedConnection is { } selected && selected.Id == draft.Id && MatchesSavedConnection(selected))
         {
             await _deployment.Servers.LoadAsync(CancellationToken.None);
-            if (_deployment.Servers.SelectedProfile is not { } latest || latest.Id != draft.Id || !MatchesSavedConnection(latest))
+            if (_deployment.Servers.SelectedConnection is not { } latest || latest.Id != draft.Id || !MatchesSavedConnection(latest))
                 throw new InvalidOperationException("The saved FTPS target changed while testing. Review the target and test again.");
             if (latest.FtpsCertificateSha256 is null)
                 await _deployment.Servers.SaveAsync(latest with { FtpsCertificateSha256 = pin, FtpsCertificateAutoPinned = true }, CancellationToken.None);
@@ -472,7 +469,7 @@ public sealed partial class RepositoryWorkspacePage : Page
     private async Task<bool> ConfirmNewFtpsPinAsync(ServerProfile draft)
     {
         if (draft.Transport != ServerTransportKind.Ftps) return true;
-        var savedPin = _deployment.Servers.SelectedProfile is { } saved && MatchesSavedConnection(saved)
+        var savedPin = _deployment.Servers.SelectedConnection is { } saved && MatchesSavedConnection(saved)
             ? saved.FtpsCertificateSha256 : null;
         if (string.Equals(savedPin, draft.FtpsCertificateSha256, StringComparison.OrdinalIgnoreCase)) return true;
         if (_automaticallyVerifiedFtpsDraft is { } verified &&
@@ -513,7 +510,7 @@ public sealed partial class RepositoryWorkspacePage : Page
     private void ServerNew_Click(object sender, RoutedEventArgs e)
     {
         if (_serverFormBusy || _deployment.IsExecuting) return;
-        _deployment.Servers.SelectedProfile = null;
+        _deployment.Servers.SelectedConnection = null;
         ClearBaselineInput();
         RefreshDeploymentSurface();
         PopulateServerEditor(null);
@@ -528,7 +525,7 @@ public sealed partial class RepositoryWorkspacePage : Page
             if (!int.TryParse(ServerPort.Text, out var parsedPort)) throw new InvalidOperationException("Port must be a number.");
             port = parsedPort;
         }
-        var selected = _deployment.Servers.SelectedProfile;
+        var selected = _deployment.Servers.SelectedConnection;
         var transport = SelectedServerTransport;
         var reference = transport == ServerTransportKind.Sftp
             ? ServerKeyReference.Text
@@ -545,14 +542,14 @@ public sealed partial class RepositoryWorkspacePage : Page
              (_automaticallyVerifiedFtpsDraft is { } verified && MatchesSavedConnection(verified) &&
               string.Equals(verified.FtpsCertificateSha256, fingerprint, StringComparison.OrdinalIgnoreCase)));
         return ServerProfilePolicy.Create(selected?.Id ?? Guid.NewGuid().ToString("N"),
-            ServerName.Text, ServerHost.Text, port, ServerUsername.Text, ServerRemoteRoot.Text, reference, transport,
-            DeploymentPathMappings.Parse(ServerMappings.Text, ServerRemoteRoot.Text),
+            ServerName.Text, ServerHost.Text, port, ServerUsername.Text, selected?.RemoteRoot ?? "/", reference, transport,
+            selected?.PathMappings,
             fingerprint, automaticPin);
     }
 
     private bool BeginServerOperation()
     {
-        if (_serverFormBusy || _deployment.IsExecuting || _gitMutationInProgress || ViewModel.IsBusy) return false;
+        if (_serverFormBusy || _deployment.IsExecuting || _gitMutationInProgress || ViewModel.IsBusy || _deployment.Queue.Items.Count>0) return false;
         _serverFormBusy = true;
         ServerEditor.IsEnabled = false;
         ServersList.IsEnabled = false;
@@ -571,7 +568,7 @@ public sealed partial class RepositoryWorkspacePage : Page
 
     private async Task PersistServerDraftAsync(ServerProfile draft, string password, string successMessage)
     {
-        var previousReference = _deployment.Servers.SelectedProfile?.KeyReference;
+        var previousReference = _deployment.Servers.SelectedConnection?.KeyReference;
         if (draft.Transport != ServerTransportKind.Sftp)
         {
             if (!string.IsNullOrEmpty(password))
@@ -581,10 +578,10 @@ public sealed partial class RepositoryWorkspacePage : Page
         }
         await _deployment.Servers.SaveAsync(draft, CancellationToken.None);
         ClearBaselineInput();
-        PopulateServerEditor(_deployment.Servers.SelectedProfile);
+        PopulateServerEditor(_deployment.Servers.SelectedConnection);
         ServerConnectionStatus.Text = successMessage;
         if (previousReference is not null && previousReference != draft.KeyReference &&
-            !_deployment.Servers.Profiles.Any(profile => profile.KeyReference == previousReference))
+            !_deployment.Servers.Connections.Any(profile => profile.KeyReference == previousReference))
         {
             try { _ftpCredentials.Delete(previousReference); }
             catch (IOException) { ServerConnectionStatus.Text += " An unused encrypted credential could not be removed."; }
@@ -600,10 +597,22 @@ public sealed partial class RepositoryWorkspacePage : Page
             await RefreshSavedCertificateBeforeEditingAsync();
             var draft = ReadServerDraft();
             if (!await ConfirmNewFtpsPinAsync(draft)) return;
+            if(_deployment.Servers.SelectedConnection is { } current &&
+                !ServerProfilePolicy.HasSameConnection(current,draft.Host,draft.Port,draft.Username,draft.Transport))
+            {
+                var linked=(await _projects.LoadAsync(CancellationToken.None)).Count(project=>project.TargetId==current.Id);
+                if(linked>0)
+                {
+                    var confirm=new ContentDialog{XamlRoot=XamlRoot,Title="Change shared host connection?",
+                        Content=$"{linked} project(s) use this connection. Their saved paths are retained, but deployment is blocked until each destination is explicitly verified again.",
+                        PrimaryButtonText="Change connection",CloseButtonText="Cancel",DefaultButton=ContentDialogButton.Close};
+                    if(await confirm.ShowAsync()!=ContentDialogResult.Primary)return;
+                }
+            }
             await PersistServerDraftAsync(draft, ServerPassword.Password,
                 draft.Transport == ServerTransportKind.Sftp
-                    ? "Profile saved. Test Connection verifies the account and remote root."
-                    : "Target and protected password saved. You do not need to type the password again. Test Connection verifies the account and remote root.");
+                    ? "Profile saved. Test Connection verifies the account. Set the destination in Project settings."
+                    : "Connection and protected password saved. You do not need to type the password again. Test Connection checks the account root; set project paths in Project settings.");
         }
         catch (Exception ex) { ServerConnectionStatus.Text = "Profile was not saved or could not be reloaded."; ShowError(ex.Message); }
         finally { EndServerOperation(); }
@@ -614,12 +623,18 @@ public sealed partial class RepositoryWorkspacePage : Page
         if (!BeginServerOperation()) return;
         try
         {
-            var selected = _deployment.Servers.SelectedProfile;
+            var selected = _deployment.Servers.SelectedConnection;
+            if(selected is null)throw new InvalidOperationException("Select a host connection.");
+            var linked=(await _projects.LoadAsync(CancellationToken.None)).Count(project=>project.TargetId==selected.Id);
+            var confirm=new ContentDialog{XamlRoot=XamlRoot,Title="Remove saved host connection?",
+                Content=$"{selected.DisplayName} • {selected.Host}:{selected.Port}\n{linked} project(s) use this connection. Their destination settings and history remain saved, but transfers are blocked until a connection is selected again. No remote files are deleted.",
+                PrimaryButtonText="Remove connection",CloseButtonText="Cancel",DefaultButton=ContentDialogButton.Close};
+            if(await confirm.ShowAsync()!=ContentDialogResult.Primary||_deployment.Servers.SelectedConnection!=selected)return;
             await _deployment.Servers.DeleteSelectedAsync(CancellationToken.None);
             ClearBaselineInput();
-            if (selected is not null && !_deployment.Servers.Profiles.Any(p => p.KeyReference == selected.KeyReference))
+            if (selected is not null && !_deployment.Servers.Connections.Any(p => p.KeyReference == selected.KeyReference))
                 _ftpCredentials.Delete(selected.KeyReference);
-            PopulateServerEditor(_deployment.Servers.SelectedProfile);
+            PopulateServerEditor(_deployment.Servers.SelectedConnection);
             ServerConnectionStatus.Text = _deployment.Servers.StatusMessage ?? "Profile removed.";
         }
         catch (Exception ex) { ShowError(ex.Message); }
@@ -635,7 +650,7 @@ public sealed partial class RepositoryWorkspacePage : Page
             await RefreshSavedCertificateBeforeEditingAsync();
             var draft = ReadServerDraft();
             if (draft.Transport == ServerTransportKind.Ftps && draft.FtpsCertificateSha256 is null &&
-                _deployment.Servers.SelectedProfile is { FtpsCertificateSha256: not null } saved && MatchesSavedConnection(saved))
+                _deployment.Servers.SelectedConnection is { FtpsCertificateSha256: not null } saved && MatchesSavedConnection(saved))
             {
                 ServerConnectionStatus.Text = "Save target to deliberately reset the previous certificate before testing again.";
                 return;
@@ -652,15 +667,15 @@ public sealed partial class RepositoryWorkspacePage : Page
             ServerConnectionStatus.Text = $"Testing {draft.Transport} connection to {draft.Host}:{draft.Port}...";
             try
             {
-                await _deployment.Servers.TestDraftConnectionAsync(draft, CancellationToken.None);
+                await _deployment.Servers.TestDraftConnectionAsync(draft with {RemoteRoot="/",PathMappings=null}, CancellationToken.None);
                 ServerConnectionStatus.Text = _deployment.Servers.StatusMessage ?? "Connection succeeded.";
                 // A direct deployment may have automatically pinned the exact saved
                 // target since this editor was populated.
                 if (draft.Transport == ServerTransportKind.Ftps && draft.FtpsCertificateSha256 is null &&
-                    _deployment.Servers.SelectedProfile is { } selected && selected.Id == draft.Id && MatchesSavedConnection(selected))
+                    _deployment.Servers.SelectedConnection is { } selected && selected.Id == draft.Id && MatchesSavedConnection(selected))
                 {
                     await _deployment.Servers.LoadAsync(CancellationToken.None);
-                    if (_deployment.Servers.SelectedProfile is { FtpsCertificateSha256: { } latestPin } latest &&
+                    if (_deployment.Servers.SelectedConnection is { FtpsCertificateSha256: { } latestPin } latest &&
                         latest.Id == draft.Id && MatchesSavedConnection(latest))
                     {
                         FtpsCertificatePin.Text = latestPin;
@@ -679,7 +694,7 @@ public sealed partial class RepositoryWorkspacePage : Page
                 // it; retry now using this exact leaf and never trust a replacement.
                 var confirmedDraft = draft with { FtpsCertificateSha256 = certificate.Sha256, FtpsCertificateAutoPinned = true };
                 ServerConnectionStatus.Text = $"Verifying the first server certificate for {draft.Host}:{draft.Port}...";
-                await _deployment.Servers.TestDraftConnectionAsync(confirmedDraft, CancellationToken.None);
+                await _deployment.Servers.TestDraftConnectionAsync(confirmedDraft with {RemoteRoot="/",PathMappings=null}, CancellationToken.None);
                 await RememberAutomaticFtpsPinAsync(draft, certificate.Sha256);
             }
         }
@@ -691,11 +706,72 @@ public sealed partial class RepositoryWorkspacePage : Page
         finally { temporary?.Dispose(); EndServerOperation(); }
     }
 
-    private async Task LoadCommandsAsync() { try { _commands.SetRepository(ViewModel.RepositoryPath); await _commands.LoadAsync(CancellationToken.None); RefreshCommandsSurface(); } catch (Exception ex) { ShowError(ex.Message); } }
-    private void RefreshCommandsSurface() { var selected = _commands.SelectedCommand; CommandsList.ItemsSource = null; CommandsList.ItemsSource = _commands.Commands; CommandsList.SelectedItem = selected; }
-    private void CommandsList_SelectionChanged(object sender, SelectionChangedEventArgs e) { _commands.SelectedCommand = CommandsList.SelectedItem as SavedCommand; if (_commands.SelectedCommand is not { } c) return; CommandName.Text=c.Name; CommandText.Text=c.CommandText; CommandWorkingDirectory.Text=c.WorkingDirectoryOverride ?? string.Empty; }
-    private async void CommandSave_Click(object sender, RoutedEventArgs e) { try { if(string.IsNullOrWhiteSpace(CommandName.Text)||string.IsNullOrWhiteSpace(CommandText.Text)) throw new InvalidOperationException("Command name and command text are required."); var id=_commands.SelectedCommand?.Id ?? Guid.NewGuid().ToString("N"); await _commands.SaveAsync(new SavedCommand(id,CommandName.Text.Trim(),CommandText.Text.Trim(),string.IsNullOrWhiteSpace(CommandWorkingDirectory.Text)?null:CommandWorkingDirectory.Text.Trim()),CancellationToken.None); RefreshCommandsSurface(); } catch(Exception ex){ShowError(ex.Message);} }
-    private void CommandNew_Click(object sender,RoutedEventArgs e){_commands.SelectedCommand=null;CommandsList.SelectedItem=null;CommandName.Text=CommandText.Text=CommandWorkingDirectory.Text=string.Empty;}
+    private async Task LoadCommandsAsync()
+    {
+        try
+        {
+            _commands.SetRepository(ViewModel.RepositoryPath);
+            UpdateCommandProjectHint();
+            await _commands.LoadAsync(CancellationToken.None);
+            RefreshCommandsSurface();
+        }
+        catch(Exception ex){ShowError(ex.Message);}
+    }
+    private void RefreshCommandsSurface()
+    {
+        var selected = _commands.SelectedCommand;
+        CommandsList.ItemsSource = null;
+        CommandsList.ItemsSource = _commands.Commands;
+        CommandsList.SelectedItem = selected;
+    }
+    private void UpdateCommandProjectHint()
+    {
+        CommandProjectHint.Text = ViewModel.RepositoryPath is {} root
+            ? "Current project: " + root
+            : "No project open. Open a project or explicitly choose Global.";
+    }
+    private void CommandsList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        _commands.SelectedCommand = CommandsList.SelectedItem as SavedCommand;
+        if (_commands.SelectedCommand is not { } c) return;
+        CommandName.Text=c.Name; CommandText.Text=c.CommandText;
+        CommandWorkingDirectory.Text=c.WorkingDirectoryOverride ?? string.Empty;
+        CommandGlobal.IsChecked = c.ProjectRepositoryPath is null;
+    }
+    private async void CommandSave_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            if(string.IsNullOrWhiteSpace(CommandName.Text)||string.IsNullOrWhiteSpace(CommandText.Text))
+                throw new InvalidOperationException("Command name and command text are required.");
+            string? scope = CommandGlobal.IsChecked == true ? null : (ViewModel.RepositoryPath
+                ?? throw new InvalidOperationException("Open a project or explicitly select Global command."));
+            // The form is bound to the current project; an old form must never save into the next project.
+            if(!string.Equals(_commands.RepositoryPath,ViewModel.RepositoryPath,StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Project changed. Reopen Saved commands.");
+            var id=_commands.SelectedCommand?.Id ?? Guid.NewGuid().ToString("N");
+            await _commands.SaveAsync(new SavedCommand(id,CommandName.Text.Trim(),CommandText.Text.Trim(),
+                string.IsNullOrWhiteSpace(CommandWorkingDirectory.Text)?null:CommandWorkingDirectory.Text.Trim(),scope),CancellationToken.None);
+            RefreshCommandsSurface();
+        }
+        catch(Exception ex){ShowError(ex.Message);}
+    }
+    private void ClearCommandEditor()
+    {
+        _commands.SelectedCommand=null;
+        CommandsList.SelectedItem=null;
+        CommandName.Text=CommandText.Text=CommandWorkingDirectory.Text=string.Empty;
+        CommandGlobal.IsChecked = false;
+        UpdateCommandProjectHint();
+    }
+    private void CommandNew_Click(object sender,RoutedEventArgs e)=>ClearCommandEditor();
+    private void ResetCommandProjectSurface()
+    {
+        _commands.SetRepository(ViewModel.RepositoryPath);
+        CommandsList.ItemsSource=Array.Empty<SavedCommand>();
+        ClearCommandEditor();
+        InvalidateTerminalShortcutList();
+    }
     private async void CommandDelete_Click(object sender, RoutedEventArgs e)
     {
         if (_commands.SelectedCommand is not { } command) return;
@@ -716,7 +792,7 @@ public sealed partial class RepositoryWorkspacePage : Page
     private void ChangesList_SelectionChanged(object sender,SelectionChangedEventArgs e){if(!ViewModel.IsBusy&&ChangesList.SelectedItem is ChangedPathRow { IsFolder: false } row && row.Files.FirstOrDefault() is ChangeItemViewModel item)_=ViewModel.LoadDiffAsync(item,CancellationToken.None);}
     private void ReviewStateComboBox_Loaded(object sender,RoutedEventArgs e){if(sender is ComboBox comboBox&&comboBox.DataContext is ChangeItemViewModel item)comboBox.SelectedIndex=(int)item.ReviewState;}
     private void ReviewStateComboBox_SelectionChanged(object sender,SelectionChangedEventArgs e){if(sender is ComboBox comboBox&&comboBox.DataContext is ChangeItemViewModel item&&comboBox.SelectedIndex>=0)item.ReviewState=(ReviewState)comboBox.SelectedIndex;}
-    private void ViewModel_PropertyChanged(object? sender,PropertyChangedEventArgs e){if(e.PropertyName==nameof(RepositoryWorkspaceViewModel.ReviewMode)) UpdateChangesModeSurface();if(e.PropertyName is nameof(RepositoryWorkspaceViewModel.IsBusy) or nameof(RepositoryWorkspaceViewModel.BranchName) or nameof(RepositoryWorkspaceViewModel.RepositoryPath)) UpdateHistoryRefActions();if(e.PropertyName==nameof(RepositoryWorkspaceViewModel.HistoryRefStatus))RefreshQuickProjectSurface();if(e.PropertyName==nameof(RepositoryWorkspaceViewModel.SelectedSection)){UpdateSectionSurface();return;}if(e.PropertyName is nameof(RepositoryWorkspaceViewModel.RepositoryPath) or nameof(RepositoryWorkspaceViewModel.HeadSha) or nameof(RepositoryWorkspaceViewModel.BranchName) or nameof(RepositoryWorkspaceViewModel.HistoryRef)) ResetHistorySelection();if(e.PropertyName==nameof(RepositoryWorkspaceViewModel.RepositoryPath)){ResetProjectDeploymentSurface();ResetMergeViews();_collapsedHistoryBranches.Clear();QueueHistoryBranchRefresh();_commands.SetRepository(ViewModel.RepositoryPath);ClearBaselineInput();ResetProjectFiles();if(ViewModel.SelectedSection==WorkspaceSection.ProjectFiles) LoadProjectFiles();}if(e.PropertyName==nameof(RepositoryWorkspaceViewModel.ErrorMessage))ShowError(ViewModel.ErrorMessage??string.Empty);}
+    private void ViewModel_PropertyChanged(object? sender,PropertyChangedEventArgs e){if(e.PropertyName==nameof(RepositoryWorkspaceViewModel.ReviewMode)) UpdateChangesModeSurface();if(e.PropertyName is nameof(RepositoryWorkspaceViewModel.IsBusy) or nameof(RepositoryWorkspaceViewModel.BranchName) or nameof(RepositoryWorkspaceViewModel.RepositoryPath)) UpdateHistoryRefActions();if(e.PropertyName==nameof(RepositoryWorkspaceViewModel.HistoryRefStatus))RefreshQuickProjectSurface();if(e.PropertyName==nameof(RepositoryWorkspaceViewModel.SelectedSection)){UpdateSectionSurface();return;}if(e.PropertyName is nameof(RepositoryWorkspaceViewModel.RepositoryPath) or nameof(RepositoryWorkspaceViewModel.HeadSha) or nameof(RepositoryWorkspaceViewModel.BranchName) or nameof(RepositoryWorkspaceViewModel.HistoryRef)) ResetHistorySelection();if(e.PropertyName==nameof(RepositoryWorkspaceViewModel.RepositoryPath)){ResetProjectDeploymentSurface();ResetMergeViews();_collapsedHistoryBranches.Clear();QueueHistoryBranchRefresh();ResetCommandProjectSurface();ClearBaselineInput();ResetProjectFiles();if(ViewModel.SelectedSection==WorkspaceSection.ProjectFiles) LoadProjectFiles();}if(e.PropertyName==nameof(RepositoryWorkspaceViewModel.ErrorMessage))ShowError(ViewModel.ErrorMessage??string.Empty);}
     private void ClearBaselineInput()
     {
         if (BaseRefTextBox is null || DeploymentBaselineStatus is null) return;

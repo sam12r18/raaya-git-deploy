@@ -143,7 +143,9 @@ public sealed partial class RepositoryWorkspacePage
             await LoadProjectExclusionsAsync(path);
             await RefreshProjectsAsync();
             await _deployment.LoadServersAsync(CancellationToken.None);
-            _deployment.Servers.SelectedProfile=QuickTarget(); // never inherit another project's destination
+            await _projects.CaptureLegacyDestinationAsync(path,_deployment.Servers.Connections,CancellationToken.None);
+            _currentProject=(await _projects.LoadAsync(CancellationToken.None)).SingleOrDefault(p=>string.Equals(p.RepositoryPath,path,StringComparison.OrdinalIgnoreCase));
+            ConfigureCurrentProjectDestination();
         }
         finally
         {
@@ -232,10 +234,16 @@ public sealed partial class RepositoryWorkspacePage
         LocalChanges_Click(sender,e);
     }
 
+    private void ConfigureCurrentProjectDestination() =>
+        _deployment.Servers.ConfigureProjectDestination(connections =>
+            _currentProject is { } current && string.Equals(current.RepositoryPath,ViewModel.RepositoryPath,StringComparison.OrdinalIgnoreCase)
+                ? current.ResolveTarget(connections) : null);
+
     private ServerProfile? QuickTarget()
     {
         if(_currentProject is null||!string.Equals(_currentProject.RepositoryPath,ViewModel.RepositoryPath,StringComparison.OrdinalIgnoreCase))return null;
-        return _currentProject.ResolveTarget(_deployment.Servers.Profiles);
+        var effective=_deployment.Servers.Profiles.SingleOrDefault();
+        return effective is not null && _currentProject.TargetId==effective.Id && _currentProject.TargetFingerprint==ServerTargetIdentity.Fingerprint(effective) ? effective : null;
     }
 
     private void RefreshQuickProjectSurface()

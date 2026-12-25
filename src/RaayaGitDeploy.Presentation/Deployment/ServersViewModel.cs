@@ -7,6 +7,8 @@ public sealed class ServersViewModel
     private readonly IServerProfileStore _store;
     private readonly IRemoteTransport _transport;
     private bool _hasLoaded;
+    private Func<IReadOnlyList<ServerProfile>, ServerProfile?>? _projectDestination;
+    private ServerProfile? _selectedConnection;
 
     public ServersViewModel(IServerProfileStore store, IRemoteTransport transport)
     {
@@ -14,24 +16,76 @@ public sealed class ServersViewModel
         _transport = transport ?? throw new ArgumentNullException(nameof(transport));
     }
 
+    // Profiles are effective deployable targets in desktop project scope.
+    // Connections are the raw persisted records used by the connection editor.
     public IReadOnlyList<ServerProfile> Profiles { get; private set; } = [];
+    public IReadOnlyList<ServerProfile> Connections { get; private set; } = [];
     public ServerProfile? SelectedProfile { get; set; }
+    public ServerProfile? SelectedConnection
+    {
+        get => _projectDestination is null ? SelectedProfile : _selectedConnection;
+        set { if (_projectDestination is null) SelectedProfile = value; else _selectedConnection = value; }
+    }
+
+    public void ConfigureProjectDestination(Func<IReadOnlyList<ServerProfile>, ServerProfile?> resolver)
+    {
+        ArgumentNullException.ThrowIfNull(resolver);
+        _projectDestination = resolver;
+        RebuildProjectDestination();
+    }
+
+    private static bool SameProfile(ServerProfile left,ServerProfile right) =>
+        System.Text.Json.JsonSerializer.Serialize(left)==System.Text.Json.JsonSerializer.Serialize(right);
+
+    private void RebuildProjectDestination()
+    {
+        if (_projectDestination is null) return;
+        var effective = _projectDestination(Connections);
+        var previous = SelectedProfile;
+        if(effective is not null && previous is not null && SameProfile(effective,previous)) effective=previous;
+        Profiles=effective is null?[]:[effective];
+        SelectedProfile=effective;
+        if (_selectedConnection is not null)
+            _selectedConnection=Connections.FirstOrDefault(x=>x.Id==_selectedConnection.Id);
+    }
     public bool IsBusy { get; private set; }
     public string? StatusMessage { get; private set; }
     public bool HasError { get; private set; }
-    internal ServersViewModel ForReview(ServerProfile profile) => new(_store, _transport)
+    internal ServersViewModel ForReview(ServerProfile profile)
     {
-        Profiles = Profiles,
-        SelectedProfile = profile
-    };
+        var resolver=_projectDestination;
+        return new(_store, _transport)
+        {
+            Profiles = Profiles,
+            Connections = Connections,
+            SelectedProfile = profile,
+            _projectDestination = resolver is null ? null : connections =>
+            {
+                var current=resolver(connections);
+                return current is not null && current.Id==profile.Id &&
+                    ServerTargetIdentity.Fingerprint(current)==ServerTargetIdentity.Fingerprint(profile)
+                    ? current : null;
+            }
+        };
+    }
 
-    public bool CanTestConnection => !IsBusy && SelectedProfile is not null;
+    public bool CanTestConnection => !IsBusy && SelectedConnection is not null;
 
     public Task LoadAsync(CancellationToken cancellationToken) =>
         RunAsync("Loading server profiles...", async () =>
         {
             var previous = SelectedProfile;
+            var previousConnection = SelectedConnection;
             var loaded = await _store.LoadAsync(cancellationToken);
+            Connections=loaded.Select(profile=>previousConnection is not null&&profile.Id==previousConnection.Id&&SameProfile(profile,previousConnection)?previousConnection:profile).ToArray();
+            if(_projectDestination is not null)
+            {
+                _selectedConnection=previousConnection is null ? null : Connections.FirstOrDefault(p=>p.Id==previousConnection.Id);
+                RebuildProjectDestination();
+                _hasLoaded=true;
+                StatusMessage=$"Loaded {Connections.Count} connection(s).";
+                return;
+            }
             // Preserve object identity for unchanged reviewed profiles. A deleted target must
             // never silently turn into the first (possibly unrelated) server.
             Profiles = loaded.Select(profile => previous is not null && profile.Id == previous.Id &&
@@ -76,28 +130,35 @@ public sealed class ServersViewModel
     public Task SaveAsync(ServerProfile profile, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(profile);
+        if(profile.UsesProjectDestination) throw new InvalidOperationException("Save project paths in Project settings, not the connection store.");
         return RunAsync("Saving server profile...", async () =>
         {
             await _store.UpsertAsync(profile, cancellationToken);
             _hasLoaded = true;
-            Profiles = await _store.LoadAsync(cancellationToken);
-            SelectedProfile = Profiles.FirstOrDefault(item => item.Id == profile.Id);
+            Connections = await _store.LoadAsync(cancellationToken);
+            if(_projectDestination is not null)
+            {
+                _selectedConnection=Connections.FirstOrDefault(item=>item.Id==profile.Id);
+                RebuildProjectDestination();
+            }
+            else { Profiles=Connections; SelectedProfile=Profiles.FirstOrDefault(item=>item.Id==profile.Id); }
             StatusMessage = $"Saved server profile '{profile.DisplayName}'.";
         });
     }
 
     public Task DeleteSelectedAsync(CancellationToken cancellationToken)
     {
-        var selected = SelectedProfile
+        var selected = SelectedConnection
             ?? throw new InvalidOperationException("Select a server profile before deleting it.");
 
         return RunAsync("Deleting server profile...", async () =>
         {
             await _store.DeleteAsync(selected.Id, cancellationToken);
             _hasLoaded = true;
-            Profiles = await _store.LoadAsync(cancellationToken);
-            SelectedProfile = null;
-            StatusMessage = Profiles.Count == 0
+            Connections = await _store.LoadAsync(cancellationToken);
+            if(_projectDestination is not null) { _selectedConnection=null; RebuildProjectDestination(); }
+            else { Profiles=Connections; SelectedProfile=null; }
+            StatusMessage = Connections.Count == 0
                 ? "No server profiles yet."
                 : $"Deleted '{selected.DisplayName}'.";
         });
@@ -105,7 +166,7 @@ public sealed class ServersViewModel
 
     public Task TestSelectedConnectionAsync(CancellationToken cancellationToken)
     {
-        var selected = SelectedProfile
+        var selected = SelectedConnection
             ?? throw new InvalidOperationException("Select a server profile before testing the connection.");
 
         return TestDraftConnectionAsync(selected, cancellationToken);

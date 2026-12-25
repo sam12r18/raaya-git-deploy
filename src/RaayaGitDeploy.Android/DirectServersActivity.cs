@@ -22,8 +22,6 @@ public sealed class DirectServersActivity : Activity
     private EditText _port = null!;
     private EditText _username = null!;
     private EditText _password = null!;
-    private EditText _root = null!;
-    private EditText _mappings = null!;
     private CheckBox _ftps = null!;
     private CheckBox _allowPlain = null!;
     private Button _save = null!;
@@ -65,9 +63,7 @@ public sealed class DirectServersActivity : Activity
         _username = Field(root, "Username");
         _password = Field(root, "Password (برای تغییر یا ثبت)", global::Android.Text.InputTypes.ClassText | global::Android.Text.InputTypes.TextVariationPassword);
         _password.SaveEnabled = false;
-        _root = Field(root, "ریشهٔ مقصد (مثلاً /)");
-        _mappings = Field(root, "مسیرها؛ هر خط: پوشه محلی => مسیر مقصد", multiline: true);
-        _mappings.Hint = "app => /core/app\npublic => /public_html";
+        root.AddView(new TextView(this){Text="مسیرها در تنظیمات پروژه ذخیره می‌شوند."});
         _ftps = new CheckBox(this) { Text = "FTPS صریح (پیشنهادی)، TLS فعال" };
         _allowPlain = new CheckBox(this) { Text = "می‌دانم FTP معمولی رمز و فایل‌ها را بدون رمزنگاری ارسال می‌کند." };
         _ftps.CheckedChange += (_, _) => {
@@ -109,9 +105,6 @@ public sealed class DirectServersActivity : Activity
         _port.Text = (profile?.Port ?? 21).ToString();
         _username.Text = profile?.Username ?? "";
         _password.Text = "";
-        _root.Text = profile?.RemoteRoot ?? "/";
-        _mappings.Text = profile?.PathMappings is { } mappings
-            ? string.Join("\n", mappings.Select(rule => $"{rule.LocalPrefix} => {rule.RemoteDirectory}")) : "";
         _ftps.Checked = profile?.Transport != ServerTransportKind.Ftp;
         _allowPlain.Checked = false;
         _allowPlain.Visibility = _ftps.Checked ? ViewStates.Gone : ViewStates.Visible;
@@ -122,10 +115,10 @@ public sealed class DirectServersActivity : Activity
     {
         if (!int.TryParse(_port.Text, out var port)) throw new ArgumentException("شماره پورت معتبر نیست.");
         var draft = new DirectServerDraft(_selectedId, _name.Text ?? "", _host.Text ?? "", port, _username.Text ?? "",
-            _root.Text ?? "", _mappings.Text ?? "", _ftps.Checked ? ServerTransportKind.Ftps : ServerTransportKind.Ftp);
+            "/", "", _ftps.Checked ? ServerTransportKind.Ftps : ServerTransportKind.Ftp);
         var password = _password.Text;
         _password.Text = "";
-        var saved = await _service.SaveAsync(draft, password, _allowPlain.Checked, ct);
+        var saved = await _service.SaveConnectionAsync(draft, password, _allowPlain.Checked, ct);
         Edit(saved);
         await LoadAsync(ct);
         _status.Text = "پروفایل ذخیره شد؛ برای تست از دکمهٔ همان سرور استفاده کنید.";
@@ -139,14 +132,14 @@ public sealed class DirectServersActivity : Activity
         foreach (var profile in profiles)
         {
             _rows.AddView(new TextView(this) {
-                Text = $"{profile.DisplayName}\n{profile.Transport} • {profile.Host}:{profile.Port}\n{profile.RemoteRoot}",
+                Text = $"{profile.DisplayName}\n{profile.Transport} • {profile.Host}:{profile.Port}",
                 TextSize = 16
             });
             var edit = new Button(this) { Text = "ویرایش" };
             edit.Click += (_, _) => { if (!_busy) Edit(profile); };
             var test = new Button(this) { Text = "تست اتصال پروفایل ذخیره‌شده" };
             test.Click += async (_, _) => await RunAsync(async token => {
-                _status.Text = "در حال بررسی اتصال و پوشه مقصد...";
+                _status.Text = "در حال بررسی اتصال و ریشه حساب...";
                 // A plain FTP test must also be an explicit conscious action.
                 if (profile.Transport == ServerTransportKind.Ftp && !await ConfirmPlainAsync())
                 {
@@ -154,7 +147,7 @@ public sealed class DirectServersActivity : Activity
                     return;
                 }
                 var count = await _service.TestAsync(profile.Id, token);
-                _status.Text = $"اتصال برقرار شد؛ {count} مورد در پوشه مقصد خوانده شد.";
+                _status.Text = $"اتصال برقرار شد؛ {count} مورد در ریشه حساب خوانده شد.";
                 await LoadAsync(token);
             });
             _rows.AddView(edit);
@@ -199,7 +192,7 @@ public sealed class DirectServersActivity : Activity
 
     private void Controls()
     {
-        foreach (var control in new View[] { _save, _new, _name, _host, _port, _username, _password, _root, _mappings, _ftps, _allowPlain })
+        foreach (var control in new View[] { _save, _new, _name, _host, _port, _username, _password, _ftps, _allowPlain })
             control.Enabled = !_busy;
         foreach (var action in _savedActions) action.Enabled = !_busy;
     }

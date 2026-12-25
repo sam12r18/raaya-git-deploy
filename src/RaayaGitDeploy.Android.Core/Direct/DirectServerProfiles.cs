@@ -17,7 +17,19 @@ public sealed class DirectServerProfiles(IServerProfileStore profiles, IDirectFt
 {
     public Task<IReadOnlyList<ServerProfile>> LoadAsync(CancellationToken ct) => profiles.LoadAsync(ct);
 
-    public async Task<ServerProfile> SaveAsync(DirectServerDraft draft, string? password, bool allowPlaintext, CancellationToken ct)
+    /// <summary>Connection editor: never change the legacy path snapshot, which is needed for project migration.</summary>
+    public async Task<ServerProfile> SaveConnectionAsync(DirectServerDraft draft,string? password,bool allowPlaintext,CancellationToken ct)
+    {
+        var existing=draft.Id is null?null:(await profiles.LoadAsync(ct).ConfigureAwait(false)).SingleOrDefault(p=>p.Id==draft.Id)
+            ?? throw new InvalidOperationException("The selected saved connection is missing.");
+        var mappings=string.Join("\n",(existing?.PathMappings??[]).Select(m=>$"{m.LocalPrefix} => {m.RemoteDirectory}"));
+        return await SaveInternalAsync(draft with{RemoteRoot=existing?.RemoteRoot??"/",Mappings=mappings},password,allowPlaintext,true,ct).ConfigureAwait(false);
+    }
+
+    public Task<ServerProfile> SaveAsync(DirectServerDraft draft,string? password,bool allowPlaintext,CancellationToken ct)
+        =>SaveInternalAsync(draft,password,allowPlaintext,false,ct);
+
+    private async Task<ServerProfile> SaveInternalAsync(DirectServerDraft draft, string? password, bool allowPlaintext,bool preserveLegacyPaths,CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(draft);
         if (draft.Transport is not (ServerTransportKind.Ftp or ServerTransportKind.Ftps))
@@ -43,6 +55,8 @@ public sealed class DirectServerProfiles(IServerProfileStore profiles, IDirectFt
         var profile = ServerProfilePolicy.Create(existing?.Id ?? Guid.NewGuid().ToString("N"), draft.DisplayName,
             draft.Host, port, draft.Username, root, reference, draft.Transport, mappings,
             sameConnection ? existing?.FtpsCertificateSha256 : null, sameConnection && existing!.FtpsCertificateAutoPinned);
+        if(preserveLegacyPaths&&existing is not null)
+            profile=profile with{RemoteRoot=existing.RemoteRoot,PathMappings=existing.PathMappings};
 
         if (useNewPassword) await secrets.SaveAsync(reference, password!, ct).ConfigureAwait(false);
         try { await profiles.UpsertAsync(profile, ct).ConfigureAwait(false); }
@@ -61,8 +75,10 @@ public sealed class DirectServerProfiles(IServerProfileStore profiles, IDirectFt
     {
         var profile = (await profiles.LoadAsync(ct).ConfigureAwait(false)).FirstOrDefault(candidate => candidate.Id == profileId)
             ?? throw new ArgumentException("Select a saved server profile.", nameof(profileId));
-        // ListAsync provides the established saved-profile FTPS pin policy; it only reads the configured root.
-        var entries = await transport.ListAsync(profile, profile.RemoteRoot, ct).ConfigureAwait(false);
+        // A host-only test checks the account root, not an old project's legacy path.
+        // The derived probe still uses the saved connection and its exact FTPS trust policy.
+        var probe=profile with{RemoteRoot="/",PathMappings=null,UsesProjectDestination=true};
+        var entries = await transport.ListAsync(probe, "/", ct).ConfigureAwait(false);
         return entries.Count;
     }
 }
