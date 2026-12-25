@@ -6,3 +6,9 @@
 - New untouched blank test-rule drafts cannot block saving unrelated settings due to delayed WinUI control notifications. Invalid edited rules still require correction, with the reason in the fixed status area, not only inside the expander.
 - No deployment, network credential changes or transfer is initiated by saving project settings.
 - Verification: structural regression checks (page, two panes and save/readback flow), XAML event matching, catalog persistence test for icon + exact binding + preview + exclusions + test rules. Native UI interaction requires a Windows run.
+
+## Project names
+
+- General & destination now includes **Project name**. Enter a local label up to 120 characters (including Persian), select Save settings, or choose **Use folder name** to restore the previous default. Existing catalogs without a label still use the repository folder name.
+- The label appears in My projects, Project settings and the workspace header; the real repository path stays visible. Saving/reopening preserves the name independently from the canonical repository path, Git refs, destination, icon, tests, and publication history. Nothing is renamed on disk or uploaded.
+- Catalog readback verifies the name with the rest of the selected settings. Local tests cover old catalogs, renamed projects with identical folder names, restoring the default, invalid labels and preservation of destination/publication evidence.

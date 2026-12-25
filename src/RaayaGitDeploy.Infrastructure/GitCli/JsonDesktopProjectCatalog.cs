@@ -4,7 +4,7 @@ using RaayaGitDeploy.Core.Deployment;
 namespace RaayaGitDeploy.Infrastructure.GitCli;
 
 /// <summary>Local path and explicit destination binding only; never credentials.</summary>
-public sealed record DesktopProjectEntry(string RepositoryPath,string? TargetId=null,string? TargetFingerprint=null,bool PreviewBeforeUpload=false,string? TargetLabel=null,string? BranchName=null,int? Ahead=null,int? Behind=null,IReadOnlyList<DesktopCommitPublication>? Publications=null,IReadOnlyList<string>? ExcludedPaths=null,string? IconFile=null,IReadOnlyList<ProjectTestRule>? TestRules=null,IReadOnlyList<ProjectTestRunRecord>? TestRuns=null)
+public sealed record DesktopProjectEntry(string RepositoryPath,string? TargetId=null,string? TargetFingerprint=null,bool PreviewBeforeUpload=false,string? TargetLabel=null,string? BranchName=null,int? Ahead=null,int? Behind=null,IReadOnlyList<DesktopCommitPublication>? Publications=null,IReadOnlyList<string>? ExcludedPaths=null,string? IconFile=null,IReadOnlyList<ProjectTestRule>? TestRules=null,IReadOnlyList<ProjectTestRunRecord>? TestRuns=null,string? DisplayName=null)
 {
     public IReadOnlyList<ProjectTestRule> ValidatedTestRules()=> (TestRules??[]).Select(ProjectTestRule.Normalize).ToArray();
     public ProjectTestRunRecord? LastTestRun(string head,IEnumerable<string> selected)
@@ -22,15 +22,25 @@ public sealed record DesktopProjectEntry(string RepositoryPath,string? TargetId=
         return result?.ComparedHead is null&&(result?.State is CommitPublicationState.NotPublished or CommitPublicationState.Partial)
             ?null:result;
     }
-    public string Name => Path.GetFileName(Path.TrimEndingDirectorySeparator(RepositoryPath));
+    public string Name => DisplayName ?? Path.GetFileName(Path.TrimEndingDirectorySeparator(RepositoryPath));
+    public static string? NormalizeDisplayName(string? value)
+    {
+        if(value is null) return null;
+        if(value.Any(char.IsControl) || value.Contains('\u2028') || value.Contains('\u2029'))
+            throw new ArgumentException("Project name must be a single line.");
+        var trimmed=value.Trim();
+        if(trimmed.Length>120) throw new ArgumentException("Project name must be 120 characters or fewer.");
+        return trimmed.Length==0?null:trimmed;
+    }
     public string Destination => TargetLabel ?? "No target bound";
     public string GitSummary => $"{BranchName??"Branch not read"} • {(Behind.HasValue?$"{Behind} incoming / {Ahead} ahead":"incoming unknown")}";
     public bool MatchesProjectSettings(DesktopProjectEntry original, ServerProfile? chosen, bool preview,
-        IReadOnlyList<string> exclusions, string? iconFile, IReadOnlyList<ProjectTestRule> testRules)
+        IReadOnlyList<string> exclusions, string? iconFile, IReadOnlyList<ProjectTestRule> testRules, string? displayName=null)
     {
         var expectedId=chosen?.Id??original.TargetId;
         var expectedFingerprint=chosen is null?original.TargetFingerprint:ServerTargetIdentity.Fingerprint(chosen);
         return string.Equals(RepositoryPath,original.RepositoryPath,OperatingSystem.IsWindows()?StringComparison.OrdinalIgnoreCase:StringComparison.Ordinal)
+            && DisplayName==(displayName is null ? original.DisplayName : NormalizeDisplayName(displayName))
             && TargetId==expectedId && TargetFingerprint==expectedFingerprint && PreviewBeforeUpload==preview && IconFile==iconFile
             && ExclusionRules().SequenceEqual(ProjectPathExclusions.Normalize(exclusions),StringComparer.OrdinalIgnoreCase)
             && ValidatedTestRules().Select(r=>r.Fingerprint).SequenceEqual(testRules.Select(ProjectTestRule.Normalize).Select(r=>r.Fingerprint),StringComparer.Ordinal);
@@ -69,15 +79,16 @@ public sealed class JsonDesktopProjectCatalog(string storagePath)
     }
 
     public Task SaveProjectSettingsAsync(string path, ServerProfile? profile, bool preview,
-        IReadOnlyList<string> exclusions, string? iconFile, CancellationToken ct,IReadOnlyList<ProjectTestRule>? testRules=null)
+        IReadOnlyList<string> exclusions, string? iconFile, CancellationToken ct,IReadOnlyList<ProjectTestRule>? testRules=null,string? displayName=null)
     {
         if (iconFile is not null && !DesktopProjectIconStore.IsValidName(iconFile)) throw new ArgumentException("Invalid project icon.");
         var normalizedRules=testRules is null?null:NormalizeTestRules(testRules);
+        var normalizedName=DesktopProjectEntry.NormalizeDisplayName(displayName);
         return UpdateAsync(path, existing =>
         {
             if (existing is null) throw new InvalidOperationException("Open the project first.");
             var rules = ProjectPathExclusions.Normalize(exclusions);
-            var changed = existing with { IconFile = iconFile, PreviewBeforeUpload = preview, ExcludedPaths = rules, TestRules=normalizedRules??existing.TestRules,
+            var changed = existing with { DisplayName = displayName is null ? existing.DisplayName : normalizedName, IconFile = iconFile, PreviewBeforeUpload = preview, ExcludedPaths = rules, TestRules=normalizedRules??existing.TestRules,
                 Publications = existing.ExclusionRules().SequenceEqual(rules, StringComparer.OrdinalIgnoreCase) ? existing.Publications : [] };
             return profile is null ? changed : changed with { TargetId = profile.Id, TargetFingerprint = ServerTargetIdentity.Fingerprint(profile),
                 TargetLabel = $"{profile.DisplayName} • {profile.Transport} {profile.Host}:{profile.Port}" };

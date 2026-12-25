@@ -178,6 +178,67 @@ public sealed class JsonDesktopProjectCatalogTests
     }
 
     [Fact]
+    public async Task ExistingCatalogWithoutDisplayNameUsesFolderName()
+    {
+        var ct=TestContext.Current.CancellationToken;
+        var folder=Path.Combine(Path.GetTempPath(),Guid.NewGuid().ToString("N"));
+        var file=Path.Combine(folder,"projects.json");
+        var root=Path.Combine(folder,"repository");
+        try {
+            Directory.CreateDirectory(folder);
+            await File.WriteAllTextAsync(file,System.Text.Json.JsonSerializer.Serialize(new[]{new{repositoryPath=root}}),ct);
+            var project=Assert.Single(await new JsonDesktopProjectCatalog(file).LoadAsync(ct));
+            Assert.Equal(root,project.RepositoryPath);
+            Assert.Equal("repository",project.Name);
+            Assert.Null(project.DisplayName);
+        } finally {if(Directory.Exists(folder))Directory.Delete(folder,true);}
+    }
+
+    [Fact]
+    public async Task DisplayNameIsLocalAndPreservesRepositoryDestinationAndPublicationEvidence()
+    {
+        var ct=TestContext.Current.CancellationToken;
+        var folder=Path.Combine(Path.GetTempPath(),Guid.NewGuid().ToString("N"));
+        var file=Path.Combine(folder,"projects.json");
+        var root=Path.Combine(folder,"api");
+        var other=Path.Combine(folder,"other","api");
+        var target=ServerProfilePolicy.Create("prod","Prod","ftp.example.test",21,"user","/","private-reference",ServerTransportKind.Ftps);
+        var sha=new string('a',40);
+        var evidence=new CommitPublicationResult(CommitPublicationState.Published,1,0,0,0,ServerTargetIdentity.Fingerprint(target),DateTimeOffset.UtcNow);
+        try {
+            var store=new JsonDesktopProjectCatalog(file);
+            await store.RememberAsync(root,ct);
+            await store.RememberAsync(other,ct);
+            await store.BindAsync(root,target,true,ct,["docs"]);
+            await store.RecordBranchAsync(root,"main",1,2,ct);
+            await store.RecordPublicationAsync(root,sha,evidence,ct);
+            var original=(await store.LoadAsync(ct)).Single(x=>x.RepositoryPath==root);
+            Assert.Equal("api",original.Name);
+            Assert.Null(original.DisplayName);
+            await store.SaveProjectSettingsAsync(root,null,true,["docs"],null,ct,displayName:"  تک‌سی API  ");
+            var records=await new JsonDesktopProjectCatalog(file).LoadAsync(ct);
+            var renamed=records.Single(x=>x.RepositoryPath==root);
+            Assert.Equal("تک‌سی API",renamed.Name);
+            Assert.Equal("api",records.Single(x=>x.RepositoryPath==other).Name);
+            Assert.Equal(root,renamed.RepositoryPath);
+            Assert.Equal(original.TargetFingerprint,renamed.TargetFingerprint);
+            Assert.Equal(original.GitSummary,renamed.GitSummary);
+            Assert.Equal(evidence,renamed.PublicationFor(sha,target));
+            Assert.True(renamed.MatchesProjectSettings(original,null,true,["docs"],null,[],"تک‌سی API"));
+            Assert.False(renamed.MatchesProjectSettings(original,null,true,["docs"],null,[],"Wrong"));
+            await store.SaveProjectSettingsAsync(root,null,true,["docs"],null,ct);
+            Assert.Equal("تک‌سی API",(await store.LoadAsync(ct)).Single(x=>x.RepositoryPath==root).Name);
+            await Assert.ThrowsAsync<ArgumentException>(()=>store.SaveProjectSettingsAsync(root,null,true,["docs"],null,ct,displayName:"two\nlines"));
+            await Assert.ThrowsAsync<ArgumentException>(()=>store.SaveProjectSettingsAsync(root,null,true,["docs"],null,ct,displayName:new string('a',121)));
+            await store.SaveProjectSettingsAsync(root,null,true,["docs"],null,ct,displayName:" ");
+            var restored=(await store.LoadAsync(ct)).Single(x=>x.RepositoryPath==root);
+            Assert.Equal("api",restored.Name);
+            Assert.Null(restored.DisplayName);
+            Assert.Equal(evidence,restored.PublicationFor(sha,target));
+        } finally {if(Directory.Exists(folder))Directory.Delete(folder,true);}
+    }
+
+    [Fact]
     public async Task BindingCannotCreateAnUnopenedProject()
     {
         var ct=TestContext.Current.CancellationToken;

@@ -17,6 +17,9 @@ public sealed partial class RepositoryWorkspacePage
     {
         _headerIconVersion++;
         ProjectHeaderIcon.Source = DefaultProjectIcon();
+        ProjectHeaderDisplayName.Text=string.Empty;
+        ProjectHeaderDisplayName.Visibility=Visibility.Collapsed;
+        ProjectHeaderRepositoryPath.FontSize=15;
     }
 
     private async Task RefreshProjectHeaderIconAsync()
@@ -24,7 +27,15 @@ public sealed partial class RepositoryWorkspacePage
         ResetProjectHeaderIcon();
         var version = _headerIconVersion;
         var project = _currentProject;
-        if (project is null || project.RepositoryPath != ViewModel.RepositoryPath || _projectIcons.Resolve(project.IconFile) is not { } path) return;
+        if (project is null || !SameSettingsRoot(project.RepositoryPath,ViewModel.RepositoryPath)) return;
+        if(project.DisplayName is not null)
+        {
+            ProjectHeaderDisplayName.Text=project.Name;
+            ToolTipService.SetToolTip(ProjectHeaderDisplayName,project.Name);
+            ProjectHeaderDisplayName.Visibility=Visibility.Visible;
+            ProjectHeaderRepositoryPath.FontSize=12;
+        }
+        if (_projectIcons.Resolve(project.IconFile) is not { } path) return;
         try
         {
             var image = await ReadIconAsync(await StorageFile.GetFileFromPathAsync(path));

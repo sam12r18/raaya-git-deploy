@@ -186,7 +186,10 @@
     <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="0"/></Grid.RowDefinitions>
     <Image x:Name="ProjectHeaderIcon" Width="32" Height="32" Source="ms-appx:///Assets/Brand/mark.png" Stretch="Uniform" VerticalAlignment="Center" AutomationProperties.Name="Project icon"/>
-    <TextBlock Grid.Column="1" x:Name="ProjectHeaderPath" Text="{x:Bind ViewModel.RepositoryDisplayPath, Mode=OneWay}" ToolTipService.ToolTip="{x:Bind ViewModel.RepositoryDisplayPath, Mode=OneWay}" FontSize="15" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+    <StackPanel Grid.Column="1" x:Name="ProjectHeaderPath" VerticalAlignment="Center" Spacing="1">
+      <TextBlock x:Name="ProjectHeaderDisplayName" Visibility="Collapsed" FontSize="15" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+      <TextBlock x:Name="ProjectHeaderRepositoryPath" Text="{x:Bind ViewModel.RepositoryDisplayPath, Mode=OneWay}" ToolTipService.ToolTip="{x:Bind ViewModel.RepositoryDisplayPath, Mode=OneWay}" FontSize="15" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+    </StackPanel>
     <Border Grid.Column="2" x:Name="ProjectHeaderBranch" Background="{ThemeResource WorkbenchSoftFillBrush}" CornerRadius="5" Padding="7,4" MaxWidth="180" VerticalAlignment="Center">
       <Grid ColumnSpacing="4"><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><TextBlock Text="Branch" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/><TextBlock Grid.Column="1" Text="{x:Bind ViewModel.BranchName, Mode=OneWay}" ToolTipService.ToolTip="{x:Bind ViewModel.BranchName, Mode=OneWay}" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/></Grid>
     </Border>
@@ -359,6 +362,13 @@
           <StackPanel Spacing="3">
             <TextBlock Text="General &amp; destination" FontSize="16" FontWeight="SemiBold"/>
             <TextBlock Text="Project identity and deployment connection." TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="12"/>
+          </StackPanel>
+          <StackPanel Spacing="5">
+            <Grid ColumnSpacing="8"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+              <TextBox x:Name="ProjectSettingsDisplayName" Header="Project name" MaxLength="120" TextChanged="ProjectSettingsDisplayName_Changed" HorizontalAlignment="Stretch"/>
+              <Button Grid.Column="1" x:Name="ProjectSettingsResetName" Content="Use folder name" Click="ProjectSettingsResetName_Click" VerticalAlignment="Bottom"/>
+            </Grid>
+            <TextBlock Text="A local display name only. The repository folder, Git connection and deployment destination do not change." FontSize="12" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
           </StackPanel>
           <ContentControl x:Name="ProjectSettingsIconHost" HorizontalContentAlignment="Stretch"/>
           <Border Height="1" Background="{ThemeResource CardStrokeColorDefaultBrush}"/>

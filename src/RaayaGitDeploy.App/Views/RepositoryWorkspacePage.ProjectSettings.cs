@@ -26,6 +26,8 @@ public sealed partial class RepositoryWorkspacePage
         ProjectSettingsBack.Content="Cancel / Back";
         _settingsPopulating=true;
         ProjectSettingsName.Text=Path.GetFileName(Path.TrimEndingDirectorySeparator(root));
+        ProjectSettingsDisplayName.PlaceholderText=ProjectSettingsName.Text;
+        ProjectSettingsDisplayName.Text=string.Empty;
         ProjectSettingsPath.Text=root;
         ToolTipService.SetToolTip(ProjectSettingsPath,root);
         ProjectSettingsIconHost.Content=null;
@@ -45,6 +47,8 @@ public sealed partial class RepositoryWorkspacePage
             ProjectSettingsTarget.ItemsSource=choices;
             var target=entry.ResolveTarget(_deployment.Servers.Profiles);
             ProjectSettingsTarget.SelectedItem=choices.FirstOrDefault(x=>ReferenceEquals(x.Profile,target));
+            ProjectSettingsName.Text=entry.Name;
+            ProjectSettingsDisplayName.Text=entry.DisplayName??string.Empty;
             ProjectSettingsPreview.IsChecked=entry.PreviewBeforeUpload;
             ProjectSettingsExclusions.Text=string.Join(Environment.NewLine,entry.ExclusionRules());
             _settingsIcon=new ProjectIconEditor(this,entry.IconFile,MarkSettingsEdited);
@@ -71,7 +75,8 @@ public sealed partial class RepositoryWorkspacePage
     {
         _settingsBusy=busy;
         ProjectSettingsColumns.IsHitTestVisible=!busy;
-        ProjectSettingsTarget.IsEnabled=ProjectSettingsPreview.IsEnabled=ProjectSettingsExclusions.IsEnabled=!busy&&_settingsOriginal is not null;
+        ProjectSettingsTarget.IsEnabled=ProjectSettingsPreview.IsEnabled=ProjectSettingsExclusions.IsEnabled=
+            ProjectSettingsDisplayName.IsEnabled=ProjectSettingsResetName.IsEnabled=!busy&&_settingsOriginal is not null;
         ProjectSettingsIconHost.IsEnabled=ProjectSettingsTestsHost.IsEnabled=!busy&&_settingsOriginal is not null;
         ProjectSettingsManageTargets.IsEnabled=!busy;
         ProjectSettingsBack.IsEnabled=!busy;
@@ -100,6 +105,11 @@ public sealed partial class RepositoryWorkspacePage
         if (!_projectSettingsOpen) return;
         UpdateSettingsTargetHint();
         MarkSettingsEdited();
+    }
+    private void ProjectSettingsDisplayName_Changed(object sender,TextChangedEventArgs e)=>MarkSettingsEdited();
+    private void ProjectSettingsResetName_Click(object sender,RoutedEventArgs e)
+    {
+        if(!_settingsBusy && _settingsOriginal is not null) ProjectSettingsDisplayName.Text=string.Empty;
     }
     private void ProjectSettingsPreview_Changed(object sender,RoutedEventArgs e)=>MarkSettingsEdited();
     private void ProjectSettingsExclusions_Changed(object sender,TextChangedEventArgs e)=>MarkSettingsEdited();
@@ -136,6 +146,8 @@ public sealed partial class RepositoryWorkspacePage
             if (!testEditor.ValidateDraft(out var ruleError))
                 throw new InvalidOperationException("Test rules: "+ruleError);
             var testRules=testEditor.GetRules();
+            var displayName=ProjectSettingsDisplayName.Text;
+            _=DesktopProjectEntry.NormalizeDisplayName(displayName);
             var choice=(ProjectSettingsTarget.SelectedItem as UploadTargetOption)?.Profile;
             if (choice is not null && !_deployment.Servers.Profiles.Contains(choice))
                 throw new InvalidOperationException("The chosen target changed. Reopen Project settings and choose the intended target.");
@@ -144,11 +156,15 @@ public sealed partial class RepositoryWorkspacePage
             var icon=await iconEditor.SaveAsync();
             if (!SameSettingsRoot(ViewModel.RepositoryPath,root) || HistorySelectionBusy || _deployClickInProgress)
                 throw new InvalidOperationException("Project changed while saving. Reopen the intended project.");
-            await _projects.SaveProjectSettingsAsync(root,choice,preview,rules,icon,CancellationToken.None,testRules);
+            await _projects.SaveProjectSettingsAsync(root,choice,preview,rules,icon,CancellationToken.None,testRules,displayName);
             written=true;
             var saved=(await _projects.LoadAsync(CancellationToken.None)).Single(x=>SameSettingsRoot(x.RepositoryPath,root));
-            VerifySavedProjectSettings(saved,original,choice,preview,rules,icon,testRules);
+            VerifySavedProjectSettings(saved,original,choice,preview,rules,icon,testRules,displayName);
             _settingsOriginal=saved;
+            ProjectSettingsName.Text=saved.Name;
+            _settingsPopulating=true;
+            try{ProjectSettingsDisplayName.Text=saved.DisplayName??string.Empty;}
+            finally{_settingsPopulating=false;}
             _currentProject=saved;
             _deployment.ConfigureProjectExclusions(rules);
             // Preserve a populated advanced queue and its active destination.
@@ -171,9 +187,9 @@ public sealed partial class RepositoryWorkspacePage
     }
 
     private static void VerifySavedProjectSettings(DesktopProjectEntry saved, DesktopProjectEntry original, ServerProfile? choice,
-        bool preview,IReadOnlyList<string> rules,string? icon,IReadOnlyList<ProjectTestRule> testRules)
+        bool preview,IReadOnlyList<string> rules,string? icon,IReadOnlyList<ProjectTestRule> testRules,string? displayName)
     {
-        if (!saved.MatchesProjectSettings(original,choice,preview,rules,icon,testRules))
+        if (!saved.MatchesProjectSettings(original,choice,preview,rules,icon,testRules,displayName))
             throw new InvalidOperationException("The reloaded catalog does not match your selected settings. Close and reopen the project to inspect the saved values.");
     }
 

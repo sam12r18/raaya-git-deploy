@@ -38,3 +38,17 @@ assert "dialog.PrimaryButtonClick" not in view
 assert "WorkspaceSection.ProjectSettings" in (views/"RepositoryWorkspacePage.xaml.cs").read_text()
 assert "WorkspaceSection.ProjectSettings" in (views/"RepositoryWorkspacePage.Recovery.cs").read_text()
 print("PASS: standalone settings surface and explicit local save result")
+# Display name is an editable local label, never a repository key.
+name=named("ProjectSettingsDisplayName")
+assert name.get("Header")=="Project name"
+assert name.get("TextChanged")=="ProjectSettingsDisplayName_Changed"
+assert named("ProjectSettingsResetName").get("Click")=="ProjectSettingsResetName_Click"
+assert "ProjectSettingsDisplayName.Text=entry.DisplayName" in view
+assert "ProjectSettingsName.Text=saved.Name" in view
+assert "SaveProjectSettingsAsync(root,choice,preview,rules,icon,CancellationToken.None,testRules,displayName)" in view
+assert "MatchesProjectSettings(original,choice,preview,rules,icon,testRules,displayName)" in view
+assert named("ProjectHeaderDisplayName").get("Visibility")=="Collapsed"
+catalog=(root/"src/RaayaGitDeploy.Infrastructure/GitCli/JsonDesktopProjectCatalog.cs").read_text()
+assert "string? DisplayName=null" in catalog and "DisplayName = displayName is null ? existing.DisplayName" in catalog
+assert "public string Name => DisplayName ??" in catalog
+print("PASS: editable project label, preserved repository key, confirmed readback and header")
