@@ -1,0 +1,7 @@
+# Windows changes workspace — 2026-12-25
+
+The Changes surface distinguishes the checked-out working tree, incoming preview, pulled committed changes, deployment-baseline comparison and historical preview. Repository synchronization is in a compact top toolbar. The optional deployment-baseline configuration is collapsed by default; loading and explicit registration of an already-deployed full SHA remain available, and a successful comparison collapses its controls.
+
+Stage/Unstage and Commit staged appear only for working-tree mode. Upload and queue appear only for the existing Pulled/Deployed modes. Other modes show a read-only hint. Selection remains independent of staging or deployment; the existing view-model enabled predicates and handler safety checks remain unchanged. The file tree receives the remaining height; the diff pane keeps independent scrolling and existing narrow two-pane arrangement. The Git Push action remains explicit. No operation, deployment or staging takes place merely by switching the UI mode or expanding the baseline section.
+
+Verification: existing project surface and grouping checks plus the new structural changes workspace check passed (new check failed on the original layout). Run the Windows release build/CI and verify real resize, keyboard focus, baseline expansion, working-tree/incoming/deployed mode control visibility. No user's repository, target or sensitive files were read/written for this change.

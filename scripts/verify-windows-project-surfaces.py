@@ -56,3 +56,5 @@ print("PASS: editable project label, preserved repository key, confirmed readbac
 # Keep the dedicated grouping guard in the existing desktop CI surface check.
 import runpy
 runpy.run_path(str(root/"scripts/verify-windows-project-groups.py"))
+
+runpy.run_path(str(root/"scripts/verify-windows-changes-workspace.py"))

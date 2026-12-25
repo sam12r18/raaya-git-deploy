@@ -183,6 +183,7 @@ public sealed partial class RepositoryWorkspacePage
             {
                 _pendingTargetFingerprint = ServerTargetIdentity.Fingerprint(profile);
                 BaseRefTextBox.Text = sha;
+                ChangesBaselineExpander.IsExpanded = false;
             }
         });
 
@@ -252,7 +253,7 @@ public sealed partial class RepositoryWorkspacePage
     {
         if (ViewModel.IsBusy || _gitMutationInProgress || _deployment.IsExecuting) return;
         ChangesList.SelectAll();
-        GitMutationStatus.Text = $"Selected {ChangesList.SelectedItems.Count} path(s). Review before adding to Deploy Queue.";
+        GitMutationStatus.Text = $"Selected {ChangesList.SelectedItems.Count} row(s). Review before taking action.";
     }
 
     private string? GitMutationBlockReason()
@@ -315,6 +316,25 @@ public sealed partial class RepositoryWorkspacePage
             RefreshQuickProjectSurface();
         }
         catch(Exception ex) { ReportGitMutationSetupError(ex); }
+    }
+
+    private void UpdateChangesModeSurface()
+    {
+        var local = ViewModel.ReviewMode == GitReviewMode.Local;
+        var deploy = ViewModel.ReviewMode is GitReviewMode.Pulled or GitReviewMode.Deployed;
+        ChangesLocalActions.Visibility = ChangesLocalCommitPane.Visibility =
+            local ? Visibility.Visible : Visibility.Collapsed;
+        ChangesDeploymentActions.Visibility = deploy ? Visibility.Visible : Visibility.Collapsed;
+        ChangesReadOnlyHint.Visibility = !local && !deploy ? Visibility.Visible : Visibility.Collapsed;
+        ChangesModeText.Text = ViewModel.ReviewMode switch
+        {
+            GitReviewMode.Local => "Working tree",
+            GitReviewMode.Pulled => "Pulled changes",
+            GitReviewMode.Deployed => "Deployed comparison",
+            GitReviewMode.Incoming => "Incoming preview",
+            GitReviewMode.CommitComparison => "Historical preview",
+            _ => "Review overview"
+        };
     }
 
     private void RefreshGitMutationSurface(string status)
