@@ -14,6 +14,11 @@ public sealed partial class RepositoryWorkspacePage
     private bool _shortcutListLoading;
     private bool _shortcutReloadPending;
     private int _shortcutMenuGeneration;
+    private int _shortcutListGeneration;
+    private string? _shortcutListError;
+    private IReadOnlyList<SavedCommand> _terminalShortcutCommands = [];
+    private static bool SameShortcutProject(string? left,string? right) =>
+        (left is null && right is null) || SavedCommand.SameProject(left,right);
     private TerminalTab? _shortcutArmedTab;
 
     private string? TerminalShortcutBlockReason(TerminalTab? tab)
@@ -49,6 +54,8 @@ public sealed partial class RepositoryWorkspacePage
     private void TerminalBackFromCommands_Click(object sender, RoutedEventArgs e) =>
         NavigateToSection(WorkspaceSection.Terminal);
 
+    private void TerminalRefreshCommands_Click(object sender,RoutedEventArgs e) => InvalidateTerminalShortcutList();
+
     private async Task LoadTerminalShortcutListAsync()
     {
         if (_shortcutListLoading){_shortcutReloadPending=true;return;}
@@ -57,12 +64,24 @@ public sealed partial class RepositoryWorkspacePage
         _shortcutMenuArmed = false;
         try
         {
-            _commands.SetRepository(ViewModel.RepositoryPath);
-            await _commands.LoadAsync(CancellationToken.None);
-            TerminalSavedCommandsPicker.ItemsSource = _commands.Commands.ToArray();
-            TerminalSavedCommandsPicker.SelectedIndex = -1;
+            var project=ViewModel.RepositoryPath;
+            var generation=_shortcutListGeneration;
+            _shortcutListError=null;
+            var commands=await _commands.ReadAvailableAsync(project,CancellationToken.None);
+            if(generation==_shortcutListGeneration && SameShortcutProject(project,ViewModel.RepositoryPath))
+            {
+                _terminalShortcutCommands=commands;
+                TerminalSavedCommandsPicker.ItemsSource=commands;
+                TerminalSavedCommandsPicker.SelectedIndex=-1;
+            }
         }
-        catch (Exception ex) { ShowError(ex.Message); }
+        catch (Exception ex)
+        {
+            _terminalShortcutCommands=[];
+            TerminalSavedCommandsPicker.ItemsSource=_terminalShortcutCommands;
+            _shortcutListError="Could not load saved commands. Use Refresh commands to retry.";
+            ShowError(ex.Message);
+        }
         finally
         {
             _shortcutListBinding = _shortcutListLoading = false;
@@ -76,11 +95,15 @@ public sealed partial class RepositoryWorkspacePage
         var previousBinding=_shortcutListBinding;
         _shortcutListBinding=true;
         _shortcutMenuGeneration++;
+        _shortcutListGeneration++;
+        _shortcutListError=null;
+        _terminalShortcutCommands=[];
         _shortcutArmedTab=null;
         _shortcutMenuArmed=false;
-        try{TerminalSavedCommandsPicker.ItemsSource=Array.Empty<SavedCommand>();TerminalSavedCommandsPicker.SelectedIndex=-1;}
+        try{TerminalSavedCommandsPicker.ItemsSource=_terminalShortcutCommands;TerminalSavedCommandsPicker.SelectedIndex=-1;}
         finally{_shortcutListBinding=previousBinding;}
         if(_shortcutListLoading)_shortcutReloadPending=true;
+        else if(ViewModel.SelectedSection==WorkspaceSection.Terminal) _=LoadTerminalShortcutListAsync();
         RefreshTerminalShortcutAvailability(TerminalTabs.Selected);
     }
 
@@ -88,12 +111,16 @@ public sealed partial class RepositoryWorkspacePage
     {
         if (TerminalSavedCommandsPicker is null || TerminalCommandStatus is null) return;
         var reason = TerminalShortcutBlockReason(tab);
-        var hasCommands = TerminalSavedCommandsPicker.Items.Count > 0;
-        TerminalSavedCommandsPicker.IsEnabled = reason is null && hasCommands && !_shortcutListLoading;
-        TerminalCommandStatus.Text = _shortcutListLoading ? "Loading saved commands…" :
-            !hasCommands ? "No saved commands. Choose New command to add one." :
-            reason ?? "Choosing a saved command runs it immediately in this shell.";
-        ToolTipService.SetToolTip(TerminalSavedCommandsPicker, TerminalCommandStatus.Text);
+        var count = _terminalShortcutCommands.Count;
+        TerminalSavedCommandsPicker.IsEnabled = reason is null && count > 0 && !_shortcutListLoading;
+        var status = _shortcutListLoading ? "Loading saved commands…" :
+            _shortcutListError ?? (count == 0 ? "No commands for this project or global library. Choose New command." :
+            $"{count} saved command(s) • " + (reason ?? "Choose to run in this shell."));
+        if(TerminalCommandStatus.Text!=status)
+        {
+            TerminalCommandStatus.Text=status;
+            ToolTipService.SetToolTip(TerminalSavedCommandsPicker,status);
+        }
     }
 
     private void TerminalCommandPickerOpened(object sender, object e)
@@ -166,9 +193,16 @@ public sealed partial class RepositoryWorkspacePage
             ShowError(blockReason ?? "No live PowerShell tab.");
             return;
         }
-        if (!selected.IsAvailableForProject(ViewModel.RepositoryPath)||!_commands.Commands.Contains(selected))
+        var project=ViewModel.RepositoryPath;
+        IReadOnlyList<SavedCommand> latest;
+        try { latest=await _commands.ReadAvailableAsync(project,CancellationToken.None); }
+        catch(Exception ex){ShowError(ex.Message);return;}
+        if (!SameShortcutProject(project,ViewModel.RepositoryPath) ||
+            ViewModel.SelectedSection!=WorkspaceSection.Terminal || TerminalTabs.Selected!=tab ||
+            !selected.IsAvailableForProject(ViewModel.RepositoryPath) || !latest.Contains(selected))
         {
-            ShowError("This saved command is not available for the current project.");
+            InvalidateTerminalShortcutList();
+            ShowError("The saved command or project changed. Select the command again; nothing was sent.");
             return;
         }
         if (!CommandMatchesTerminal(selected, tab))
@@ -184,7 +218,8 @@ public sealed partial class RepositoryWorkspacePage
         }
         try
         {
-            if (TerminalShortcutBlockReason(tab) is not null || !selected.IsAvailableForProject(ViewModel.RepositoryPath)||!_commands.Commands.Contains(selected)||!CommandMatchesTerminal(selected, tab))
+            if (TerminalShortcutBlockReason(tab) is not null || ViewModel.SelectedSection!=WorkspaceSection.Terminal || !SameShortcutProject(project,ViewModel.RepositoryPath) ||
+                !selected.IsAvailableForProject(ViewModel.RepositoryPath)||!latest.Contains(selected)||!CommandMatchesTerminal(selected, tab))
             {
                 ShowError("The shell changed. Nothing was sent.");
                 return;

@@ -89,6 +89,7 @@ jobs:
         run: |
           python3 scripts/verify-android-certificate-network-policy.py
           python3 scripts/verify-windows-project-surfaces.py
+          node scripts/verify-terminal-rendered-refresh.mjs
 
       - name: Restore Android platform host
         run: dotnet restore src/RaayaGitDeploy.Android/RaayaGitDeploy.Android.csproj

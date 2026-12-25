@@ -327,7 +327,10 @@ public sealed partial class RepositoryWorkspacePage
                     if (message.TryGetProperty("revision", out var revisionValue) && revisionValue.TryGetInt64(out var revision) &&
                         message.TryGetProperty("line", out var lineValue) &&
                         lineValue.ValueKind is JsonValueKind.String or JsonValueKind.Null)
+                    {
                         tab.Terminal.ObserveRenderedPrompt(revision, lineValue.ValueKind == JsonValueKind.String ? lineValue.GetString() : null);
+                        if(TerminalTabs.Selected==tab) RefreshTerminalShortcutAvailability(tab);
+                    }
                     break;
                 case "input":
                     if (TryReadInputString(message, out var input))

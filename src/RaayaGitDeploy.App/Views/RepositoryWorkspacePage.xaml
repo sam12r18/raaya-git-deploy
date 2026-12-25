@@ -855,12 +855,12 @@
             <TextBlock Text="Terminal" Style="{ThemeResource TitleTextBlockStyle}"/>
             <TextBlock x:Name="TerminalDirectory" Text="Open a repository to start PowerShell" FontFamily="Consolas" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
         </StackPanel>
-        <ScrollViewer Grid.Column="1" HorizontalScrollBarVisibility="Auto" HorizontalScrollMode="Enabled" VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled"><StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+        <ScrollViewer Grid.Column="1" HorizontalContentAlignment="Right" HorizontalScrollBarVisibility="Auto" HorizontalScrollMode="Enabled" VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled"><StackPanel Orientation="Horizontal" Spacing="4" HorizontalAlignment="Right" VerticalAlignment="Center">
             <Button Content="Shell" Click="TestShell_Click"/><Button Content="Test output" Click="TestOutput_Click"/>
             <Button Content="New command" Click="TerminalNewCommand_Click" ToolTipService.ToolTip="Create and manage commands in Saved commands"/>
             <ComboBox x:Name="TerminalSavedCommandsPicker" MinWidth="190" MaxWidth="250" PlaceholderText="Run saved command…" IsEnabled="False" IsTextSearchEnabled="False" SelectionChangedTrigger="Committed" DropDownOpened="TerminalCommandPickerOpened" DropDownClosed="TerminalCommandPickerClosed" SelectionChanged="TerminalCommandPickerSelectionChanged" AutomationProperties.Name="Run saved command immediately">
               <ComboBox.ItemTemplate><DataTemplate><StackPanel Spacing="2" ToolTipService.ToolTip="{Binding CommandText}"><TextBlock Text="{Binding Name}" FontWeight="SemiBold"/><TextBlock Text="{Binding CommandText}" FontFamily="Consolas" FontSize="11" TextTrimming="CharacterEllipsis" MaxWidth="320"/></StackPanel></DataTemplate></ComboBox.ItemTemplate>
-            </ComboBox><Button x:Name="TerminalStartButton" Click="TerminalStart_Click" ToolTipService.ToolTip="Open another PowerShell tab without stopping existing sessions" AutomationProperties.Name="New PowerShell session">
+            </ComboBox><Button Click="TerminalRefreshCommands_Click" ToolTipService.ToolTip="Refresh saved commands" AutomationProperties.Name="Refresh saved commands"><SymbolIcon Symbol="Refresh"/></Button><Button x:Name="TerminalStartButton" Click="TerminalStart_Click" ToolTipService.ToolTip="Open another PowerShell tab without stopping existing sessions" AutomationProperties.Name="New PowerShell session">
                 <StackPanel Orientation="Horizontal" Spacing="5"><SymbolIcon Symbol="Add"/><TextBlock Text="New terminal"/></StackPanel>
             </Button>
             <Button x:Name="TerminalExternalButton" Click="TerminalExternal_Click" Content="External PowerShell" ToolTipService.ToolTip="Open a separate PowerShell window in this repository"/>
@@ -870,9 +870,12 @@
             <Button x:Name="TerminalStopButton" Click="TerminalStop_Click" ToolTipService.ToolTip="Stop the shell" AutomationProperties.Name="Stop shell"><SymbolIcon Symbol="Stop"/></Button>
         </StackPanel></ScrollViewer>
     </Grid>
-    <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Auto" HorizontalScrollMode="Enabled" VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled">
-      <StackPanel x:Name="TerminalTabStrip" Orientation="Horizontal" Spacing="6"/>
-    </ScrollViewer>
+    <StackPanel Grid.Row="1" Spacing="4">
+      <ScrollViewer HorizontalScrollBarVisibility="Auto" HorizontalScrollMode="Enabled" VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled">
+        <StackPanel x:Name="TerminalTabStrip" Orientation="Horizontal" Spacing="6"/>
+      </ScrollViewer>
+      <TextBlock x:Name="TerminalCommandStatus" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+    </StackPanel>
     <Border x:Name="TerminalShellPane" Grid.Row="2" BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" CornerRadius="10" Background="#101318">
         <WebView2 x:Name="TerminalWebView"/>
     </Border>
@@ -886,7 +889,7 @@
     </Grid>
     <Grid Grid.Row="3" ColumnSpacing="12">
         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-        <StackPanel Spacing="2"><TextBlock x:Name="TerminalState" Text="Stopped" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/><TextBlock x:Name="TerminalCommandStatus" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/></StackPanel>
+        <TextBlock x:Name="TerminalState" Text="Stopped" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
         <TextBlock Grid.Column="1" Text="PowerShell · Ctrl+C interrupt · Ctrl+V paste" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="11"/>
     </Grid>
 </Grid>

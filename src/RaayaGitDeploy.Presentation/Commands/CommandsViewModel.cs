@@ -32,17 +32,21 @@ public sealed class CommandsViewModel
         ExecutionStatus = null;
     }
 
-    private IReadOnlyList<SavedCommand> Filter(IReadOnlyList<SavedCommand> commands) =>
-        commands.Where(command => command.IsAvailableForProject(_repositoryPath))
+    private static IReadOnlyList<SavedCommand> Filter(IReadOnlyList<SavedCommand> commands, string? repositoryPath) =>
+        commands.Where(command => command.IsAvailableForProject(repositoryPath))
             .OrderBy(command => command.ProjectRepositoryPath is null ? 1 : 0)
             .ThenBy(command => command.Name, StringComparer.CurrentCultureIgnoreCase).ToArray();
+
+    // The terminal picker only reads the library; it must not clear the editor's draft or selection.
+    public async Task<IReadOnlyList<SavedCommand>> ReadAvailableAsync(string? repositoryPath,CancellationToken cancellationToken) =>
+        Filter(await _store.LoadAsync(cancellationToken),repositoryPath);
 
     public async Task LoadAsync(CancellationToken cancellationToken)
     {
         var version = _projectVersion;
         var loaded = await _store.LoadAsync(cancellationToken);
         if(version != _projectVersion)return;
-        Commands = Filter(loaded);
+        Commands = Filter(loaded,_repositoryPath);
         SelectedCommand = null;
         ExecutionStatus = null;
     }
@@ -61,7 +65,7 @@ public sealed class CommandsViewModel
         await _store.UpsertAsync(command, cancellationToken);
         loaded = await _store.LoadAsync(cancellationToken);
         if(version != _projectVersion)return;
-        Commands = Filter(loaded);
+        Commands = Filter(loaded,_repositoryPath);
         SelectedCommand = Commands.FirstOrDefault(item => item.Id == command.Id);
         ExecutionStatus = $"Saved '{command.Name}'.";
     }
@@ -78,7 +82,7 @@ public sealed class CommandsViewModel
         await _store.DeleteAsync(selected.Id, cancellationToken);
         loaded = await _store.LoadAsync(cancellationToken);
         if(version != _projectVersion)return;
-        Commands = Filter(loaded);
+        Commands = Filter(loaded,_repositoryPath);
         SelectedCommand = null;
         ExecutionStatus = $"Deleted '{selected.Name}'.";
     }

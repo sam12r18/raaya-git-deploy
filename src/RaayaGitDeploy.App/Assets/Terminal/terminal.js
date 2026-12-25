@@ -38,7 +38,7 @@
     term.loadAddon(fit);
     term.open(pane);
     term.parser.registerOscHandler(52, () => true);
-    const session = {pane, term, fit, running: false, generation};
+    const session = {pane, term, fit, running: false, generation, pendingRevision: null, renderedRevision: null};
     sessions.set(generation, session);
     term.onData(data => {
       // Hidden shells keep rendering; device-status responses must reach their own process too.
@@ -87,12 +87,21 @@
     return text;
   }
 
+  function reportPrompt(session) {
+    if (sessions.get(session.generation) !== session ||
+        session.pendingRevision !== session.renderedRevision ||
+        !Number.isSafeInteger(session.renderedRevision)) return;
+    post('prompt-snapshot', session.generation, {revision: session.renderedRevision, line: cursorLine(session.term)});
+  }
+
   function fitToPane() {
     cancelAnimationFrame(nextFrame);
     nextFrame = requestAnimationFrame(() => {
       if (!active || host.clientWidth < 40 || host.clientHeight < 40) return;
       active.fit.fit();
       post('resize', active.generation, {cols: active.term.cols, rows: active.term.rows});
+      // Resize/reflow may finish after the initial output callback; re-read only the same completed output revision.
+      reportPrompt(active);
     });
   }
 
@@ -116,7 +125,7 @@
     let session = sessions.get(id);
     if (message.type === 'session') {
       session = session || create(id);
-      if (message.reset) session.term.reset();
+      if (message.reset) { session.term.reset(); session.pendingRevision = session.renderedRevision = null; }
       session.running = message.running === true;
       session.term.options.disableStdin = !session.running;
       if (message.focus === true) select(session);
@@ -133,12 +142,15 @@
       session.pane.remove();
       sessions.delete(id);
     } else if (message.type === 'output' && typeof message.data === 'string') {
-      if (message.reset) term.reset();
+      if (message.reset) { term.reset(); session.pendingRevision = session.renderedRevision = null; }
+      session.pendingRevision = message.revision;
       term.write(message.data, () => {
         if (sessions.get(id) !== session || !Number.isSafeInteger(message.revision)) return;
-        post('prompt-snapshot', id, {revision: message.revision, line: cursorLine(term)});
+        session.renderedRevision = message.revision;
+        reportPrompt(session);
       });
     } else if (message.type === 'clear' && active === session) {
+      session.pendingRevision = session.renderedRevision = null;
       term.clear();
     } else if (message.type === 'copy' && active === session) {
       const data = term.getSelection();

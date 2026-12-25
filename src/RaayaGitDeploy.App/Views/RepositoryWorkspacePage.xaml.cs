@@ -892,6 +892,7 @@ public sealed partial class RepositoryWorkspacePage : Page
             await _commands.SaveAsync(new SavedCommand(id,CommandName.Text.Trim(),CommandText.Text.Trim(),
                 string.IsNullOrWhiteSpace(CommandWorkingDirectory.Text)?null:CommandWorkingDirectory.Text.Trim(),scope),CancellationToken.None);
             RefreshCommandsSurface();
+            InvalidateTerminalShortcutList();
         }
         catch(Exception ex){ShowError(ex.Message);}
     }
@@ -923,6 +924,7 @@ public sealed partial class RepositoryWorkspacePage : Page
             await _commands.DeleteSelectedAsync(CancellationToken.None);
             CommandNew_Click(sender, e);
             RefreshCommandsSurface();
+            InvalidateTerminalShortcutList();
         }
         catch (Exception ex) { ShowError(ex.Message); }
     }

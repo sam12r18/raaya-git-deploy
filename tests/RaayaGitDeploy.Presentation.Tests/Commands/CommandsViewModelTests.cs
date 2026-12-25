@@ -111,6 +111,32 @@ public sealed class CommandsViewModelTests
     }
 
     [Fact]
+    public async Task TerminalReaderRefreshesScopedCommandsWithoutResettingEditorSelection()
+    {
+        var a=Path.Combine(Path.GetTempPath(),"project-a");
+        var b=Path.Combine(Path.GetTempPath(),"project-b");
+        var global=new SavedCommand("global","Global","git status",null);
+        var first=new SavedCommand("a","A","dotnet test",null,a);
+        var second=new SavedCommand("b","B","npm test",null,b);
+        var store=new FakeSavedCommandStore(global,first,second);
+        var executor=new FakeCommandExecutionService();
+        var sut=new CommandsViewModel(store,executor);
+        var ct=TestContext.Current.CancellationToken;
+        sut.SetRepository(a);
+        await sut.LoadAsync(ct);
+        sut.SelectedCommand=first;
+        Assert.Equal(new[]{second,global},await sut.ReadAvailableAsync(b,ct));
+        Assert.Equal(first,sut.SelectedCommand);
+        Assert.Equal(new[]{first,global},sut.Commands);
+        await store.UpsertAsync(second with {Name="Changed",CommandText="npm run build"},ct);
+        Assert.Equal("npm run build",(await sut.ReadAvailableAsync(b,ct))[0].CommandText);
+        await store.DeleteAsync(second.Id,ct);
+        Assert.Equal(global,Assert.Single(await sut.ReadAvailableAsync(b,ct)));
+        Assert.Empty(executor.Executions);
+        Assert.Equal(first,sut.SelectedCommand);
+    }
+
+    [Fact]
     public async Task LateCommandLoadCannotRestorePreviousProjectCommands()
     {
         var a = Path.Combine(Path.GetTempPath(), "project-a");
