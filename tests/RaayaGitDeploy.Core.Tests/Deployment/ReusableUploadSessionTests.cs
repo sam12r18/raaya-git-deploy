@@ -47,6 +47,22 @@ public sealed class ReusableUploadSessionTests
     }
 
     [Fact]
+    public async Task FailedFileAndUncertainSessionCleanupBlocksSubsequentUploads()
+    {
+        var transport = new SessionTransport { FailPath = Upload(0).RemotePath, FailDispose = true };
+        var operations = Enumerable.Range(0, 3).Select(Upload).ToArray();
+        var result = await new DeploymentExecutor(transport).ExecuteAsync(Profile, new(operations, false),
+            TestContext.Current.CancellationToken, preferReusableUploadConnection: true);
+
+        Assert.False(result.Succeeded);
+        Assert.Equal(1, transport.Opens);
+        Assert.Equal(1, transport.Closes);
+        Assert.Equal([operations[0].RemotePath], transport.Paths);
+        Assert.Equal([DeploymentItemStatus.Failed, DeploymentItemStatus.Blocked, DeploymentItemStatus.Blocked],
+            result.Items.Select(x => x.Status).ToArray());
+    }
+
+    [Fact]
     public async Task StopFinishesCurrentFileAndClosesSessionWithoutStartingNextFile()
     {
         using var stop = new CancellationTokenSource();
@@ -131,6 +147,7 @@ public sealed class ReusableUploadSessionTests
         public CancellationTokenSource? StopAfterFile { get; init; }
         public CancellationTokenSource? CancelDuringFile { get; init; }
         public bool Unsupported { get; init; }
+        public bool FailDispose { get; init; }
 
         public Task<IRemoteUploadSession?> OpenUploadSessionAsync(ServerProfile profile, CancellationToken token)
         { Opens++; return Task.FromResult<IRemoteUploadSession?>(Unsupported ? null : new Session(this)); }
@@ -154,7 +171,12 @@ public sealed class ReusableUploadSessionTests
                 if (remote == owner.FailPath) throw new IOException("Synthetic ambiguous transfer");
                 return Task.CompletedTask;
             }
-            public ValueTask DisposeAsync() { owner.Closes++; return ValueTask.CompletedTask; }
+            public ValueTask DisposeAsync()
+            {
+                owner.Closes++;
+                if (owner.FailDispose) throw new IOException("Synthetic close failure");
+                return ValueTask.CompletedTask;
+            }
         }
     }
 }

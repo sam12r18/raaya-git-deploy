@@ -75,15 +75,16 @@ public sealed class DeploymentExecutor(IRemoteTransport transport)
         IRemoteUploadSession? uploadSession = null;
         string? uploadSessionInvalidated = null;
 
-        async ValueTask CloseSessionAsync()
+        async ValueTask<bool> CloseSessionAsync()
         {
-            if (uploadSession is not { } session) return;
+            if (uploadSession is not { } session) return true;
             uploadSession = null;
             // Each successful file has already received the transport's final
-            // acknowledgement. A failed QUIT/disposal is not another file transfer
-            // and cannot undo that acknowledgement or justify retrying it.
-            try { await session.DisposeAsync().ConfigureAwait(false); }
-            catch (Exception) { }
+            // acknowledgement. A failed QUIT/disposal cannot undo that evidence;
+            // however an uncertain close must never permit a new upload session
+            // after a failed transfer.
+            try { await session.DisposeAsync().ConfigureAwait(false); return true; }
+            catch (Exception) { return false; }
         }
 
         try
@@ -135,11 +136,12 @@ public sealed class DeploymentExecutor(IRemoteTransport transport)
                     Record(item, DeploymentItemStatus.Failed, exception.Message);
                     // Never replay a file after an ambiguous failure. Retire this
                     // connection; a later independently reviewed file may open one.
-                    await CloseSessionAsync().ConfigureAwait(false);
+                    if (!await CloseSessionAsync().ConfigureAwait(false))
+                        uploadSessionInvalidated ??= "Upload blocked because the failed transfer connection could not be retired safely. Review again before retrying.";
                 }
             }
         }
-        finally { await CloseSessionAsync().ConfigureAwait(false); }
+        finally { _ = await CloseSessionAsync().ConfigureAwait(false); }
 
         foreach (var item in skips)
             results.Add(new(item.Operation, DeploymentItemStatus.Skipped,
