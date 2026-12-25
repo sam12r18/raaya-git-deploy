@@ -12,33 +12,33 @@ public sealed class ProjectHostFileComparisonTests
         var root=Path.Combine(Path.GetTempPath(),Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(Path.Combine(root,"src"));
         var local=Path.Combine(root,"src","index.js");
-        await File.WriteAllTextAsync(local,"let x=2;\n");
+        await File.WriteAllTextAsync(local,"let x=2;\n",TestContext.Current.CancellationToken);
         var target=ServerProfilePolicy.Create("shared","Host","example.test",21,"user","/project","credential:test",ServerTransportKind.Ftps,[new("src","/project/site")]);
         var host=new FixtureHost();
         try
         {
             host.Reply=new(RemoteFilePreviewKind.Content,Encoding.UTF8.GetBytes("let x=1;\n"));
-            var result=await ProjectHostFileComparison.CompareAsync(root,"src/index.js",target,[],host,host,CancellationToken.None);
+            var result=await ProjectHostFileComparison.CompareAsync(root,"src/index.js",target,[],host,host,TestContext.Current.CancellationToken);
             Assert.Equal(HostFileComparisonKind.Different,result.Kind);
             Assert.Equal("/project/site/index.js",host.LastPath);
             Assert.Contains("-let x=1;",result.Diff);
             Assert.Contains("+let x=2;",result.Diff);
-            Assert.Equal("let x=2;\n",await File.ReadAllTextAsync(local));
+            Assert.Equal("let x=2;\n",await File.ReadAllTextAsync(local,TestContext.Current.CancellationToken));
             host.Reply=new(RemoteFilePreviewKind.Content,Encoding.UTF8.GetBytes("let x=2;\n"));
-            Assert.Equal(HostFileComparisonKind.Equal,(await ProjectHostFileComparison.CompareAsync(root,"src/index.js",target,[],host,host,CancellationToken.None)).Kind);
+            Assert.Equal(HostFileComparisonKind.Equal,(await ProjectHostFileComparison.CompareAsync(root,"src/index.js",target,[],host,host,TestContext.Current.CancellationToken)).Kind);
             host.Reply=new(RemoteFilePreviewKind.Missing);
-            Assert.Equal(HostFileComparisonKind.Missing,(await ProjectHostFileComparison.CompareAsync(root,"src/index.js",target,[],host,host,CancellationToken.None)).Kind);
+            Assert.Equal(HostFileComparisonKind.Missing,(await ProjectHostFileComparison.CompareAsync(root,"src/index.js",target,[],host,host,TestContext.Current.CancellationToken)).Kind);
             host.Reply=new(RemoteFilePreviewKind.AccessDenied);
-            Assert.Equal(HostFileComparisonKind.AccessDenied,(await ProjectHostFileComparison.CompareAsync(root,"src/index.js",target,[],host,host,CancellationToken.None)).Kind);
+            Assert.Equal(HostFileComparisonKind.AccessDenied,(await ProjectHostFileComparison.CompareAsync(root,"src/index.js",target,[],host,host,TestContext.Current.CancellationToken)).Kind);
             host.Reply=new(RemoteFilePreviewKind.Content,[0,1,2]);
-            Assert.Equal(HostFileComparisonKind.Binary,(await ProjectHostFileComparison.CompareAsync(root,"src/index.js",target,[],host,host,CancellationToken.None)).Kind);
+            Assert.Equal(HostFileComparisonKind.Binary,(await ProjectHostFileComparison.CompareAsync(root,"src/index.js",target,[],host,host,TestContext.Current.CancellationToken)).Kind);
             host.Reply=new(RemoteFilePreviewKind.TooLarge);
-            Assert.Equal(HostFileComparisonKind.RemoteTooLarge,(await ProjectHostFileComparison.CompareAsync(root,"src/index.js",target,[],host,host,CancellationToken.None)).Kind);
+            Assert.Equal(HostFileComparisonKind.RemoteTooLarge,(await ProjectHostFileComparison.CompareAsync(root,"src/index.js",target,[],host,host,TestContext.Current.CancellationToken)).Kind);
             var prior=host.ReadCount;
-            Assert.Equal(HostFileComparisonKind.Unmapped,(await ProjectHostFileComparison.CompareAsync(root,"src/index.js",target,["src"],host,host,CancellationToken.None)).Kind);
+            Assert.Equal(HostFileComparisonKind.Unmapped,(await ProjectHostFileComparison.CompareAsync(root,"src/index.js",target,["src"],host,host,TestContext.Current.CancellationToken)).Kind);
             Assert.Equal(prior,host.ReadCount);
-            await File.WriteAllBytesAsync(local,new byte[BoundedFilePreview.Limit+1]);
-            Assert.Equal(HostFileComparisonKind.LocalTooLarge,(await ProjectHostFileComparison.CompareAsync(root,"src/index.js",target,[],host,host,CancellationToken.None)).Kind);
+            await File.WriteAllBytesAsync(local,new byte[BoundedFilePreview.Limit+1],TestContext.Current.CancellationToken);
+            Assert.Equal(HostFileComparisonKind.LocalTooLarge,(await ProjectHostFileComparison.CompareAsync(root,"src/index.js",target,[],host,host,TestContext.Current.CancellationToken)).Kind);
             Assert.Equal(prior,host.ReadCount);
         }
         finally{Directory.Delete(root,true);}
@@ -49,8 +49,8 @@ public sealed class ProjectHostFileComparisonTests
     {
         await using var exact=new MemoryStream(new byte[BoundedFilePreview.Limit]);
         await using var large=new MemoryStream(new byte[BoundedFilePreview.Limit+1]);
-        Assert.Equal(RemoteFilePreviewKind.Content,(await BoundedFilePreview.ReadAsync(exact,CancellationToken.None)).Kind);
-        Assert.Equal(RemoteFilePreviewKind.TooLarge,(await BoundedFilePreview.ReadAsync(large,CancellationToken.None)).Kind);
+        Assert.Equal(RemoteFilePreviewKind.Content,(await BoundedFilePreview.ReadAsync(exact,TestContext.Current.CancellationToken)).Kind);
+        Assert.Equal(RemoteFilePreviewKind.TooLarge,(await BoundedFilePreview.ReadAsync(large,TestContext.Current.CancellationToken)).Kind);
     }
 
     private sealed class FixtureHost:IRemoteFolderBrowser,IRemoteFilePreviewReader
