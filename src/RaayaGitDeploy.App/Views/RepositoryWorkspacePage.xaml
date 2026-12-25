@@ -432,7 +432,8 @@
     </Grid>
   </Border>
 </Grid>
-<Grid x:Name="ChangesWorkspace" RowSpacing="8">
+<Grid x:Name="ChangesWorkspace">
+<Grid x:Name="ChangesReviewContent" RowSpacing="8">
   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
   <StackPanel Spacing="6">
     <TextBlock Text="Changes" FontSize="20" FontWeight="SemiBold"/>
@@ -443,6 +444,8 @@
         <Button Content="Local changes" Click="LocalChanges_Click" ToolTipService.ToolTip="Refresh the working tree for staging and committing"/>
         <Button Content="Git Fetch" Click="Fetch_Click" ToolTipService.ToolTip="Preview incoming changes without changing local files"/>
         <Button Content="Git Pull" Click="Pull_Click" Style="{StaticResource AccentButtonStyle}" ToolTipService.ToolTip="Fast-forward only; no stashing, resetting or uploading"/>
+        <Button Content="Pull with merge…" Click="PullWithMerge_Click" ToolTipService.ToolTip="Fetch and merge the current branch; preserve local edits in a retained backup"/>
+        <Button Content="Conflicts" Click="ReviewMergeConflicts_Click"/>
         <Button Content="Push" Click="QuickPush_Click"/>
       </StackPanel>
     </ScrollViewer>
@@ -518,6 +521,75 @@
         </Border>
       </Grid>
     </Border>
+  </Grid>
+</Grid>
+  <Grid x:Name="ChangesConflictsView" Visibility="Collapsed" RowSpacing="10">
+    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+    <StackPanel Spacing="6">
+      <TextBlock Text="Merge conflicts" FontSize="20" FontWeight="SemiBold"/>
+      <StackPanel Orientation="Horizontal" Spacing="6">
+        <Button Content="Back to changes" Click="BackFromMergeConflicts_Click"/>
+        <Button Content="Refresh conflicts" Click="ReviewMergeConflicts_Click"/>
+      </StackPanel>
+      <TextBlock Text="Unresolved paths in the current Git index. Review each file; this screen does not edit or resolve conflicts." FontSize="12" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+    </StackPanel>
+    <Border Grid.Row="1" Style="{StaticResource WorkbenchCardBorderStyle}" Padding="12">
+      <TextBlock x:Name="MergeConflictsStatus" TextWrapping="Wrap" IsTextSelectionEnabled="True"/>
+    </Border>
+    <Grid Grid.Row="2" Style="{StaticResource WorkbenchCardGridStyle}" Padding="12" RowSpacing="8">
+      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+      <Grid ColumnSpacing="8">
+        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+        <TextBlock Text="Conflicted files" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center"/>
+        <Button Grid.Column="1" x:Name="ReviewSelectedConflictButton" Content="Review selected file" IsEnabled="False" Click="ReviewSelectedConflict_Click" Style="{StaticResource AccentButtonStyle}"/>
+      </Grid>
+      <ListView Grid.Row="1" x:Name="MergeConflictsList" SelectionMode="Single" SelectionChanged="MergeConflictsList_SelectionChanged" AutomationProperties.Name="Unresolved Git paths">
+        <ListView.ItemContainerStyle><Style TargetType="ListViewItem"><Setter Property="HorizontalContentAlignment" Value="Stretch"/></Style></ListView.ItemContainerStyle>
+        <ListView.ItemTemplate><DataTemplate>
+          <Grid ColumnSpacing="8" Padding="4,4">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <TextBlock Text="{Binding Path}" FontFamily="Consolas" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding Path}" VerticalAlignment="Center"/>
+            <Border Grid.Column="1" Background="{ThemeResource WorkbenchSoftFillBrush}" CornerRadius="5" Padding="7,3"><TextBlock Text="Unresolved" FontSize="11" FontWeight="SemiBold"/></Border>
+          </Grid>
+        </DataTemplate></ListView.ItemTemplate>
+      </ListView>
+    </Grid>
+  </Grid>
+  <Grid x:Name="ChangesConflictComparisonView" Visibility="Collapsed" RowSpacing="10">
+    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+    <StackPanel Spacing="6">
+      <TextBlock Text="Compare conflict versions" FontSize="20" FontWeight="SemiBold"/>
+      <Button Content="Back to conflicts" Click="ReviewMergeConflicts_Click" HorizontalAlignment="Left"/>
+      <TextBlock x:Name="MergeConflictPath" FontFamily="Consolas" FontWeight="SemiBold" TextWrapping="Wrap" IsTextSelectionEnabled="True"/>
+      <TextBlock Text="Exact Git index versions, read-only. During stash restoration, the incoming side is the saved local edit; otherwise it is the merged branch. No resolution is applied automatically." FontSize="12" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+    </StackPanel>
+    <Grid Grid.Row="1" ColumnSpacing="10">
+      <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+      <Grid Style="{StaticResource WorkbenchCardGridStyle}" Padding="10" RowSpacing="8">
+        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+        <StackPanel Spacing="3">
+          <TextBlock Text="Stage 2 · Ours" FontSize="16" FontWeight="SemiBold"/>
+          <TextBlock x:Name="MergeOursIdentity" TextWrapping="Wrap" IsTextSelectionEnabled="True" FontSize="11"/>
+        </StackPanel>
+        <Border Grid.Row="1" Style="{StaticResource WorkbenchCodePanelStyle}">
+          <ScrollViewer HorizontalScrollMode="Enabled" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
+            <TextBlock x:Name="MergeOursContent" FontFamily="Consolas" FontSize="13" FlowDirection="LeftToRight" TextWrapping="NoWrap" IsTextSelectionEnabled="True"/>
+          </ScrollViewer>
+        </Border>
+      </Grid>
+      <Grid Grid.Column="1" Style="{StaticResource WorkbenchCardGridStyle}" Padding="10" RowSpacing="8">
+        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+        <StackPanel Spacing="3">
+          <TextBlock Text="Stage 3 · Theirs" FontSize="16" FontWeight="SemiBold"/>
+          <TextBlock x:Name="MergeTheirsIdentity" TextWrapping="Wrap" IsTextSelectionEnabled="True" FontSize="11"/>
+        </StackPanel>
+        <Border Grid.Row="1" Style="{StaticResource WorkbenchCodePanelStyle}">
+          <ScrollViewer HorizontalScrollMode="Enabled" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
+            <TextBlock x:Name="MergeTheirsContent" FontFamily="Consolas" FontSize="13" FlowDirection="LeftToRight" TextWrapping="NoWrap" IsTextSelectionEnabled="True"/>
+          </ScrollViewer>
+        </Border>
+      </Grid>
+    </Grid>
   </Grid>
 </Grid>
 <Grid x:Name="ProjectFilesWorkspace" Visibility="Collapsed" RowSpacing="12">
@@ -599,6 +671,12 @@
       <StackPanel x:Name="HistorySwitchActions" Grid.Column="1" Orientation="Horizontal" Spacing="6">
         <Button x:Name="HistoryPullButton" Content="Git Pull" Click="HistoryPullRef_Click" Style="{StaticResource AccentButtonStyle}" ToolTipService.ToolTip="Fast-forward only on the selected branch; never force, reset or upload"/>
         <Button x:Name="HistorySwitchButton" Content="Switch" Click="HistorySwitchRef_Click" ToolTipService.ToolTip="Switch local branch or create its missing remote-tracking branch"/>
+        <Button Content="Merge options" ToolTipService.ToolTip="Merge or review conflicts for the checked-out branch, not the browsed ref">
+          <Button.Flyout><MenuFlyout>
+            <MenuFlyoutItem Text="Pull with merge…" Click="PullWithMerge_Click"/>
+            <MenuFlyoutItem Text="Review conflicts" Click="ReviewMergeConflicts_Click"/>
+          </MenuFlyout></Button.Flyout>
+        </Button>
       </StackPanel>
       <StackPanel x:Name="HistoryLocalActions" Grid.Column="2" Orientation="Horizontal" Spacing="6">
         <Button Content="Local changes" Click="QuickLocalChanges_Click" ToolTipService.ToolTip="Inspect local files, stage/commit changes or compare the recorded deployment baseline"/><Button Content="Push" Click="QuickPush_Click"/>

@@ -58,3 +58,7 @@ import runpy
 runpy.run_path(str(root/"scripts/verify-windows-project-groups.py"))
 
 runpy.run_path(str(root/"scripts/verify-windows-changes-workspace.py"))
+
+runpy.run_path(str(root/"scripts/verify-pull-merge.py"))
+
+runpy.run_path(str(root/"scripts/verify-project-identity-refresh.py"))

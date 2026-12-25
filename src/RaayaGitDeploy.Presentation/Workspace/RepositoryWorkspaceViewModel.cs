@@ -99,7 +99,7 @@ public partial class RepositoryWorkspaceViewModel : ObservableObject
             var commits = await _repositoryService.GetRecentCommitsAsync(context.RootPath, RecentCommitLimit, cancellationToken);
             var refs = await _repositoryService.GetHistoryRefsAsync(context.RootPath, cancellationToken);
             var refStatus=await ReadHistoryRefStatusAsync(context.RootPath,"HEAD",cancellationToken);
-            ClearRepositoryState(); RepositoryPath = context.RootPath; BranchName = context.BranchName; HeadSha = context.HeadSha;
+            ClearRepositoryState(); SetRepositoryIdentity(context.RootPath); BranchName = context.BranchName; HeadSha = context.HeadSha;
             SetWorkingTreeChanges(changes);
             LocalChangeCount = changes.Count; ReviewMode = GitReviewMode.Local; ReviewDetail = $"Local working tree: {changes.Count} path(s). For committing only, not for deployment.";
             foreach (var reference in refs) HistoryRefs.Add(reference);
@@ -227,7 +227,7 @@ public partial class RepositoryWorkspaceViewModel : ObservableObject
             var finalContext = await _repositoryService.GetContextAsync(root, cancellationToken);
             if (current != finalContext) throw new InvalidOperationException("The repository changed during review. Refresh and review again.");
             ClearRepositoryState();
-            RepositoryPath = current.RootPath;
+            SetRepositoryIdentity(current.RootPath);
             BranchName = current.BranchName;
             HeadSha = current.HeadSha;
             BaseRef = fromHead;
@@ -535,7 +535,14 @@ public partial class RepositoryWorkspaceViewModel : ObservableObject
         finally { IsBusy = false; }
     }
 
-    private void ClearRepositoryState() { _diffTarget = null; PendingRange = null; RepositoryPath = null; BranchName = null; HeadSha = null; BaseRef = null; SelectedDiffText = null; DryRunPlan = null; ClearChanges(); Commits.Clear(); HistoryRefs.Clear(); HistoryRefs.Add("HEAD"); HistoryRef = "HEAD"; HistoryRefStatus=null; ClearCommitSelection(); }
+    // A transient null identity is a project switch to the desktop loading gate.
+    // Refreshing or pulling the same checkout must not reset project-scoped state.
+    private void SetRepositoryIdentity(string root)
+    {
+        if (!string.Equals(RepositoryPath, root, StringComparison.OrdinalIgnoreCase)) RepositoryPath = root;
+    }
+
+    private void ClearRepositoryState() { _diffTarget = null; PendingRange = null; BranchName = null; HeadSha = null; BaseRef = null; SelectedDiffText = null; DryRunPlan = null; ClearChanges(); Commits.Clear(); HistoryRefs.Clear(); HistoryRefs.Add("HEAD"); HistoryRef = "HEAD"; HistoryRefStatus=null; ClearCommitSelection(); }
     private void ClearCommitDiff() { SelectedCommitFile = null; SelectedCommitDiffText = null; SelectedCommitDiffCommit = null; }
     private void ClearCommitSelection()
     {

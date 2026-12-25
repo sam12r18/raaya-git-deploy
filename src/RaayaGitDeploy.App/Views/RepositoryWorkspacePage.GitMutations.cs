@@ -166,8 +166,11 @@ public sealed partial class RepositoryWorkspacePage
             await ViewModel.PullLatestAsync(((App)Application.Current).Services.GetRequiredService<IGitUpdateService>());
         });
 
-    private async void LocalChanges_Click(object sender, RoutedEventArgs e) =>
+    private async void LocalChanges_Click(object sender, RoutedEventArgs e)
+    {
+        if (GitMutationBlockReason() is null) ShowChangesReviewHome();
         await ChangeGitReviewAsync("Loading local changes...", () => ViewModel.RefreshCurrentRepositoryAsync());
+    }
 
     private async void Compare_Click(object sender, RoutedEventArgs e) =>
         await ChangeGitReviewAsync("Comparing committed files...", async () =>

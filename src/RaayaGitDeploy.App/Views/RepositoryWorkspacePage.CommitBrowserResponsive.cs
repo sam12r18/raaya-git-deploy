@@ -90,8 +90,8 @@ public sealed partial class RepositoryWorkspacePage
         Grid.SetRow(HistorySettingsActions,titleWrap?1:0);
         Grid.SetColumn(HistorySettingsActions,titleWrap?0:1);
         HistoryTitleLayout.RowDefinitions[1].Height=titleWrap?GridLength.Auto:new GridLength(0);
-        var wrapAll=width<600;
-        var wrapLocal=width<880;
+        var wrapAll=width<720;
+        var wrapLocal=width<1040;
         Grid.SetRow(HistorySwitchActions,wrapAll?1:0);
         Grid.SetColumn(HistorySwitchActions,wrapAll?0:1);
         Grid.SetColumnSpan(HistorySwitchActions,wrapAll?3:1);

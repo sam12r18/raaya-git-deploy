@@ -137,6 +137,29 @@ public sealed class RepositoryWorkspaceViewModelTests
     }
 
     [Fact]
+    public async Task RefreshCurrentRepository_does_not_signal_project_switch_but_real_open_does()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var service = CreateService();
+        var vm = new RepositoryWorkspaceViewModel(service);
+        await vm.OpenRepositoryAsync(service.Context.RootPath, token);
+        var original = vm.RepositoryPath;
+        var identities = new List<string?>();
+        vm.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(RepositoryWorkspaceViewModel.RepositoryPath)) identities.Add(vm.RepositoryPath); };
+        service.Context = service.Context with { HeadSha = new string('b', 40) };
+        await vm.RefreshCurrentRepositoryAsync(token);
+        Assert.Empty(identities);
+        Assert.Equal(original, vm.RepositoryPath);
+        Assert.Equal(new string('b', 40), vm.HeadSha);
+        Assert.False(vm.IsBusy);
+        service.Context = service.Context with { RootPath = @"I:\Projects\other" };
+        await vm.OpenRepositoryAsync(service.Context.RootPath, token);
+        Assert.Equal(service.Context.RootPath, Assert.Single(identities));
+        Assert.Equal(service.Context.RootPath, vm.RepositoryPath);
+        Assert.False(vm.IsBusy);
+    }
+
+    [Fact]
     public async Task PullAndReview_preserves_explicit_deployed_commit_over_multiple_updates()
     {
         var token = TestContext.Current.CancellationToken;
@@ -148,11 +171,14 @@ public sealed class RepositoryWorkspaceViewModelTests
         service.ComparedChanges = [new GitChange("src/Changed.cs", GitChangeKind.Modified)];
         var vm = new RepositoryWorkspaceViewModel(service);
         await vm.OpenRepositoryAsync(service.Context.RootPath, token);
+        var identities = new List<string?>();
+        vm.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(RepositoryWorkspaceViewModel.RepositoryPath)) identities.Add(vm.RepositoryPath); };
         var update = new StubUpdateService(service, next);
 
         var result = await vm.PullAndReviewAsync(update, baseline, token);
 
         Assert.NotNull(result);
+        Assert.Empty(identities);
         Assert.NotNull(service.ExactRange);
         Assert.Equal((baseline, next), service.ExactRange.Value);
         Assert.Equal(baseline, vm.BaseRef);
