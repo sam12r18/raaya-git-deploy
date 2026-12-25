@@ -1,0 +1,10 @@
+# Embedded Windows code editor
+Reviewed Monaco (MIT, VS Code-like, web-worker and bundle setup), CodeMirror 6 (MIT, modular packages require a bundle), and Ace (BSD-3-Clause, official prebuilt browser editor). Ace is selected for the Windows WinUI 3 application because WebView2 is already installed/packaged for the terminal, and the prebuilt Ace files need no npm dependency at runtime and no additional build tooling.
+
+Official sources: https://github.com/microsoft/monaco-editor , https://codemirror.net/docs/guide/ , https://github.com/ajaxorg/ace-builds , https://ace.c9.io/ , https://learn.microsoft.com/microsoft-edge/webview2/concepts/working-with-local-content .
+
+Vendored from npm ace-builds@1.43.3 (BSD-3-Clause), whose package tarball has SHA-256 0b26776115c3fc4f45dc09487fbfecb9f105f673136894d1c8e659db7d089b96 and registry integrity sha512-MCl9rALmXwIty/4Qboijo/yNysx1r6hBTzG+6n/TiOm5LFhZpEvEIcIITPFiEOEFDfgBOEmxu+a4f54LEFM6Sg==. The subset includes the licensed upstream files unmodified. Keep the upstream LICENSE in the distributed assets. Update intentionally by reviewing the pinned npm release and regenerating the same subset. Runtime does not fetch packages, access CDN or send code off-device.
+
+History starts immutable; the explicit working-copy action opens the current tracked regular file (not historical content). Deleted history, binary, special-file, unknown or over-limit snapshots remain read-only/unavailable. Save verifies branch, HEAD, repository-relative path, tracked regular index identity and original bytes; preserves UTF-8 BOM and uniform LF/CRLF and refuses mixed/unsupported encoding. No staging, commit, push or upload. Existing external-editor launch from Project Files is preserved. A native closing prompt protects an unsaved working-copy buffer; use the local Save button before closing the editor.
+
+Limitations: 256 KiB UTF-8, no mixed line endings, no automated language server, no user-installed remote extensions. This is a standalone editor, not a way to rewrite commits. Windows build and native runtime validation are required. The offline HTML/JS smoke test was run with Chromium.

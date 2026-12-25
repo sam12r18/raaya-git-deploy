@@ -49,7 +49,7 @@ jobs:
           dotnet publish "$desktop/RaayaGitDeploy.App.csproj" -c Release -r win-x64 --no-restore -o $publish
           if ($LASTEXITCODE -ne 0) { throw "Desktop publish failed" }
           foreach ($folder in @($build.DirectoryName, $publish)) {
-            foreach ($file in @('RaayaGitDeploy.App.exe', 'WebView2Loader.dll', 'Assets/Terminal/index.html', 'Assets/Terminal/xterm.js', 'Assets/Terminal/addon-fit.js', 'Assets/Terminal/terminal.js')) {
+            foreach ($file in @('RaayaGitDeploy.App.exe', 'WebView2Loader.dll', 'Assets/Terminal/index.html', 'Assets/Terminal/xterm.js', 'Assets/Terminal/addon-fit.js', 'Assets/Terminal/terminal.js', 'Assets/CodeEditor/index.html', 'Assets/CodeEditor/editor.js', 'Assets/CodeEditor/ace/ace.js', 'Assets/CodeEditor/ace/mode-php.js', 'Assets/CodeEditor/ace/LICENSE')) {
               if (-not (Test-Path (Join-Path $folder $file) -PathType Leaf)) {
                 throw "Missing $file in $folder"
               }

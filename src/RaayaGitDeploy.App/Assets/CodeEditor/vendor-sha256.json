@@ -1,0 +1,28 @@
+{
+  "package": "ace-builds@1.43.3",
+  "sha256": {
+    "LICENSE": "850f545c5254e8c08204edb2a6d50bbb72727c38a82982c17a84bebf6064cdf8",
+    "ace.js": "d501268416cea35288e8dd07052907ff56340a00b2e26de86fc5595251e7e37c",
+    "ext-searchbox.js": "ef9c2e9285518fa5e16b6f73d25c464ece1a541ed6387da4449bf8a6d913e982",
+    "mode-csharp.js": "e72fe10dcc8a9d8cb65af0436ae4450d22268df87be99457dbedd3e6bf0705aa",
+    "mode-css.js": "cb6877f5c394feb9dc7647edb862b89634b0c3eaa1e26c97499c446035ae6d34",
+    "mode-html.js": "5bcfa6e1021dece0d3e66eccdd5d622bf9c26917e42e553583a52f216aa5cce1",
+    "mode-java.js": "5c0119df10997775738e98da5f62278df88915071ba94e2cf50d397de440370f",
+    "mode-javascript.js": "11fa1afc31653a6f48f742bbb7cb52cf2c16f9a0b557cbf9e2fa0e6c197f7f14",
+    "mode-json.js": "010feab73fd75cfcdee30cdc71bdcc868e4f914465a59a7141c5ee4983a8afec",
+    "mode-kotlin.js": "f6831de50c30e72248d9f462e96bba4d5c2ddeecac114065a49e41a45f34bdb9",
+    "mode-markdown.js": "6b2e494332166dcce106d6399afb3db65f242b014956c1918bb9701feb8e8080",
+    "mode-php.js": "3274b7d6f9926bddd74c87e924abd8a53517135141a64c49d727336def7074ee",
+    "mode-powershell.js": "9ec2b7b6e55e001ce4b4d43626d75f7ae3525fb178fb55f81c12ff0a496dd5b8",
+    "mode-python.js": "88eba07c61f5168ebef54323f6e2d31f7e129c05954ea6aa5a3b0a04a2b03aad",
+    "mode-sh.js": "0812522a4816737d29a89b601db7f8d603ad1809fd34cd25a31f00d3b731aa54",
+    "mode-sql.js": "6569712317b0729fd77db9423cd427febc2e9b1cfe93a09913ddca004939bca7",
+    "mode-text.js": "075a664f8a886a947294bb56ae32b8a9908bf8716f600ec2710213c60db5de19",
+    "mode-typescript.js": "7373b72afcf0d9db302c34daea4d2adeff05e260dd72bd86478096c86e0fdacb",
+    "mode-vue.js": "a68d58892cc5d2898ad14571d6568f2651fd1a05bddc2f71c1ff639f09b35bf8",
+    "mode-xml.js": "6021df1243229a9d2c9d8c3e300471cd653f23d55a09f0c67cee08e5f95890aa",
+    "mode-yaml.js": "24faa242ac5085656ff0b9fe283edc8d8565c2ad84f5a824b5868eb5a7ca5cb3",
+    "theme-chrome.js": "2131ded9bfd8835cab931b89f67f0d1cea4f7abf4b67515a9b069f74231354ce",
+    "theme-tomorrow_night.js": "757fb017f0ff7a6f2b47f30a3ff7bd6211529deceebf07909d4647ae1175a38a"
+  }
+}

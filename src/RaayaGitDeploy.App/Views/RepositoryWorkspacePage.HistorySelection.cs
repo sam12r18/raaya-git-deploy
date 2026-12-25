@@ -308,10 +308,32 @@ public sealed partial class RepositoryWorkspacePage
                 if (!IsCurrent()) return;
                 var version = file.Kind == GitChangeKind.Deleted ? "Previous version (first parent)" : "Committed version";
                 metadata += $"\n{version}: {preview.CommitSha}";
-                await ShowHistoryInspectionDialogAsync($"Full file • {commit.ShortSha}", metadata,
-                    preview.Text is null ? preview.UnavailableReason ?? "Text preview unavailable." :
-                    preview.Text.Length == 0 ? "(Empty committed file)" : preview.Text,
-                    preview.Text is null ? "Read-only • no text preview" : "Read-only • complete committed text");
+                if(preview.Text is null)
+                    await ShowHistoryInspectionDialogAsync($"Full file • {commit.ShortSha}", metadata,
+                        preview.UnavailableReason ?? "Text preview unavailable.","Read-only • no text preview");
+                else
+                {
+                    var context=ViewModel.GetHistoryContext();
+                    // A deleted revision is historical only; it must not resurrect/overwrite a file.
+                    var editableRoot=file.Kind==GitChangeKind.Deleted?null:context.RootPath;
+                    var runner=((App)Application.Current).Services.GetRequiredService<RaayaGitDeploy.Infrastructure.GitCli.IGitProcessRunner>();
+                    async Task VerifyWorkingCopy()
+                    {
+                        if(!IsCurrent()||ViewModel.GetHistoryContext()!=context)
+                            throw new InvalidOperationException("The selected repository or commit context changed.");
+                        var head=await runner.RunAsync(context.RootPath,["rev-parse","HEAD"],CancellationToken.None);
+                        var branch=await runner.RunAsync(context.RootPath,["branch","--show-current"],CancellationToken.None);
+                        if(head.ExitCode!=0||branch.ExitCode!=0||head.StandardOutput.Trim()!=context.HeadSha||branch.StandardOutput.Trim()!=context.BranchName)
+                            throw new InvalidOperationException("The checked-out branch or HEAD changed. Reopen the working copy.");
+                        var index=await runner.RunAsync(context.RootPath,["--literal-pathspecs","ls-files","--stage","-z","--",file.Path],CancellationToken.None);
+                        var entries=index.StandardOutput.Split('\0',StringSplitOptions.RemoveEmptyEntries);
+                        if(index.ExitCode!=0||entries.Length!=1||!entries[0].EndsWith(" 0\t"+file.Path,StringComparison.Ordinal)||
+                            !(entries[0].StartsWith("100644 ",StringComparison.Ordinal)||entries[0].StartsWith("100755 ",StringComparison.Ordinal)))
+                            throw new InvalidOperationException("The current path is not a single tracked regular file. Open it separately from Project files.");
+                    }
+                    var editor=new CodeEditorWindow(file.Path,preview.Text,metadata,editableRoot,VerifyWorkingCopy);
+                    await editor.ShowAsync();
+                }
             }
             else
             {

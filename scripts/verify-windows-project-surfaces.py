@@ -62,3 +62,5 @@ runpy.run_path(str(root/"scripts/verify-windows-changes-workspace.py"))
 runpy.run_path(str(root/"scripts/verify-pull-merge.py"))
 
 runpy.run_path(str(root/"scripts/verify-project-identity-refresh.py"))
+
+runpy.run_path(str(root/"scripts/verify-offline-code-editor.py"))
