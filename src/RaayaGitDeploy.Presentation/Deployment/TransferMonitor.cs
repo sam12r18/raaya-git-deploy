@@ -36,7 +36,7 @@ public sealed class TransferMonitorRow(DeploymentOperation operation, string roo
         get
         {
             var state = State == DeploymentTransferState.Succeeded ? "Success" : State.ToString();
-            return string.IsNullOrEmpty(MeasuredByteText) ? state : $"{state} • {MeasuredByteText}";
+            return string.IsNullOrEmpty(ByteText) ? state : $"{state} • {ByteText}";
         }
     }
     public double ProgressValue => State == DeploymentTransferState.Succeeded ? 100d :

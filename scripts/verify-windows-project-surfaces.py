@@ -72,3 +72,26 @@ runpy.run_path(str(root/"scripts/verify-android-project-targets.py"))
 runpy.run_path(str(root/"scripts/verify-continuous-commit-graph.py"))
 
 runpy.run_path(str(root/"scripts/verify-advanced-code-editor.py"))
+
+# Transfer monitor: one summary above the progress bar, all active details
+# in the file table, and the original guarded actions in a header flyout.
+transfer = named("DeployQueueWorkspace")
+header = transfer.find("p:StackPanel", ns)
+assert header is not None
+flyout = next((e for e in header.iter() if e.get(xname) == "TransferActionsFlyout"), None)
+assert flyout is not None, "Transfer actions must be in a header flyout"
+for name, handler in (("DeployDryRunButton", "DryRun_Click"), ("DeployButton", "Deploy_Click"),
+                      ("StopDeploymentButton", "StopDeployment_Click"), ("DeployReportButton", "DeployReport_Click")):
+    matches = [e for e in transfer.iter() if e.get(xname) == name]
+    assert len(matches) == 1 and matches[0] in list(flyout.iter())
+    assert matches[0].get("Click") == handler
+assert named("DeployResultText") in list(flyout.iter()), "Detailed result must remain available"
+monitor = named("TransferMonitorPane")
+assert all(e.get(xname) not in {"TransferCurrentText", "TransferSpeedText", "TransferOutcomeText"} for e in monitor.iter())
+assert named("TransferRowsList").get("Grid.Row") == "2"
+monitor_code = (views/"RepositoryWorkspacePage.TransferMonitor.cs").read_text()
+summary = next(line for line in monitor_code.splitlines() if "TransferCountText.Text = $" in line)
+for counter in ("EligibleProcessed", "EligibleTotal", "EligibleCompleted", "EligibleRemaining", "ProjectExcluded", "OtherSkipped", "Failed", "Blocked", "Elapsed"):
+    assert "monitor." + counter in summary, f"Summary must retain {counter}"
+assert "TransferRowsList.ItemsSource = _transferMonitor.DisplayRows;" in monitor_code
+print("PASS: header transfer actions, one consolidated summary, active file table")

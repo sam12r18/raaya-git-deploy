@@ -207,6 +207,7 @@ public sealed partial class RepositoryWorkspacePage : Page
     private void DeployClear_Click(object sender, RoutedEventArgs e) { if (_deployment.IsExecuting || _serverFormBusy || _gitMutationInProgress) return; _deployment.Queue.Clear(); RefreshDeploymentSurface(); }
     private async void DryRun_Click(object sender, RoutedEventArgs e)
     {
+        TransferActionsFlyout.Hide();
         if (!TryBeginGitMutation("Reviewing deployment plan...")) return;
         try
         {
@@ -237,6 +238,7 @@ public sealed partial class RepositoryWorkspacePage : Page
     }
     private async void Deploy_Click(object sender, RoutedEventArgs e)
     {
+        TransferActionsFlyout.Hide();
         if (_deployClickInProgress) return;
         _deployClickInProgress = true;
         try
@@ -303,13 +305,18 @@ public sealed partial class RepositoryWorkspacePage : Page
     }
     private void StopDeployment_Click(object sender, RoutedEventArgs e)
     {
+        TransferActionsFlyout.Hide();
         if (_stopDeployment is null) return;
         _stopDeployment.Cancel();
         StopDeploymentButton.IsEnabled = false;
         if(QuickStopButton is not null)QuickStopButton.IsEnabled=false;
         DeployResultText.Text = "Stopping after the current operation. Completed results will be saved; no further operation will start.";
     }
-    private void DeployReport_Click(object sender, RoutedEventArgs e) => NavigateToSection(WorkspaceSection.History);
+    private void DeployReport_Click(object sender, RoutedEventArgs e)
+    {
+        TransferActionsFlyout.Hide();
+        NavigateToSection(WorkspaceSection.History);
+    }
     private async void HistoryRefresh_Click(object sender, RoutedEventArgs e) => await LoadHistoryAsync();
     private void HistoryList_SelectionChanged(object sender, SelectionChangedEventArgs e) => RefreshHistoryDetail();
     private void ServersList_SelectionChanged(object sender, SelectionChangedEventArgs e)

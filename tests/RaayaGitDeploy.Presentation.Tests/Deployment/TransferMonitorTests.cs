@@ -136,6 +136,8 @@ public sealed class TransferMonitorTests
         Assert.Equal([operations[2], operations[3], operations[0], operations[1]], monitor.DisplayRows.Select(row => row.Operation).ToArray());
         Assert.Equal(operations, monitor.Rows.Select(row => row.Operation).ToArray());
         Assert.Equal(40d, monitor.Rows[2].ProgressValue);
+        Assert.Contains("KiB/s", monitor.Rows[2].StatusText);
+        Assert.Contains("40%", monitor.Rows[2].StatusText);
         Assert.False(monitor.Rows[2].IsProgressIndeterminate);
         monitor.Apply(new(3, DeploymentTransferState.Succeeded));
         Assert.Equal([operations[2], operations[0], operations[1], operations[3]], monitor.DisplayRows.Select(row => row.Operation).ToArray());

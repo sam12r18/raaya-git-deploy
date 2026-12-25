@@ -44,13 +44,7 @@ public sealed partial class RepositoryWorkspacePage
             ShowQuickOperationDetails(current is null?"Preparing / waiting for next file":$"{(current.Operation.Kind==DeploymentOperationKind.Delete?"Deleting":"Uploading")}: {current.LocalPath.Replace('\\','/')}",
                 $"{monitor.EligibleProcessed}/{monitor.EligibleTotal} processed • {monitor.EligibleCompleted} completed • {monitor.EligibleRemaining} remaining • {monitor.ProjectExcluded} excluded • {monitor.OtherSkipped} other skipped • {monitor.Failed} failed • {monitor.Blocked} blocked");
         }
-        TransferCountText.Text = $"{monitor.EligibleProcessed}/{monitor.EligibleTotal} processed • {monitor.EligibleCompleted} completed • {monitor.EligibleRemaining} remaining • {monitor.ProjectExcluded} excluded • {monitor.OtherSkipped} other skipped • elapsed {monitor.Elapsed:hh\\:mm\\:ss}";
-        TransferCurrentText.Text = current is null
-            ? monitor.IsRunning ? "Preparing reviewed files / waiting for next operation…" : "Transfer finished. Review each result below."
-            : $"{current.State}: {current.LocalPath} → {current.RemotePath}";
-        TransferSpeedText.Text = current?.ByteText is { Length: > 0 } bytes ? bytes :
-            current is not null ? "Byte progress unavailable or connecting…" : "";
-        TransferOutcomeText.Text = $"{monitor.Uploaded} uploaded • {monitor.Skipped} skipped • {monitor.Failed} failed • {monitor.Blocked} blocked/stopped";
+        TransferCountText.Text = $"{monitor.EligibleProcessed}/{monitor.EligibleTotal} processed • {monitor.EligibleCompleted} completed • {monitor.EligibleRemaining} remaining • {monitor.ProjectExcluded} excluded • {monitor.OtherSkipped} other skipped • {monitor.Failed} failed • {monitor.Blocked} blocked/stopped • elapsed {monitor.Elapsed:hh\\:mm\\:ss}";
     }
 
     private void FinishTransferMonitor(DeploymentResult? result, string? error = null)
@@ -101,7 +95,8 @@ public sealed partial class RepositoryWorkspacePage
         _transferMonitor = null;
         _transferProgress = null;
         TransferRowsList.ItemsSource = null;
-        TransferMonitorTarget.Text = TransferCountText.Text = TransferOutcomeText.Text = TransferCurrentText.Text = TransferSpeedText.Text = "";
+        TransferActionsFlyout.Hide();
+        TransferMonitorTarget.Text = TransferCountText.Text = "";
         TransferTotalProgress.Value = 0;
         TransferMonitorButton.IsEnabled = false;
         TransferQueueButton.IsEnabled = true;
