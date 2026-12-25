@@ -491,6 +491,25 @@ public partial class RepositoryWorkspaceViewModel : ObservableObject
         }, cancellationToken);
     }
 
+    public async Task<GitCommitFilePreview> GetSelectedCommitFilePreviewAsync(GitCommitInfo commit, GitChange file,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(commit);
+        ArgumentNullException.ThrowIfNull(file);
+        if (IsBusy) throw new InvalidOperationException("Wait for the current Git operation to finish.");
+        var root = GetRequiredRepositoryPath();
+        var source = new HistoryChangedPathSource(commit, file);
+        if (!ResolveHistoryChanges(file.Path).Contains(source))
+            throw new InvalidOperationException("Select a changed file and its exact originating commit to view the full file.");
+        var selection = SelectedHistoryCommits;
+        var reference = HistoryRef;
+        var preview = await _repositoryService.GetCommitFilePreviewAsync(root, commit.Sha, file, MaxTextPreviewBytes, cancellationToken);
+        if (RepositoryPath != root || HistoryRef != reference ||
+            !ReferenceEquals(selection, SelectedHistoryCommits) || !ResolveHistoryChanges(file.Path).Contains(source))
+            throw new InvalidOperationException("The selected commit or file changed while loading its content.");
+        return preview;
+    }
+
     public async Task CompareSinceAsync(string baseRef, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(baseRef); var path = GetRequiredRepositoryPath(); var normalized = baseRef.Trim();

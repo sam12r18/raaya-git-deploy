@@ -32,7 +32,7 @@ public sealed partial class RepositoryWorkspacePage
         return _historyDraft;
     }
 
-    private bool HistorySelectionBusy => _historyBrowsing || _historySelectionLoading || ViewModel.IsBusy || _gitMutationInProgress || _serverFormBusy || _deployment.IsExecuting;
+    private bool HistorySelectionBusy => _historyDiffOpen || _historyBrowsing || _historySelectionLoading || ViewModel.IsBusy || _gitMutationInProgress || _serverFormBusy || _deployment.IsExecuting;
 
     private void HistoryRefPicker_SelectionChanged(object sender, SelectionChangedEventArgs e) => UpdateHistoryRefActions();
 
@@ -59,6 +59,7 @@ public sealed partial class RepositoryWorkspacePage
         HistoryPullButton.IsEnabled = open && selectable;
         HistoryPullButton.Content = isCurrent ? "Git Pull" : (isRemote ? "Track / switch & pull" : "Switch & pull");
         if(HistoryBranchesList is not null)HistoryBranchesList.IsEnabled=open;
+        RefreshHistoryInspectionButtons();
         QueueHistoryBranchRefresh();
     }
 
@@ -184,6 +185,7 @@ public sealed partial class RepositoryWorkspacePage
         ToolTipService.SetToolTip(HistoryCommitPathsTitle, string.Join("\n", loaded.Select(commit => $"{commit.ShortSha} • {commit.Subject}")));
         var count = ChangedPathTree.SelectFiles<GitChange>(CommitFilesList.SelectedItems.OfType<ChangedPathRow>()).Count;
         HistoryFileCount.Text = $"{count} selected";
+        RefreshHistoryInspectionButtons();
         RefreshQuickProjectSurface();
     }
 
@@ -220,14 +222,37 @@ public sealed partial class RepositoryWorkspacePage
 
     private void CommitFilesList_SelectionChanged(object sender, SelectionChangedEventArgs e) => UpdateHistoryCounts();
 
-    private async void HistoryViewDiff_Click(object sender, RoutedEventArgs e)
+    private ChangedPathRow? GetSingleHistoryInspectionRow() =>
+        CommitFilesList.SelectedItems.Count == 1 &&
+        CommitFilesList.SelectedItems[0] is ChangedPathRow { IsFolder: false } row ? row : null;
+
+    private void RefreshHistoryInspectionButtons()
     {
-        var selected = CommitFilesList.SelectedItems.OfType<ChangedPathRow>().Where(row => !row.IsFolder).ToArray();
-        if (selected.Length != 1 || CommitFilesList.SelectedItems.Count != 1) { ShowError("Select exactly one changed file to view its diff."); return; }
-        await OpenHistoryDiffAsync(selected[0]);
+        if (HistoryViewDiffButton is null || HistoryViewFileButton is null || CommitFilesList is null || CommitsList is null) return;
+        var enabled = !_historyDiffOpen && !HistorySelectionBusy &&
+            GetSingleHistoryInspectionRow() is { } row &&
+            row.Files.OfType<GitChange>().SingleOrDefault() is { } file &&
+            ViewModel.CommitChanges.Contains(file) &&
+            ViewModel.HistorySelectionMatches(CommitsList.SelectedItems.OfType<GitCommitInfo>());
+        HistoryViewDiffButton.IsEnabled = enabled;
+        HistoryViewFileButton.IsEnabled = enabled;
     }
 
-    private async Task OpenHistoryDiffAsync(ChangedPathRow row)
+    private async void HistoryViewDiff_Click(object sender, RoutedEventArgs e)
+    {
+        if (GetSingleHistoryInspectionRow() is not { } row)
+        { ShowError("Select exactly one changed file to view its diff."); return; }
+        await OpenHistoryDiffAsync(row);
+    }
+
+    private async void HistoryViewFile_Click(object sender, RoutedEventArgs e)
+    {
+        if (GetSingleHistoryInspectionRow() is not { } row)
+        { ShowError("Select exactly one changed file to view its full content."); return; }
+        await OpenHistoryDiffAsync(row, fullFile: true);
+    }
+
+    private async Task OpenHistoryDiffAsync(ChangedPathRow row, bool fullFile = false)
     {
         if (_historyDiffOpen || HistorySelectionBusy || row.IsFolder ||
             row.Files.OfType<GitChange>().SingleOrDefault() is not { } representative) return;
@@ -239,6 +264,7 @@ public sealed partial class RepositoryWorkspacePage
         _historyDiffOpen = true;
         CommitsList.IsEnabled = false;
         CommitFilesList.IsEnabled = false;
+        UpdateHistoryRefActions();
         try
         {
             HistoryChangedPathSource source;
@@ -258,7 +284,7 @@ public sealed partial class RepositoryWorkspacePage
                     XamlRoot = XamlRoot,
                     Title = "This path changed in multiple commits",
                     Content = picker,
-                    PrimaryButtonText = "View diff",
+                    PrimaryButtonText = fullFile ? "View full file" : "View diff",
                     CloseButtonText = "Cancel",
                     IsPrimaryButtonEnabled = false
                 };
@@ -268,36 +294,41 @@ public sealed partial class RepositoryWorkspacePage
             }
             var commit = source.Commit;
             var file = source.Change;
-            if (!ViewModel.HistorySelectionMatches(CommitsList.SelectedItems.OfType<GitCommitInfo>()) ||
-                !ViewModel.ResolveHistoryChanges(file.Path).Contains(source))
+            bool IsCurrent() => ViewModel.SelectedSection == WorkspaceSection.Commits &&
+                ViewModel.HistorySelectionMatches(CommitsList.SelectedItems.OfType<GitCommitInfo>()) &&
+                ViewModel.ResolveHistoryChanges(file.Path).Contains(source);
+            if (!IsCurrent())
             { ShowError("History changed. Select the file again."); return; }
-            await ViewModel.SelectCommitFileAsync(commit, file, CancellationToken.None);
-            if (ViewModel.SelectedSection != WorkspaceSection.Commits || ViewModel.SelectedCommitDiffCommit != commit ||
-                ViewModel.SelectedCommitFile != file || ViewModel.SelectedCommitDiffText is not { } diff)
-                return;
-            var scroll = new ScrollViewer
+
+            var metadata = $"Commit: {commit.Sha}\n{file.Kind} • {file.Path}" +
+                (file.OriginalPath is null ? "" : $"\nPrevious path: {file.OriginalPath}");
+            if (fullFile)
             {
-                MaxHeight = Math.Max(180, Math.Min(520, ActualHeight - 230)),
-                HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
-                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                IsTabStop = true,
-                Content = new TextBlock { Text = string.IsNullOrEmpty(diff) ? "No textual diff for this commit and file." : diff,
-                    FontFamily = new FontFamily("Consolas"), TextWrapping = TextWrapping.NoWrap, IsTextSelectionEnabled = true }
-            };
-            var content = new StackPanel { Width = Math.Max(260, Math.Min(840, ActualWidth - 120)), Spacing = 8 };
-            content.Children.Add(new TextBlock { Text = $"{commit.Sha}\n{file.Kind} • {file.Path}" +
-                (file.OriginalPath is null ? "" : $"\nPrevious path: {file.OriginalPath}"), TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true });
-            content.Children.Add(scroll);
-            var dialog = new ContentDialog { XamlRoot = XamlRoot, Title = $"Commit diff • {commit.ShortSha}", Content = content,
-                CloseButtonText = "Close", DefaultButton = ContentDialogButton.Close, MaxWidth = 920 };
-            dialog.Opened += (_, _) => scroll.Focus(FocusState.Programmatic);
-            dialog.KeyDown += (_, args) =>
+                var preview = await ViewModel.GetSelectedCommitFilePreviewAsync(commit, file, CancellationToken.None);
+                if (!IsCurrent()) return;
+                var version = file.Kind == GitChangeKind.Deleted ? "Previous version (first parent)" : "Committed version";
+                metadata += $"\n{version}: {preview.CommitSha}";
+                await ShowHistoryInspectionDialogAsync($"Full file • {commit.ShortSha}", metadata,
+                    preview.Text is null ? preview.UnavailableReason ?? "Text preview unavailable." :
+                    preview.Text.Length == 0 ? "(Empty committed file)" : preview.Text,
+                    preview.Text is null ? "Read-only • no text preview" : "Read-only • complete committed text");
+            }
+            else
             {
-                if (args.Key != Windows.System.VirtualKey.Escape) return;
-                args.Handled = true;
-                dialog.Hide();
-            };
-            await dialog.ShowAsync();
+                await ViewModel.SelectCommitFileAsync(commit, file, CancellationToken.None);
+                if (!IsCurrent() || ViewModel.SelectedCommitDiffCommit != commit ||
+                    ViewModel.SelectedCommitFile != file || ViewModel.SelectedCommitDiffText is not { } diff) return;
+                const int maxDiffCharacters = 256 * 1024;
+                var truncated = diff.Length > maxDiffCharacters;
+                if (truncated)
+                {
+                    var length = char.IsHighSurrogate(diff[maxDiffCharacters - 1]) ? maxDiffCharacters - 1 : maxDiffCharacters;
+                    diff = diff[..length];
+                }
+                await ShowHistoryInspectionDialogAsync($"Commit diff • {commit.ShortSha}", metadata,
+                    string.IsNullOrEmpty(diff) ? "No textual diff for this commit and file." : diff,
+                    truncated ? "Read-only • diff display limited to the first 256 Ki characters" : "Read-only • committed diff");
+            }
         }
         catch (Exception ex) { ShowError(ex.Message); }
         finally
@@ -305,8 +336,84 @@ public sealed partial class RepositoryWorkspacePage
             _historyDiffOpen = false;
             CommitsList.IsEnabled = true;
             CommitFilesList.IsEnabled = true;
+            UpdateHistoryRefActions();
             CommitFilesList.Focus(FocusState.Programmatic);
         }
+    }
+
+    private async Task ShowHistoryInspectionDialogAsync(string title, string metadata, string code, string status)
+    {
+        // Override the dialog template's default narrow width, not just ContentDialog.MaxWidth.
+        // Leave room for native title, metadata, footer and the safe area of the actual XamlRoot.
+        var dialogWidth = Math.Max(240, Math.Min(1280, XamlRoot.Size.Width - 48));
+        var contentWidth = Math.Max(180, dialogWidth - 64);
+        var contentHeight = Math.Max(150, Math.Min(760, XamlRoot.Size.Height - 200));
+        var grid = new Grid { Width = contentWidth, Height = contentHeight, RowSpacing = 8 };
+        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+
+        var metadataText = new TextBlock { Text = metadata, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true,
+            FontSize = 12, FlowDirection = FlowDirection.LeftToRight };
+        var metadataScroll = new ScrollViewer { MaxHeight = Math.Min(100, contentHeight / 3),
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            Content = metadataText };
+        grid.Children.Add(metadataScroll);
+
+        var toolbar = new Grid { ColumnSpacing = 8 };
+        toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        toolbar.Children.Add(new TextBlock { Text = status, TextWrapping = TextWrapping.Wrap, FontSize = 12,
+            VerticalAlignment = VerticalAlignment.Center });
+        var wrap = new CheckBox { Content = "Wrap long lines", IsChecked = true, MinWidth = 0 };
+        Grid.SetColumn(wrap, 1);
+        toolbar.Children.Add(wrap);
+        Grid.SetRow(toolbar, 1);
+        grid.Children.Add(toolbar);
+
+        var codeText = new TextBlock
+        {
+            Text = code, FontFamily = new FontFamily("Consolas"), FontSize = 13, TextWrapping = TextWrapping.Wrap,
+            IsTextSelectionEnabled = true, FlowDirection = FlowDirection.LeftToRight, Margin = new Thickness(8)
+        };
+        var scroll = new ScrollViewer
+        {
+            HorizontalScrollMode = ScrollMode.Disabled, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            VerticalScrollMode = ScrollMode.Enabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            IsTabStop = true, Content = codeText
+        };
+        wrap.Checked += (_, _) =>
+        {
+            codeText.TextWrapping = TextWrapping.Wrap;
+            scroll.HorizontalScrollMode = ScrollMode.Disabled;
+            scroll.HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled;
+        };
+        wrap.Unchecked += (_, _) =>
+        {
+            codeText.TextWrapping = TextWrapping.NoWrap;
+            scroll.HorizontalScrollMode = ScrollMode.Enabled;
+            scroll.HorizontalScrollBarVisibility = ScrollBarVisibility.Auto;
+        };
+        var codePanel = new Border
+        {
+            Style = Application.Current.Resources["WorkbenchCodePanelStyle"] as Style,
+            Child = scroll
+        };
+        Grid.SetRow(codePanel, 2);
+        grid.Children.Add(codePanel);
+
+        var dialog = new ContentDialog { XamlRoot = XamlRoot, Title = title, Content = grid,
+            CloseButtonText = "Close", DefaultButton = ContentDialogButton.Close, MaxWidth = dialogWidth };
+        dialog.Resources["ContentDialogMaxWidth"] = dialogWidth;
+        dialog.Resources["ContentDialogMinWidth"] = Math.Min(320, dialogWidth);
+        dialog.Opened += (_, _) => scroll.Focus(FocusState.Programmatic);
+        dialog.KeyDown += (_, args) =>
+        {
+            if (args.Key != Windows.System.VirtualKey.Escape) return;
+            args.Handled = true;
+            dialog.Hide();
+        };
+        await dialog.ShowAsync();
     }
 
     private void HistoryCollectCommits_Click(object sender, RoutedEventArgs e)

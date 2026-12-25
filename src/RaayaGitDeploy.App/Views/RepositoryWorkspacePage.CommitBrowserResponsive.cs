@@ -66,9 +66,9 @@ public sealed partial class RepositoryWorkspacePage
         var expanded = _navigationLayout.IsExpanded;
         WorkbenchNavigationShell.Width = expanded ? 220 : 54;
         var visibility = expanded ? Visibility.Visible : Visibility.Collapsed;
-        NavProjectsLabel.Visibility = NavProjectFilesLabel.Visibility = NavHeaderLabel.Visibility = NavChangesLabel.Visibility = NavServersLabel.Visibility =
-            NavDeployQueueLabel.Visibility = NavHistoryLabel.Visibility = NavCommitsLabel.Visibility =
-            NavTerminalLabel.Visibility = NavCommandsLabel.Visibility = visibility;
+        NavProjectsLabel.Visibility = NavProjectFilesLabel.Visibility = NavHeaderLabel.Visibility = NavServersLabel.Visibility =
+            NavHistoryLabel.Visibility = NavCommitsLabel.Visibility =
+            NavTerminalLabel.Visibility = NavCommandsLabel.Visibility = NavApplicationSettingsLabel.Visibility = visibility;
         var action = expanded ? "Collapse navigation" : "Expand navigation";
         ToolTipService.SetToolTip(WorkbenchNavigationToggle, action);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(WorkbenchNavigationToggle, action);

@@ -8,6 +8,13 @@ Release numbers describe software builds. They do not permanently reserve capabi
 
 ---
 
+## Windows workspace polish — 2026-12-25
+
+- Commit row publication evidence sits beside its subject in one row. Previously verified Published retains green while explicitly marked stale when the comparison is invalidated or HEAD-dependent evidence no longer matches; Unknown and stale negative/partial evidence are not treated as published. Read-only host recheck and existing destination/identity safeguards remain.
+- The Changed paths inspector supports adaptive, selectable and optionally wrapped diff text and a bounded full-file text preview from the exact selected history commit (first-parent version for a deletion); no working tree fallback, executable launch, checkout or host transfer. Binary/oversize/unsupported text explains why preview is unavailable. Multi-commit origins stay explicit.
+- Application-wide device-local Appearance (Light, Dark, Follow Windows) and wide-sidebar preference are separate from project settings and contain no repository/destination credentials. Explicit Save or restore-defaults selection. The duplicate Review changes and Deploy to host sidebar entries are replaced by contextual Local changes / deployment baseline and Queue options → Open queue / monitor. Existing staging/commit, manual paths, Dry Run, review, sensitive-file confirmation, progress, stop, retry and transfer history remain in the contextual surfaces; deployment safety and full-file checked-out HEAD upload behavior are unchanged.
+- Source/structural checks and temporary real Git blob command smoke tests passed. Added xUnit coverage for exact commit-file preview, persisted app preferences, wide/narrow layout and publication color projection. Native Windows CI/build and end-user acceptance still required; no host/device deployment performed.
+
 ## Product North Star — Git → Host without FileZilla work
 
 ### Active Development — Highest Priority

@@ -36,23 +36,10 @@ public sealed partial class RepositoryWorkspacePage
         var target=QuickTarget();
         var result=target is not null&&button.DataContext is GitCommitInfo commit
             ?_currentProject?.PublicationFor(commit.Sha,target):null;
-        // An exact historical match remains evidence for that immutable commit.
-        // Newer/checkout matches and negative results depend on the compared HEAD.
-        var dependsOnHead=result is not null&&(result.Superseded>0||result.CheckoutMatches>0||
-            result.State is CommitPublicationState.NotPublished or CommitPublicationState.Partial);
-        var stale=result is not null&&(result.InvalidatedAt.HasValue||result.ComparedHead is null||
-            (dependsOnHead&&!string.Equals(result.ComparedHead,ViewModel.HeadSha,StringComparison.OrdinalIgnoreCase)));
-        var label=result?.State switch
-        {
-            CommitPublicationState.Published when result is {Superseded:>0}=>"Published · newer version",
-            CommitPublicationState.Published=>"Published",
-            CommitPublicationState.Partial=>"Partial",
-            CommitPublicationState.NotPublished=>"Not published",
-            CommitPublicationState.Excluded=>"Excluded",
-            _=>"Unknown"
-        };
-        button.Content=result is null||result.State==CommitPublicationState.Unknown?label:label+(stale?" · stale":" · checked");
-        ApplyPublicationBadgeStyle(button,stale?CommitPublicationState.Unknown:result?.State??CommitPublicationState.Unknown);
+        var badge = CommitPublicationBadgePresentation.Create(result, ViewModel.HeadSha);
+        var stale = badge.IsStale;
+        button.Content = badge.Label;
+        ApplyPublicationBadgeStyle(button, badge.StyleState);
         button.IsEnabled=target is not null&&!HistorySelectionBusy&&!_deployClickInProgress;
         ToolTipService.SetToolTip(button,result is null?"Compare committed paths and clean checked-out versions with the saved host (read-only)."
             :$"Last check: {result.CheckedAt.ToLocalTime():g}. Matched {result.Matched}, different {result.Different}, skipped {result.Skipped} ({result.PolicyExcluded} project exclusions), uncertain {result.Uncertain}, newer HEAD {result.Superseded}, checkout bytes {result.CheckoutMatches}. {result.Detail} {(stale?"Previous evidence only; files or checked-out HEAD may have changed.":"Last verified host snapshot; not a live check.")} Click to recheck.");

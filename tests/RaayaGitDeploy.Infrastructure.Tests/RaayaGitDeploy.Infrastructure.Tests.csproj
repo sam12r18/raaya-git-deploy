@@ -18,6 +18,7 @@
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.0" />
     <!-- Compile the actual Desktop store without taking a WinUI application dependency. -->
     <Compile Include="..\..\src\RaayaGitDeploy.App\Services\DesktopFtpCredentialStore.cs" Link="DesktopFtpCredentialStore.cs" />
+    <Compile Include="..\..\src\RaayaGitDeploy.App\Views\CommitPublicationBadgePresentation.cs" Link="CommitPublicationBadgePresentation.cs" />
   </ItemGroup>
 
   <ItemGroup>

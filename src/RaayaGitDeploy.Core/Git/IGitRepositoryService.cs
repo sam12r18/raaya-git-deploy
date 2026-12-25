@@ -68,6 +68,11 @@ public interface IGitRepositoryService
         string repositoryPath, string commitSha, IReadOnlyList<string> paths, CancellationToken cancellationToken) =>
         throw new NotSupportedException("Reading exact commit blobs is unavailable.");
 
+    /// <summary>Read a bounded text preview from the exact selected commit, or its first parent for a deletion.</summary>
+    Task<GitCommitFilePreview> GetCommitFilePreviewAsync(string repositoryPath, string commitSha, GitChange change,
+        long maxBytes, CancellationToken cancellationToken) =>
+        throw new NotSupportedException("Reading full commit files is unavailable.");
+
     Task<string> GetCommitFileDiffAsync(
         string repositoryPath,
         string commitSha,

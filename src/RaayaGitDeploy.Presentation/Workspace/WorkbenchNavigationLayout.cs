@@ -17,6 +17,8 @@ public sealed class WorkbenchNavigationLayout
             _narrow = width < NarrowBreakpoint;
     }
 
+    public void SetWideExpanded(bool expanded) => _expandedWide = expanded;
+
     public void Toggle()
     {
         if (_narrow)

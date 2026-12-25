@@ -11,5 +11,6 @@ public enum WorkspaceSection
     History,
     ProjectFiles,
     Projects,
-    ProjectSettings
+    ProjectSettings,
+    ApplicationSettings
 }

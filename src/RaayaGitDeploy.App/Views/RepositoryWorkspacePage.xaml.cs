@@ -39,6 +39,7 @@ public sealed partial class RepositoryWorkspacePage : Page
         _openCoordinator = openCoordinator ?? throw new ArgumentNullException(nameof(openCoordinator));
         _ftpCredentials = ftpCredentials ?? throw new ArgumentNullException(nameof(ftpCredentials));
         InitializeComponent();
+        InitializeApplicationSettings();
         InitializeResponsiveLayout();
         InitializeHistoryWheelScrolling();
         UpdateHistoryRefActions();
@@ -62,6 +63,7 @@ public sealed partial class RepositoryWorkspacePage : Page
     {
         if (_startupInitialized) return;
         _startupInitialized = true;
+        ApplyApplicationPreferences(_applicationPreferences);
         NavigateToSection(WorkspaceSection.Projects);
         try {
             await _openCoordinator.RestoreLastRepositoryAsync(CancellationToken.None);
@@ -101,11 +103,14 @@ public sealed partial class RepositoryWorkspacePage : Page
 
     private void UpdateSectionSurface()
     {
-        ProjectSettingsWorkspace.Visibility = ProjectsWorkspace.Visibility = ProjectFilesWorkspace.Visibility = ChangesWorkspace.Visibility = CommitsWorkspace.Visibility = TerminalWorkspace.Visibility = CommandsWorkspace.Visibility = DeployQueueWorkspace.Visibility = ServersWorkspace.Visibility = HistoryWorkspace.Visibility = Visibility.Collapsed;
+        if ((ViewModel.SelectedSection is WorkspaceSection.Changes or WorkspaceSection.DeployQueue) && WorkbenchNavigation.SelectedItem is not null)
+            WorkbenchNavigation.SelectedItem = null;
+        ApplicationSettingsWorkspace.Visibility = ProjectSettingsWorkspace.Visibility = ProjectsWorkspace.Visibility = ProjectFilesWorkspace.Visibility = ChangesWorkspace.Visibility = CommitsWorkspace.Visibility = TerminalWorkspace.Visibility = CommandsWorkspace.Visibility = DeployQueueWorkspace.Visibility = ServersWorkspace.Visibility = HistoryWorkspace.Visibility = Visibility.Collapsed;
         switch (ViewModel.SelectedSection)
         {
             case WorkspaceSection.Projects: ProjectsWorkspace.Visibility = Visibility.Visible; break;
             case WorkspaceSection.ProjectSettings: ProjectSettingsWorkspace.Visibility = Visibility.Visible; break;
+            case WorkspaceSection.ApplicationSettings: ApplicationSettingsWorkspace.Visibility = Visibility.Visible; PopulateApplicationSettings(_applicationPreferences); break;
             case WorkspaceSection.ProjectFiles: ProjectFilesWorkspace.Visibility = Visibility.Visible; break;
             case WorkspaceSection.Changes: ChangesWorkspace.Visibility = Visibility.Visible; break;
             case WorkspaceSection.Commits: CommitsWorkspace.Visibility = Visibility.Visible; RefreshQuickProjectSurface(); break;

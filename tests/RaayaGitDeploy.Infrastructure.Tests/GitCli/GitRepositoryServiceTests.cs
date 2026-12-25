@@ -222,6 +222,69 @@ public sealed class GitRepositoryServiceTests
         }
     }
 
+    [Fact]
+    public async Task GetCommitFilePreviewAsync_ReadsPinnedTextAndPriorDeletedVersionWithoutChangingWorkingTree()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var root = Path.Combine(Path.GetTempPath(), $"rgd-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(root);
+        try
+        {
+            var runner = new GitProcessRunner();
+            await runner.RunAsync(root, ["init", "-b", "main"], token);
+            await runner.RunAsync(root, ["config", "user.email", "test@example.invalid"], token);
+            await runner.RunAsync(root, ["config", "user.name", "Raaya Test"], token);
+            await runner.RunAsync(root, ["config", "core.autocrlf", "false"], token);
+            const string textPath = "notes [draft].txt";
+            await File.WriteAllTextAsync(Path.Combine(root, textPath), "committed first\n", token);
+            await File.WriteAllTextAsync(Path.Combine(root, "deleted.txt"), "old content\n", token);
+            await File.WriteAllTextAsync(Path.Combine(root, "old.txt"), "renamed content\n", token);
+            await File.WriteAllBytesAsync(Path.Combine(root, "binary.bin"), [0x00, 0xFF, 0x01], token);
+            await File.WriteAllTextAsync(Path.Combine(root, "large.txt"), new string('x', 256), token);
+            await File.WriteAllTextAsync(Path.Combine(root, "empty.txt"), "", token);
+            await runner.RunAsync(root, ["add", "."], token);
+            await runner.RunAsync(root, ["commit", "-m", "initial"], token);
+            var service = new GitRepositoryService(runner);
+            var first = (await service.GetContextAsync(root, token)).HeadSha;
+
+            await File.WriteAllTextAsync(Path.Combine(root, textPath), "committed second\n", token);
+            await runner.RunAsync(root, ["rm", "deleted.txt"], token);
+            await runner.RunAsync(root, ["mv", "old.txt", "new.txt"], token);
+            await runner.RunAsync(root, ["add", "."], token);
+            await runner.RunAsync(root, ["commit", "-m", "second"], token);
+            var second = (await service.GetContextAsync(root, token)).HeadSha;
+            await File.WriteAllTextAsync(Path.Combine(root, textPath), "uncommitted local text\n", token);
+
+            var historical = await service.GetCommitFilePreviewAsync(root, first, new GitChange(textPath, GitChangeKind.Added), 128, token);
+            Assert.Equal(first, historical.CommitSha);
+            Assert.Equal("committed first\n", historical.Text);
+            Assert.Null(historical.UnavailableReason);
+            var deleted = await service.GetCommitFilePreviewAsync(root, second, new GitChange("deleted.txt", GitChangeKind.Deleted), 128, token);
+            Assert.Equal(first, deleted.CommitSha);
+            Assert.Equal("old content\n", deleted.Text);
+            var renamed = await service.GetCommitFilePreviewAsync(root, second, new GitChange("new.txt", GitChangeKind.Renamed, "old.txt"), 128, token);
+            Assert.Equal("renamed content\n", renamed.Text);
+            var binary = await service.GetCommitFilePreviewAsync(root, first, new GitChange("binary.bin", GitChangeKind.Added), 128, token);
+            Assert.Null(binary.Text);
+            Assert.Contains("binary", binary.UnavailableReason!, StringComparison.OrdinalIgnoreCase);
+            var large = await service.GetCommitFilePreviewAsync(root, first, new GitChange("large.txt", GitChangeKind.Added), 128, token);
+            Assert.Null(large.Text);
+            Assert.Contains("limit", large.UnavailableReason!, StringComparison.OrdinalIgnoreCase);
+            var empty = await service.GetCommitFilePreviewAsync(root, first, new GitChange("empty.txt", GitChangeKind.Added), 128, token);
+            Assert.Equal(string.Empty, empty.Text);
+            var absent = await service.GetCommitFilePreviewAsync(root, first, new GitChange("not-there.txt", GitChangeKind.Added), 128, token);
+            Assert.Null(absent.Text);
+            Assert.NotNull(absent.UnavailableReason);
+            await Assert.ThrowsAsync<ArgumentException>(() => service.GetCommitFilePreviewAsync(root, "HEAD", new GitChange(textPath, GitChangeKind.Added), 128, token));
+            Assert.Equal("uncommitted local text\n", await File.ReadAllTextAsync(Path.Combine(root, textPath), token));
+            Assert.Equal(second, (await service.GetContextAsync(root, token)).HeadSha);
+        }
+        finally
+        {
+            DeleteDirectory(root);
+        }
+    }
+
     private static void DeleteDirectory(string path)
     {
         if (!Directory.Exists(path))

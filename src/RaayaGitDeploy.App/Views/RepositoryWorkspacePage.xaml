@@ -223,25 +223,11 @@
               <TextBlock x:Name="NavProjectFilesLabel" Grid.Column="1" Text="Project files" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,8,0"/>
             </Grid>
           </ListViewItem>
-          <ListViewItem Tag="Changes" AutomationProperties.Name="Review changes" ToolTipService.ToolTip="Review changes" HorizontalContentAlignment="Stretch" Padding="0" MinHeight="42">
-            <Grid ColumnSpacing="0">
-              <Grid.ColumnDefinitions><ColumnDefinition Width="46"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-              <SymbolIcon Symbol="Document" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-              <TextBlock x:Name="NavChangesLabel" Grid.Column="1" Text="Review changes" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,8,0"/>
-            </Grid>
-          </ListViewItem>
           <ListViewItem Tag="Servers" AutomationProperties.Name="Targets &amp; mappings" ToolTipService.ToolTip="Targets &amp; mappings" HorizontalContentAlignment="Stretch" Padding="0" MinHeight="42">
             <Grid ColumnSpacing="0">
               <Grid.ColumnDefinitions><ColumnDefinition Width="46"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
               <SymbolIcon Symbol="Folder" HorizontalAlignment="Center" VerticalAlignment="Center"/>
               <TextBlock x:Name="NavServersLabel" Grid.Column="1" Text="Targets &amp; mappings" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,8,0"/>
-            </Grid>
-          </ListViewItem>
-          <ListViewItem Tag="DeployQueue" AutomationProperties.Name="Deploy queue" ToolTipService.ToolTip="Deploy queue" HorizontalContentAlignment="Stretch" Padding="0" MinHeight="42">
-            <Grid ColumnSpacing="0">
-              <Grid.ColumnDefinitions><ColumnDefinition Width="46"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-              <SymbolIcon Symbol="Upload" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-              <TextBlock x:Name="NavDeployQueueLabel" Grid.Column="1" Text="Transfer queue" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,8,0"/>
             </Grid>
           </ListViewItem>
           <ListViewItem Tag="History" AutomationProperties.Name="Deployment history" ToolTipService.ToolTip="Deployment history" HorizontalContentAlignment="Stretch" Padding="0" MinHeight="42">
@@ -272,10 +258,41 @@
               <TextBlock x:Name="NavCommandsLabel" Grid.Column="1" Text="Saved commands" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,8,0"/>
             </Grid>
           </ListViewItem>
+          <ListViewItem Tag="ApplicationSettings" AutomationProperties.Name="Application settings" ToolTipService.ToolTip="Application-wide preferences" HorizontalContentAlignment="Stretch" Padding="0" MinHeight="42">
+            <Grid ColumnSpacing="0"><Grid.ColumnDefinitions><ColumnDefinition Width="46"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+              <SymbolIcon Symbol="Setting" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+              <TextBlock x:Name="NavApplicationSettingsLabel" Grid.Column="1" Text="Settings" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,8,0"/>
+            </Grid>
+          </ListViewItem>
       </ListView>
     </Grid>
   </Border>
 <Grid Grid.Column="1">
+<Grid x:Name="ApplicationSettingsWorkspace" Visibility="Collapsed" RowSpacing="12">
+  <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+  <StackPanel Spacing="4">
+    <TextBlock Text="Application settings" Style="{ThemeResource TitleTextBlockStyle}"/>
+    <TextBlock Text="Preferences for this Windows app on this device. Project settings, destinations and deployment safeguards are separate." TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+  </StackPanel>
+  <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+    <StackPanel Spacing="12" MaxWidth="680" HorizontalAlignment="Stretch" Padding="0,0,6,6">
+      <Border Style="{StaticResource WorkbenchCardBorderStyle}" Padding="16"><StackPanel Spacing="10">
+        <TextBlock Text="Appearance" FontWeight="SemiBold" FontSize="16"/>
+        <ComboBox x:Name="ApplicationThemeChoice" Header="App theme" HorizontalAlignment="Stretch" AutomationProperties.Name="Application theme">
+          <ComboBoxItem Content="Light"/><ComboBoxItem Content="Dark"/><ComboBoxItem Content="Follow Windows"/>
+        </ComboBox>
+        <TextBlock Text="Applies to the workspace. Windows high contrast remains supported." TextWrapping="Wrap" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+      </StackPanel></Border>
+      <Border Style="{StaticResource WorkbenchCardBorderStyle}" Padding="16"><StackPanel Spacing="8">
+        <TextBlock Text="Workspace layout" FontWeight="SemiBold" FontSize="16"/>
+        <CheckBox x:Name="ApplicationExpandNavigation" Content="Expand the navigation on wide windows"/>
+        <TextBlock Text="Choose the initial desktop sidebar layout. Narrow windows start compact; you can still toggle the sidebar manually." TextWrapping="Wrap" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+      </StackPanel></Border>
+      <InfoBar x:Name="ApplicationSettingsStatus" IsOpen="True" IsClosable="False" Severity="Informational" Title="Application settings" Message="Preferences apply only when saved."/>
+      <StackPanel Orientation="Horizontal" Spacing="8"><Button Content="Save preferences" Click="ApplicationSettingsSave_Click" Style="{StaticResource AccentButtonStyle}"/><Button Content="Restore defaults" Click="ApplicationSettingsDefaults_Click"/></StackPanel>
+    </StackPanel>
+  </ScrollViewer>
+</Grid>
 <Grid x:Name="ProjectsWorkspace" Visibility="Collapsed" RowSpacing="12">
   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
   <Grid ColumnSpacing="12"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
@@ -380,7 +397,7 @@
     </Grid>
   </Border>
 </Grid>
-<Grid x:Name="ChangesWorkspace" RowSpacing="10"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions><StackPanel Spacing="4"><TextBlock Text="Review changes" Style="{ThemeResource TitleTextBlockStyle}"/><Button Content="Back to project workspace" Click="BackToProjectWorkspace_Click" HorizontalAlignment="Left"/><TextBlock Text="Review committed changes and upload selected files directly. Double-click folders to expand or collapse; Ctrl/Shift selects multiple items." TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/></StackPanel><Grid Grid.Row="1" x:Name="ChangesReviewPanes" ColumnSpacing="12" RowSpacing="10"><Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="0"/></Grid.RowDefinitions><Grid.ColumnDefinitions><ColumnDefinition Width="2*"/><ColumnDefinition Width="3*"/></Grid.ColumnDefinitions><Grid x:Name="ChangesMasterPane" RowSpacing="8" Style="{StaticResource WorkbenchCardGridStyle}"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions><StackPanel Spacing="6"><TextBlock Text="1 · Synchronize repository" FontSize="16" FontWeight="SemiBold"/><Grid ColumnSpacing="6"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><Button Content="Git Fetch" Click="Fetch_Click" HorizontalAlignment="Stretch"/><Button Grid.Column="1" Style="{StaticResource AccentButtonStyle}" Content="Git Pull" Click="Pull_Click" HorizontalAlignment="Stretch" ToolTipService.ToolTip="Fast-forward only; no stashing, resetting or uploading."/><Button Grid.Column="2" Content="Local changes" Click="LocalChanges_Click" HorizontalAlignment="Stretch"/></Grid><TextBlock Text="2 · Compare deployed version (optional)" FontWeight="SemiBold"/><TextBox x:Name="BaseRefTextBox" PlaceholderText="Full deployed commit SHA" AutomationProperties.Name="Known deployed commit SHA"/><StackPanel Orientation="Horizontal" Spacing="6"><Button Content="Compare deployed" Click="Compare_Click"/><Button Content="Select all" Click="SelectAllChanges_Click"/></StackPanel><StackPanel Orientation="Horizontal" Spacing="6"><Button Content="Load deployed SHA" Click="LoadDeployedBaseline_Click"/><Button Content="Register deployed SHA" Click="MarkDeployedBaseline_Click"/></StackPanel><TextBlock x:Name="DeploymentBaselineStatus" Text="Select the intended server first. A baseline records the version you know is deployed." TextWrapping="Wrap" Opacity=".75"/></StackPanel><StackPanel Grid.Row="1" Spacing="6"><TextBlock Text="3 · Review changed files" FontWeight="SemiBold"/><TextBlock Text="{x:Bind ViewModel.ReviewDetail, Mode=OneWay}" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/><Grid ColumnSpacing="6"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><Button Content="Stage" Click="StageSelected_Click" IsEnabled="{x:Bind ViewModel.CanMutateLocalChanges, Mode=OneWay}" HorizontalAlignment="Stretch"/><Button Grid.Column="1" Content="Unstage" Click="UnstageSelected_Click" IsEnabled="{x:Bind ViewModel.CanMutateLocalChanges, Mode=OneWay}" HorizontalAlignment="Stretch"/><Button Grid.Column="2" Content="Upload…" Click="DirectReviewUpload_Click" IsEnabled="{x:Bind ViewModel.CanQueueReviewedChanges, Mode=OneWay}" Style="{StaticResource AccentButtonStyle}" HorizontalAlignment="Stretch"/></Grid><Button Content="Add selected to advanced queue" Click="DeployAddSelectedChange_Click" IsEnabled="{x:Bind ViewModel.CanQueueReviewedChanges, Mode=OneWay}"/><TextBlock x:Name="GitMutationStatus" TextWrapping="Wrap"/></StackPanel><ListView Grid.Row="2" x:Name="ChangesList" SelectionMode="Extended" SelectionChanged="ChangesList_SelectionChanged" DoubleTapped="PathTree_DoubleTapped" RightTapped="PathTree_RightTapped">
+<Grid x:Name="ChangesWorkspace" RowSpacing="10"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions><StackPanel Spacing="4"><TextBlock Text="Local changes &amp; deployment baseline" Style="{ThemeResource TitleTextBlockStyle}"/><Button Content="Back to project workspace" Click="BackToProjectWorkspace_Click" HorizontalAlignment="Left"/><TextBlock Text="Inspect or stage local changes, compare a recorded deployment baseline and review committed paths. Double-click folders to expand or collapse; Ctrl/Shift selects multiple items." TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/></StackPanel><Grid Grid.Row="1" x:Name="ChangesReviewPanes" ColumnSpacing="12" RowSpacing="10"><Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="0"/></Grid.RowDefinitions><Grid.ColumnDefinitions><ColumnDefinition Width="2*"/><ColumnDefinition Width="3*"/></Grid.ColumnDefinitions><Grid x:Name="ChangesMasterPane" RowSpacing="8" Style="{StaticResource WorkbenchCardGridStyle}"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions><StackPanel Spacing="6"><TextBlock Text="1 · Synchronize repository" FontSize="16" FontWeight="SemiBold"/><Grid ColumnSpacing="6"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><Button Content="Git Fetch" Click="Fetch_Click" HorizontalAlignment="Stretch"/><Button Grid.Column="1" Style="{StaticResource AccentButtonStyle}" Content="Git Pull" Click="Pull_Click" HorizontalAlignment="Stretch" ToolTipService.ToolTip="Fast-forward only; no stashing, resetting or uploading."/><Button Grid.Column="2" Content="Local changes" Click="LocalChanges_Click" HorizontalAlignment="Stretch"/></Grid><TextBlock Text="2 · Compare deployed version (optional)" FontWeight="SemiBold"/><TextBox x:Name="BaseRefTextBox" PlaceholderText="Full deployed commit SHA" AutomationProperties.Name="Known deployed commit SHA"/><StackPanel Orientation="Horizontal" Spacing="6"><Button Content="Compare deployed" Click="Compare_Click"/><Button Content="Select all" Click="SelectAllChanges_Click"/></StackPanel><StackPanel Orientation="Horizontal" Spacing="6"><Button Content="Load deployed SHA" Click="LoadDeployedBaseline_Click"/><Button Content="Register deployed SHA" Click="MarkDeployedBaseline_Click"/></StackPanel><TextBlock x:Name="DeploymentBaselineStatus" Text="Select the intended server first. A baseline records the version you know is deployed." TextWrapping="Wrap" Opacity=".75"/></StackPanel><StackPanel Grid.Row="1" Spacing="6"><TextBlock Text="3 · Review changed files" FontWeight="SemiBold"/><TextBlock Text="{x:Bind ViewModel.ReviewDetail, Mode=OneWay}" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/><Grid ColumnSpacing="6"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><Button Content="Stage" Click="StageSelected_Click" IsEnabled="{x:Bind ViewModel.CanMutateLocalChanges, Mode=OneWay}" HorizontalAlignment="Stretch"/><Button Grid.Column="1" Content="Unstage" Click="UnstageSelected_Click" IsEnabled="{x:Bind ViewModel.CanMutateLocalChanges, Mode=OneWay}" HorizontalAlignment="Stretch"/><Button Grid.Column="2" Content="Upload…" Click="DirectReviewUpload_Click" IsEnabled="{x:Bind ViewModel.CanQueueReviewedChanges, Mode=OneWay}" Style="{StaticResource AccentButtonStyle}" HorizontalAlignment="Stretch"/></Grid><Button Content="Add selected to advanced queue" Click="DeployAddSelectedChange_Click" IsEnabled="{x:Bind ViewModel.CanQueueReviewedChanges, Mode=OneWay}"/><TextBlock x:Name="GitMutationStatus" TextWrapping="Wrap"/></StackPanel><ListView Grid.Row="2" x:Name="ChangesList" SelectionMode="Extended" SelectionChanged="ChangesList_SelectionChanged" DoubleTapped="PathTree_DoubleTapped" RightTapped="PathTree_RightTapped">
 <ListView.ItemContainerStyle><Style TargetType="ListViewItem"><Setter Property="HorizontalContentAlignment" Value="Stretch"/></Style></ListView.ItemContainerStyle>
 <ListView.ItemTemplate><DataTemplate><Grid Padding="4,2" ColumnSpacing="8"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><TextBlock Text="{Binding Label}" FontFamily="Consolas" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding Path}"/><TextBlock Grid.Column="1" Text="{Binding Kind}" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/></Grid></DataTemplate></ListView.ItemTemplate></ListView><Grid Grid.Row="3" ColumnSpacing="8"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><TextBox x:Name="CommitMessageTextBox" Header="Commit message" PlaceholderText="Describe the staged changes"/><StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Bottom"><Button Content="Commit staged" Click="CommitStaged_Click" IsEnabled="{x:Bind ViewModel.CanMutateLocalChanges, Mode=OneWay}"/><Button Content="Push" Click="QuickPush_Click"/></StackPanel></Grid></Grid><Border Grid.Column="1" x:Name="ChangesDetailPane" Style="{StaticResource WorkbenchCardBorderStyle}"><Grid RowSpacing="8"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions><TextBlock Text="File diff · select a changed path" FontWeight="SemiBold" TextWrapping="Wrap"/><Border Grid.Row="1" Style="{StaticResource WorkbenchCodePanelStyle}"><ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"><TextBlock Text="{x:Bind ViewModel.SelectedDiffText, Mode=OneWay}" Foreground="{ThemeResource WorkbenchCodeTextBrush}" FontFamily="Consolas" TextWrapping="NoWrap" IsTextSelectionEnabled="True"/></ScrollViewer></Border></Grid></Border></Grid></Grid>
 <Grid x:Name="ProjectFilesWorkspace" Visibility="Collapsed" RowSpacing="12">
@@ -440,7 +457,8 @@
         <Button Content="Queue options" VerticalAlignment="Center" ToolTipService.ToolTip="Collect paths across commits for the advanced deployment queue">
       <Button.Flyout><Flyout x:Name="HistoryQueueFlyout" Placement="BottomEdgeAlignedRight">
         <StackPanel Spacing="6" MinWidth="240">
-          <TextBlock Text="Advanced queue" FontWeight="SemiBold"/>
+          <TextBlock Text="Transfer queue" FontWeight="SemiBold"/>
+          <Button Content="Open queue / monitor" Click="OpenTransferQueue_Click" HorizontalAlignment="Stretch" ToolTipService.ToolTip="Review queued or completed transfers, add generated paths, and run a Dry Run"/>
           <TextBlock x:Name="HistorySelectionStatus" Text="No commits or files collected." TextWrapping="Wrap" FontSize="12"/>
           <Button Content="Collect selected commits" Click="HistoryCollectCommits_Click" HorizontalAlignment="Stretch"/>
           <Button Content="Collect selected files" Click="HistoryCollectFiles_Click" HorizontalAlignment="Stretch"/>
@@ -463,7 +481,7 @@
         <Button x:Name="HistorySwitchButton" Content="Switch" Click="HistorySwitchRef_Click" ToolTipService.ToolTip="Switch local branch or create its missing remote-tracking branch"/>
       </StackPanel>
       <StackPanel x:Name="HistoryLocalActions" Grid.Column="2" Orientation="Horizontal" Spacing="6">
-        <Button Content="Local changes" Click="QuickLocalChanges_Click"/><Button Content="Push" Click="QuickPush_Click"/>
+        <Button Content="Local changes" Click="QuickLocalChanges_Click" ToolTipService.ToolTip="Inspect local files, stage/commit changes or compare the recorded deployment baseline"/><Button Content="Push" Click="QuickPush_Click"/>
         <Button x:Name="QuickStopButton" Content="Stop safely" Visibility="Collapsed" Click="StopDeployment_Click"/>
       </StackPanel>
     </Grid>
@@ -561,22 +579,22 @@
         </ListView.Resources>
         <ListView.ItemContainerStyle><Style TargetType="ListViewItem"><Setter Property="HorizontalContentAlignment" Value="Stretch"/><Setter Property="MinHeight" Value="30"/><Setter Property="Padding" Value="0"/></Style></ListView.ItemContainerStyle>
         <ListView.ItemTemplate><DataTemplate>
-          <Grid Padding="6,0" ColumnSpacing="8" RowSpacing="2">
-            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+          <Grid Padding="6,2" ColumnSpacing="8">
             <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="100"/><ColumnDefinition Width="112"/><ColumnDefinition Width="70"/></Grid.ColumnDefinitions>
-            <Canvas Grid.RowSpan="2" Width="{Binding Graph.Width}" IsHitTestVisible="False"
+            <Canvas Width="{Binding Graph.Width}" IsHitTestVisible="False"
                     Loaded="CommitGraph_Loaded" SizeChanged="CommitGraph_SizeChanged" DataContextChanged="CommitGraph_DataContextChanged"
                     ActualThemeChanged="CommitGraph_ActualThemeChanged"/>
-            <TextBlock Grid.Column="1" Text="{Binding Subject}" FontSize="13" Margin="0,3,0,0" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding Subject}" VerticalAlignment="Center"/>
-            <TextBlock Grid.Column="2" Text="{Binding AuthorName}" FontSize="12" Margin="0,3,0,0" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding AuthorName}" VerticalAlignment="Center"/>
-            <TextBlock Grid.Column="3" Text="{Binding AuthorDateDisplay}" FontSize="12" Margin="0,3,0,0" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding AuthorDateTooltip}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center"/>
-            <TextBlock Grid.Column="4" Text="{Binding ShortSha}" FontFamily="Consolas" FontSize="12" Margin="0,3,0,0" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding Sha}" VerticalAlignment="Center"/>
-            <StackPanel Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="4" Orientation="Horizontal" Spacing="6">
-              <Button Tag="CommitPublicationBadge" Content="Unknown" Style="{StaticResource CommitBadgeUnknownStyle}"
-                      Margin="0,0,0,3" HorizontalAlignment="Left" VerticalAlignment="Center" Loaded="CommitPublicationBadge_Loaded"
+            <Grid Grid.Column="1" ColumnSpacing="6" VerticalAlignment="Center">
+              <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+              <TextBlock Text="{Binding Subject}" FontSize="13" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding Subject}" VerticalAlignment="Center"/>
+              <Button Grid.Column="1" Tag="CommitPublicationBadge" Content="Unknown" Style="{StaticResource CommitBadgeUnknownStyle}"
+                      HorizontalAlignment="Left" VerticalAlignment="Center" Loaded="CommitPublicationBadge_Loaded"
                       DataContextChanged="CommitPublicationBadge_DataContextChanged" Click="CompareCommitPublication_Click"/>
-              <TextBlock Text="{Binding IncomingLabel}" FontSize="11" FontWeight="SemiBold" Foreground="{ThemeResource ChangedPathModifiedBrush}" VerticalAlignment="Center"/>
-            </StackPanel>
+              <TextBlock Grid.Column="2" Text="{Binding IncomingLabel}" FontSize="11" FontWeight="SemiBold" Foreground="{ThemeResource ChangedPathModifiedBrush}" VerticalAlignment="Center"/>
+            </Grid>
+            <TextBlock Grid.Column="2" Text="{Binding AuthorName}" FontSize="12" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding AuthorName}" VerticalAlignment="Center"/>
+            <TextBlock Grid.Column="3" Text="{Binding AuthorDateDisplay}" FontSize="12" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding AuthorDateTooltip}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center"/>
+            <TextBlock Grid.Column="4" Text="{Binding ShortSha}" FontFamily="Consolas" FontSize="12" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding Sha}" VerticalAlignment="Center"/>
           </Grid>
         </DataTemplate></ListView.ItemTemplate>
       </ListView>
@@ -592,10 +610,13 @@
         </Grid>
         <TextBlock x:Name="HistoryCommitPathsTitle" Text="Select a commit" FontSize="12" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
       </StackPanel>
-      <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="6">
-        <Button Content="Upload files…" Click="DirectCommitFilesUpload_Click" Style="{StaticResource AccentButtonStyle}" ToolTipService.ToolTip="Upload selected files from current HEAD"/>
-        <Button Content="View diff" Click="HistoryViewDiff_Click" ToolTipService.ToolTip="Open read-only commit diff for one file"/>
-      </StackPanel>
+      <Grid Grid.Row="1" ColumnSpacing="6" RowSpacing="5">
+        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+        <Button Grid.ColumnSpan="2" HorizontalAlignment="Stretch" Content="Upload files…" Click="DirectCommitFilesUpload_Click" Style="{StaticResource AccentButtonStyle}" ToolTipService.ToolTip="Upload selected files from current HEAD"/>
+        <Button Grid.Row="1" x:Name="HistoryViewDiffButton" IsEnabled="False" HorizontalAlignment="Stretch" Content="View diff" Click="HistoryViewDiff_Click" ToolTipService.ToolTip="Open read-only commit diff for one file"/>
+        <Button Grid.Row="1" Grid.Column="1" x:Name="HistoryViewFileButton" IsEnabled="False" HorizontalAlignment="Stretch" Content="View full file" Click="HistoryViewFile_Click" ToolTipService.ToolTip="Read the exact committed file (previous version for a deletion)"/>
+      </Grid>
       <ListView Grid.Row="2" x:Name="CommitFilesList" ScrollViewer.VerticalScrollMode="Enabled" ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.HorizontalScrollMode="Disabled" ScrollViewer.IsVerticalScrollChainingEnabled="False" ScrollViewer.IsHorizontalScrollChainingEnabled="False" SelectionMode="Extended" SelectionChanged="CommitFilesList_SelectionChanged" DoubleTapped="PathTree_DoubleTapped" RightTapped="PathTree_RightTapped">
         <ListView.ItemContainerStyle><Style TargetType="ListViewItem"><Setter Property="HorizontalContentAlignment" Value="Stretch"/><Setter Property="MinHeight" Value="30"/><Setter Property="Padding" Value="0"/></Style></ListView.ItemContainerStyle>
         <ListView.ItemTemplate><DataTemplate>
@@ -666,7 +687,7 @@
   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
   <StackPanel Spacing="6">
     <Grid ColumnSpacing="8"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-      <StackPanel Spacing="3"><TextBlock Text="Deploy to host" Style="{ThemeResource TitleTextBlockStyle}"/><TextBlock x:Name="DeployProjectText" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis"/></StackPanel>
+      <StackPanel Spacing="3"><TextBlock Text="Transfer queue and monitor" Style="{ThemeResource TitleTextBlockStyle}"/><TextBlock x:Name="DeployProjectText" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis"/></StackPanel>
       <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center"><Button Content="Project workspace" Click="BackToProjectWorkspace_Click"/><Button Content="Project settings" Click="QuickProjectSettings_Click"/></StackPanel>
     </Grid>
     <TextBlock x:Name="DeployTargetText" Text="Choose a deployment target in Targets &amp; mappings." FontWeight="SemiBold" TextWrapping="Wrap"/>

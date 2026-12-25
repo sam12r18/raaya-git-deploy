@@ -62,6 +62,16 @@ public sealed partial class RepositoryWorkspacePage
             return;
         }
         if (_projectSettingsOpen) return;
+        // Local review and transfer are contextual routes, not parallel top-level destinations.
+        if (section is WorkspaceSection.Changes or WorkspaceSection.DeployQueue)
+        {
+            WorkbenchNavigation.SelectedItem = null;
+            ViewModel.SelectedSection = section;
+            UpdateSectionSurface();
+            // Preserve the server-loading behavior previously triggered by sidebar selection.
+            if (section == WorkspaceSection.DeployQueue) _ = LoadDeploymentAsync();
+            return;
+        }
         var tag = section.ToString();
         var item = WorkbenchNavigation.Items
             .OfType<ListViewItem>()

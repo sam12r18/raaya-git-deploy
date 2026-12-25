@@ -288,6 +288,58 @@ public sealed class GitRepositoryService : IGitRepositoryService
         return result.ExitCode==0;
     }
 
+    public async Task<GitCommitFilePreview> GetCommitFilePreviewAsync(string repositoryPath, string commitSha, GitChange change,
+        long maxBytes, CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(repositoryPath);
+        ArgumentException.ThrowIfNullOrWhiteSpace(commitSha);
+        ArgumentNullException.ThrowIfNull(change);
+        if (commitSha.Length is not (40 or 64) || !commitSha.All(Uri.IsHexDigit))
+            throw new ArgumentException("Expected an exact commit SHA.", nameof(commitSha));
+        if (maxBytes is < 0 or > DefaultMaxUntrackedPreviewBytes)
+            throw new ArgumentOutOfRangeException(nameof(maxBytes));
+
+        var root = await RunRequiredAsync(repositoryPath, ["rev-parse", "--show-toplevel"], cancellationToken);
+        var commit = await ResolveCommitAsync(root, commitSha, cancellationToken);
+        if (!string.Equals(commit, commitSha, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("The selected commit could not be resolved exactly.");
+
+        // A deletion has no content in the selected commit. The history diff is first-parent,
+        // so inspect the old version from that same parent rather than a local working file.
+        var sourceCommit = change.Kind == GitChangeKind.Deleted
+            ? await ResolveCommitAsync(root, commit + "^1", cancellationToken)
+            : commit;
+        var path = change.Path;
+        var entries = await GetCommitBlobEntriesAsync(root, sourceCommit, [path], cancellationToken);
+        var entry = entries.SingleOrDefault(item => string.Equals(item.Path, path, StringComparison.Ordinal));
+        if (entry is null)
+            return new(sourceCommit, path, null, "No regular file is available at this path in the selected snapshot.");
+        if (entry.Size > maxBytes)
+            return new(sourceCommit, path, null, $"File exceeds the {maxBytes:N0}-byte text preview limit ({entry.Size:N0} bytes).");
+        if (entry.ObjectSha.Length is not (40 or 64) || !entry.ObjectSha.All(Uri.IsHexDigit))
+            throw new InvalidOperationException("Invalid Git blob identifier.");
+
+        // Only the already size-checked immutable Git object is read. No worktree, path expansion,
+        // external editor, textconv or checkout is involved. The CLI runner uses ArgumentList.
+        var sizeResult = await _runner.RunAsync(root, ["--no-replace-objects", "cat-file", "-s", entry.ObjectSha], cancellationToken);
+        if (sizeResult.ExitCode != 0 || !long.TryParse(sizeResult.StandardOutput.Trim(), NumberStyles.None,
+            CultureInfo.InvariantCulture, out var actualSize) || actualSize < 0)
+            throw new InvalidOperationException("The committed file object size could not be verified.");
+        if (actualSize > maxBytes)
+            return new(sourceCommit, path, null, $"File exceeds the {maxBytes:N0}-byte text preview limit ({actualSize:N0} bytes).");
+        var result = await _runner.RunAsync(root, ["--no-replace-objects", "cat-file", "blob", entry.ObjectSha], cancellationToken);
+        if (result.ExitCode != 0)
+            throw new InvalidOperationException("The committed file object could not be read.");
+        var text = result.StandardOutput;
+        // The text runner uses UTF-8 with replacement fallback. Do not display malformed
+        // bytes or binary control characters as if they were valid source code.
+        if (text.Contains('\uFFFD') || text.Any(c => char.IsControl(c) && c is not ('\r' or '\n' or '\t')))
+            return new(sourceCommit, path, null, "Binary file or unsupported text encoding; text preview unavailable.");
+        if (Encoding.UTF8.GetByteCount(text) > maxBytes)
+            return new(sourceCommit, path, null, "Decoded file exceeds the text preview limit.");
+        return new(sourceCommit, path, text, null);
+    }
+
     public Task<string> GetCommitFileDiffAsync(string repositoryPath, string commitSha, string repositoryRelativePath, CancellationToken cancellationToken) =>
         GetCommitChangeDiffAsync(repositoryPath, commitSha, new GitChange(repositoryRelativePath, GitChangeKind.Modified), cancellationToken);
 

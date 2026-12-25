@@ -27,6 +27,25 @@ public sealed class WorkbenchNavigationLayoutTests
     }
 
     [Fact]
+    public void ApplicationPreferenceUpdatesWideLayoutWithoutOverwritingNarrowChoice()
+    {
+        var layout = new WorkbenchNavigationLayout(expandedWide: false);
+        layout.UpdateViewport(500);
+        Assert.False(layout.IsExpanded);
+        layout.SetWideExpanded(true);
+        Assert.False(layout.IsExpanded);
+        layout.UpdateViewport(1200);
+        Assert.True(layout.IsExpanded);
+        layout.UpdateViewport(500);
+        layout.Toggle();
+        Assert.True(layout.IsExpanded);
+        layout.SetWideExpanded(false);
+        Assert.True(layout.IsExpanded);
+        layout.UpdateViewport(1200);
+        Assert.False(layout.IsExpanded);
+    }
+
+    [Fact]
     public void RepeatedLayoutAndBreakpointChangesNeverOverwriteManualChoices()
     {
         var layout = new WorkbenchNavigationLayout();
