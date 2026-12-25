@@ -426,6 +426,10 @@ public sealed partial class RepositoryWorkspacePage
         TerminalStartButton.IsEnabled = !string.IsNullOrWhiteSpace(current) && !_terminalOperationBusy && TerminalTabs.Tabs.Count < TerminalTabWorkspace.MaximumTabs;
         TerminalStopButton.IsEnabled = selected?.Terminal.IsRunning == true && !_terminalOperationBusy;
         TerminalExternalButton.IsEnabled = !string.IsNullOrWhiteSpace(selected?.RepositoryPath ?? current);
+        TerminalRunCommandButton.IsEnabled = selected is not null && CanRunTerminalShortcut(selected) && !_terminalShortcutDialogOpen;
+        ToolTipService.SetToolTip(TerminalRunCommandButton, TerminalRunCommandButton.IsEnabled
+            ? "Select and review a saved command for this PowerShell tab"
+            : "Open this project's PowerShell tab and wait for a fresh empty prompt in the command's working directory.");
         var selectedError = selected is not null && _terminalErrors.TryGetValue(selected.Id, out var error) ? error : null;
         TerminalState.Text = _terminalOperationBusy ? "Starting / stopping…" :
             _terminalFailure ?? selectedError ?? (selected?.Terminal.IsRunning == true ? "Running · PowerShell" : selected?.Terminal.ExitCode is int code ? $"Exited ({code})" : "Stopped");

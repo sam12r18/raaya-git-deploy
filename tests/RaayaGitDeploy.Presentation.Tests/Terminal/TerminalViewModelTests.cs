@@ -204,6 +204,75 @@ public sealed class TerminalViewModelTests
         Assert.True(first.Terminal.IsRunning);
     }
 
+
+    [Fact]
+    public async Task Shortcut_requires_fresh_project_prompt_and_only_sends_one_explicit_line()
+    {
+        var repo = Path.Combine(Path.GetTempPath(), "shortcut-repo");
+        var session = new FakeTerminalSession { ShortcutPromptToken = "fixture" };
+        var sut = new TerminalViewModel(new FakeTerminalSessionFactory(session));
+        sut.SetRepository(repo);
+        await sut.StartAsync(CancellationToken.None);
+        session.EmitOutput($"PS {repo}> ");
+        Assert.False(sut.CanRunSavedCommand);
+        session.EmitOutput($"\r\nPS {repo} [RD-fixture:1]> ");
+        Assert.True(sut.CanRunSavedCommand);
+        await sut.SendAsync("partial", CancellationToken.None);
+        session.EmitOutput("\u001b[0m");
+        Assert.False(sut.CanRunSavedCommand);
+        session.EmitOutput($"\r\nPS {repo} [RD-fixture:1]> ");
+        Assert.False(sut.CanRunSavedCommand);
+        session.EmitOutput($"\r\nPS {repo} [RD-fixture:2]> ");
+        Assert.False(sut.CanRunSavedCommand); // Even a new marker cannot append to outstanding partial input.
+        await sut.SendAsync("\u0003", CancellationToken.None);
+        session.EmitOutput($"\r\nPS {repo}-other [RD-fixture:3]> ");
+        Assert.False(sut.CanRunSavedCommand);
+        Assert.False(await sut.TrySendSavedCommandAsync("Get-Location", CancellationToken.None));
+        Assert.True(sut.CanRunSavedCommandIn(repo + "-other"));
+        Assert.True(await sut.TrySendSavedCommandAsync("Get-Location", repo + "-other", CancellationToken.None));
+        session.EmitOutput($"\r\nPS {repo} [RD-fixture:4]> ");
+        Assert.True(sut.CanRunSavedCommand);
+        Assert.False(await sut.TrySendSavedCommandAsync("npm run build\r\nphp artisan", CancellationToken.None));
+        Assert.Equal("Get-Location\r", session.LastInput);
+        Assert.True(await sut.TrySendSavedCommandAsync("npm run build", CancellationToken.None));
+        Assert.Equal("npm run build\r", session.LastInput);
+        Assert.False(await sut.TrySendSavedCommandAsync("php artisan", CancellationToken.None));
+        session.EmitOutput($"\r\nPS {repo} [RD-fixture:5]> ");
+        Assert.True(sut.CanRunSavedCommand);
+        await sut.StopAsync(CancellationToken.None);
+        Assert.False(sut.CanRunSavedCommand);
+    }
+
+    [Fact]
+    public void Shortcut_rejects_control_characters_and_nonmatching_or_relative_directories()
+    {
+        var repo = Path.Combine(Path.GetTempPath(), "command-project");
+        Assert.True(TerminalViewModel.IsSameDirectory(repo, repo + Path.DirectorySeparatorChar));
+        Assert.False(TerminalViewModel.IsSameDirectory(repo, repo + "-other"));
+        Assert.False(TerminalViewModel.IsSameDirectory(repo, "command-project"));
+        Assert.True(TerminalViewModel.IsSafeShortcutLine("php artisan migrate:status"));
+        Assert.False(TerminalViewModel.IsSafeShortcutLine("echo x\u001b[0m"));
+        Assert.False(TerminalViewModel.IsSafeShortcutLine("echo x\u2028echo y"));
+        Assert.False(TerminalViewModel.IsSafeShortcutLine(" "));
+    }
+
+    [Fact]
+    public async Task Retained_terminal_is_never_the_new_project_tab()
+    {
+        var session = new FakeTerminalSession { ShortcutPromptToken = "fixture" };
+        var prototype = new TerminalViewModel(new FakeTerminalSessionFactory(session));
+        await using var workspace = new TerminalTabWorkspace(prototype.CreateSibling);
+        var original = Path.Combine(Path.GetTempPath(), "project-original");
+        var current = Path.Combine(Path.GetTempPath(), "project-current");
+        var tab = workspace.Add(original);
+        await tab.Terminal.StartAsync(CancellationToken.None);
+        session.EmitOutput($"PS {original} [RD-fixture:1]> ");
+        Assert.True(tab.Terminal.CanRunSavedCommand);
+        Assert.True(tab.IsForProject(original));
+        Assert.False(workspace.Selected!.IsForProject(current));
+        Assert.Null(session.LastInput);
+    }
+
     private sealed class FakeTerminalSessionFactory(ITerminalSession session) : ITerminalSessionFactory
     {
         public ITerminalSession Create() => session;
@@ -219,6 +288,7 @@ public sealed class TerminalViewModelTests
     {
         public TerminalSessionState State { get; private set; } = TerminalSessionState.Created;
         public string? StartedWorkingDirectory { get; private set; }
+        public string? ShortcutPromptToken { get; init; }
         public string? LastInput { get; private set; }
         public (int Columns, int Rows)? LastSize { get; private set; }
         public int StopCount { get; private set; }

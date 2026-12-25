@@ -14,6 +14,7 @@ public sealed class ConPtyTerminalSession : ITerminalSession
         _adapter.Exited += OnExited;
     }
 
+    public string? ShortcutPromptToken => _adapter.ShortcutPromptToken;
     public TerminalSessionState State { get; private set; } = TerminalSessionState.Created;
     public event EventHandler<string>? OutputReceived;
     public event EventHandler<int>? Exited;

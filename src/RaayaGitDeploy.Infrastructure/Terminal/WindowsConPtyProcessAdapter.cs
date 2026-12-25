@@ -23,6 +23,7 @@ public sealed class WindowsConPtyProcessAdapter : ITerminalProcessAdapter
     private uint _processId;
     private bool _disposed;
 
+    public string ShortcutPromptToken { get; } = Guid.NewGuid().ToString("N")[..8];
     public event EventHandler<string>? OutputReceived;
     public event EventHandler<int>? Exited;
 
@@ -66,7 +67,14 @@ public sealed class WindowsConPtyProcessAdapter : ITerminalProcessAdapter
                 throw LastError("Attach pseudoconsole");
             var startup = new StartupInfoEx { Info = new StartupInfo { Size = Marshal.SizeOf<StartupInfoEx>() }, Attributes = attributes };
             var executable = Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe");
-            var command = new StringBuilder($"\"{executable}\" -NoLogo -NoProfile");
+            // A visible, per-process, monotonic prompt identifier distinguishes a fresh
+            // top-level prompt from echoed commands or previous scrollback. No helper process.
+            var promptScript = "$global:RaayaPromptSerial=0; function global:prompt { "
+                + "$global:RaayaPromptSerial++; "
+                + "if ($NestedPromptLevel -eq 0 -and (Get-Location).Provider.Name -eq 'FileSystem') { "
+                + "'PS ' + (Get-Location).Path + ' [RD-" + ShortcutPromptToken + ":' + $global:RaayaPromptSerial + ']> ' "
+                + "} else { 'PS ' + (Get-Location).Path + ('>' * ($NestedPromptLevel + 1)) + ' ' } }";
+            var command = new StringBuilder($"\"{executable}\" -NoLogo -NoProfile -NoExit -Command \"{promptScript}\"");
             if (!CreateProcessW(executable, command, IntPtr.Zero, IntPtr.Zero, false,
                     0x00080000, IntPtr.Zero, workingDirectory, ref startup, out var info))
                 throw LastError("Start PowerShell in ConPTY");

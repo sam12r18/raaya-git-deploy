@@ -16,6 +16,21 @@ public sealed class TerminalViewModel : IAsyncDisposable
     private bool _rendererOverflow;
     private ITerminalSession? _session;
     private string? _repositoryPath;
+    private long _lastPromptSerial;
+    private bool _shortcutPromptReady;
+    private bool _partialTerminalInput;
+    private string? _shortcutPromptDirectory;
+    public string? ReadyShortcutDirectory
+    {
+        get
+        {
+            lock (_outputGate)
+                return IsRunning && _shortcutPromptReady && !_partialTerminalInput ? _shortcutPromptDirectory : null;
+        }
+    }
+
+    public bool CanRunSavedCommand => IsSameDirectory(ReadyShortcutDirectory, _repositoryPath);
+    public bool CanRunSavedCommandIn(string? directory) => IsSameDirectory(ReadyShortcutDirectory, directory);
 
     public TerminalViewModel(ITerminalSessionFactory sessionFactory)
     {
@@ -57,6 +72,7 @@ public sealed class TerminalViewModel : IAsyncDisposable
         if (_session is not null)
             await ReleaseSessionAsync(stopRunning: false, cancellationToken).ConfigureAwait(false);
 
+        lock (_outputGate) { _lastPromptSerial = 0; _shortcutPromptReady = _partialTerminalInput = false; }
         var session = _sessionFactory.Create();
         Attach(session);
         _session = session;
@@ -79,7 +95,73 @@ public sealed class TerminalViewModel : IAsyncDisposable
     {
         if (!IsRunning || _session is null)
             throw new InvalidOperationException("Start the terminal before sending input.");
+        lock (_outputGate)
+        {
+            _shortcutPromptReady = false;
+            // Treat arbitrary input/paste/key sequences as partial until Enter or Ctrl+C.
+            if (input.Length > 0) _partialTerminalInput = input[^1] is not ('\r' or '\n' or '\u0003');
+        }
         return _session.WriteAsync(input, cancellationToken);
+    }
+
+    // Caller serializes terminal input and rechecks the selected live tab before invoking.
+    public Task<bool> TrySendSavedCommandAsync(string command, CancellationToken cancellationToken) =>
+        TrySendSavedCommandAsync(command, _repositoryPath, cancellationToken);
+
+    public async Task<bool> TrySendSavedCommandAsync(string command, string? expectedDirectory, CancellationToken cancellationToken)
+    {
+        if (!IsSafeShortcutLine(command)) return false;
+        ITerminalSession session;
+        lock (_outputGate)
+        {
+            if (!IsRunning || !_shortcutPromptReady || _partialTerminalInput || _session is null ||
+                !IsSameDirectory(_shortcutPromptDirectory, expectedDirectory)) return false;
+            session = _session;
+            _shortcutPromptReady = false;
+        }
+        await session.WriteAsync(command + "\r", cancellationToken).ConfigureAwait(false);
+        return true;
+    }
+
+    public static bool IsSafeShortcutLine(string? command) =>
+        !string.IsNullOrWhiteSpace(command) && command.Length <= 8192 &&
+        !command.Any(char.IsControl) && !command.Contains('\u2028') && !command.Contains('\u2029');
+
+    public static bool IsSameDirectory(string? first, string? second)
+    {
+        if (string.IsNullOrWhiteSpace(first) || string.IsNullOrWhiteSpace(second) ||
+            !Path.IsPathFullyQualified(first) || !Path.IsPathFullyQualified(second)) return false;
+        try
+        {
+            return string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(first)),
+                Path.TrimEndingDirectorySeparator(Path.GetFullPath(second)),
+                OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or IOException) { return false; }
+    }
+
+    private void ObserveShortcutPrompt()
+    {
+        var line = _transcript.CurrentLineAtEnd;
+        var token = _session?.ShortcutPromptToken;
+        if (line is null || token is null || !line.StartsWith("PS ", StringComparison.Ordinal) ||
+            !line.EndsWith("]> ", StringComparison.Ordinal))
+        { _shortcutPromptReady = false; return; }
+        var marker = " [RD-" + token + ":";
+        var index = line.LastIndexOf(marker, StringComparison.Ordinal);
+        if (index <= 3 || !long.TryParse(line.AsSpan(index + marker.Length, line.Length - index - marker.Length - 3),
+            System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var serial) || serial <= 0)
+        { _shortcutPromptReady = false; return; }
+        var directory = line[3..index];
+        var validDirectory = IsSameDirectory(directory, directory);
+        if (serial > _lastPromptSerial)
+        {
+            _lastPromptSerial = serial;
+            _shortcutPromptDirectory = validDirectory ? directory : null;
+            _shortcutPromptReady = validDirectory && !_partialTerminalInput;
+        }
+        else if (serial != _lastPromptSerial || !validDirectory || !IsSameDirectory(directory, _shortcutPromptDirectory))
+            _shortcutPromptReady = false;
     }
 
     public Task ResizeAsync(int columns, int rows, CancellationToken cancellationToken)
@@ -152,6 +234,7 @@ public sealed class TerminalViewModel : IAsyncDisposable
 
             _transcript.Append(text);
             Output = _transcript.Text;
+            ObserveShortcutPrompt();
             _outputChanged = true;
         }
     }
@@ -167,6 +250,7 @@ public sealed class TerminalViewModel : IAsyncDisposable
             _rendererOverflow = false;
             Output = string.Empty;
             _outputChanged = false;
+            _shortcutPromptReady = false;
         }
     }
 

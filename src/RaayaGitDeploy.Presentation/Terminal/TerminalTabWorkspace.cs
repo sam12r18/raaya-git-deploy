@@ -56,5 +56,6 @@ public sealed class TerminalTabWorkspace(Func<TerminalViewModel> createTerminal)
 
 public sealed record TerminalTab(int Id, string RepositoryPath, TerminalViewModel Terminal)
 {
+    public bool IsForProject(string? projectPath) => TerminalViewModel.IsSameDirectory(RepositoryPath, projectPath);
     public string Label => $"PowerShell {Id} · {Path.GetFileName(Path.TrimEndingDirectorySeparator(RepositoryPath))}";
 }

@@ -691,12 +691,26 @@ public sealed partial class RepositoryWorkspacePage : Page
     }
 
     private async Task LoadCommandsAsync() { try { _commands.SetRepository(ViewModel.RepositoryPath); await _commands.LoadAsync(CancellationToken.None); RefreshCommandsSurface(); } catch (Exception ex) { ShowError(ex.Message); } }
-    private void RefreshCommandsSurface() { CommandsList.ItemsSource = null; CommandsList.ItemsSource = _commands.Commands; CommandsList.SelectedItem = _commands.SelectedCommand; }
+    private void RefreshCommandsSurface() { var selected = _commands.SelectedCommand; CommandsList.ItemsSource = null; CommandsList.ItemsSource = _commands.Commands; CommandsList.SelectedItem = selected; }
     private void CommandsList_SelectionChanged(object sender, SelectionChangedEventArgs e) { _commands.SelectedCommand = CommandsList.SelectedItem as SavedCommand; if (_commands.SelectedCommand is not { } c) return; CommandName.Text=c.Name; CommandText.Text=c.CommandText; CommandWorkingDirectory.Text=c.WorkingDirectoryOverride ?? string.Empty; }
     private async void CommandSave_Click(object sender, RoutedEventArgs e) { try { if(string.IsNullOrWhiteSpace(CommandName.Text)||string.IsNullOrWhiteSpace(CommandText.Text)) throw new InvalidOperationException("Command name and command text are required."); var id=_commands.SelectedCommand?.Id ?? Guid.NewGuid().ToString("N"); await _commands.SaveAsync(new SavedCommand(id,CommandName.Text.Trim(),CommandText.Text.Trim(),string.IsNullOrWhiteSpace(CommandWorkingDirectory.Text)?null:CommandWorkingDirectory.Text.Trim()),CancellationToken.None); RefreshCommandsSurface(); } catch(Exception ex){ShowError(ex.Message);} }
     private void CommandNew_Click(object sender,RoutedEventArgs e){_commands.SelectedCommand=null;CommandsList.SelectedItem=null;CommandName.Text=CommandText.Text=CommandWorkingDirectory.Text=string.Empty;}
-    private async void CommandDelete_Click(object sender,RoutedEventArgs e){try{await _commands.DeleteSelectedAsync(CancellationToken.None);CommandNew_Click(sender,e);RefreshCommandsSurface();}catch(Exception ex){ShowError(ex.Message);}}
-    private async void CommandRun_Click(object sender,RoutedEventArgs e){try{await _commands.RunSelectedAsync(CancellationToken.None);}catch(Exception ex){ShowError(ex.Message);}}
+    private async void CommandDelete_Click(object sender, RoutedEventArgs e)
+    {
+        if (_commands.SelectedCommand is not { } command) return;
+        try
+        {
+            var confirm = new ContentDialog { XamlRoot = XamlRoot, Title = "Delete saved command?",
+                Content = command.Name, PrimaryButtonText = "Delete", CloseButtonText = "Cancel",
+                DefaultButton = ContentDialogButton.Close };
+            if (await confirm.ShowAsync() != ContentDialogResult.Primary || _commands.SelectedCommand != command) return;
+            await _commands.DeleteSelectedAsync(CancellationToken.None);
+            CommandNew_Click(sender, e);
+            RefreshCommandsSurface();
+        }
+        catch (Exception ex) { ShowError(ex.Message); }
+    }
+    private async void CommandRun_Click(object sender,RoutedEventArgs e) => await RunCommandFromLibraryAsync();
 
     private void ChangesList_SelectionChanged(object sender,SelectionChangedEventArgs e){if(!ViewModel.IsBusy&&ChangesList.SelectedItem is ChangedPathRow { IsFolder: false } row && row.Files.FirstOrDefault() is ChangeItemViewModel item)_=ViewModel.LoadDiffAsync(item,CancellationToken.None);}
     private void ReviewStateComboBox_Loaded(object sender,RoutedEventArgs e){if(sender is ComboBox comboBox&&comboBox.DataContext is ChangeItemViewModel item)comboBox.SelectedIndex=(int)item.ReviewState;}
