@@ -241,6 +241,10 @@ public partial class RepositoryWorkspaceViewModel : ObservableObject
         return result;
     }
 
+    // Read-only UI predicates may run synchronously while repository identity is being replaced.
+    public bool HasCompleteRepositoryContext => !string.IsNullOrWhiteSpace(RepositoryPath) &&
+        BranchName is not null && HeadSha is not null;
+
     public GitRepositoryContext GetHistoryContext() => new(GetRequiredRepositoryPath(),
         BranchName ?? throw new InvalidOperationException("Open a Git branch first."),
         HeadSha ?? throw new InvalidOperationException("Open a Git commit first."));
@@ -414,7 +418,7 @@ public partial class RepositoryWorkspaceViewModel : ObservableObject
             (ids.Count == 0 || HistorySnapshotIsCurrent());
     }
 
-    private bool HistorySnapshotIsCurrent() => _historySelectionContext is not null && RepositoryPath is not null &&
+    private bool HistorySnapshotIsCurrent() => _historySelectionContext is not null && HasCompleteRepositoryContext &&
         _historySelectionContext == GetHistoryContext() && _historySelectionRef == HistoryRef &&
         SelectedHistoryCommits.All(Commits.Contains);
 
@@ -542,7 +546,15 @@ public partial class RepositoryWorkspaceViewModel : ObservableObject
         if (!string.Equals(RepositoryPath, root, StringComparison.OrdinalIgnoreCase)) RepositoryPath = root;
     }
 
-    private void ClearRepositoryState() { _diffTarget = null; PendingRange = null; BranchName = null; HeadSha = null; BaseRef = null; SelectedDiffText = null; DryRunPlan = null; ClearChanges(); Commits.Clear(); HistoryRefs.Clear(); HistoryRefs.Add("HEAD"); HistoryRef = "HEAD"; HistoryRefStatus=null; ClearCommitSelection(); }
+    private void ClearRepositoryState()
+    {
+        // Collection and property change handlers inspect commit provenance immediately.
+        // Invalidate it before exposing a transient branch/HEAD or empty commit list.
+        ClearCommitSelection();
+        _diffTarget = null; PendingRange = null; BranchName = null; HeadSha = null; BaseRef = null;
+        SelectedDiffText = null; DryRunPlan = null; ClearChanges(); Commits.Clear();
+        HistoryRefs.Clear(); HistoryRefs.Add("HEAD"); HistoryRef = "HEAD"; HistoryRefStatus=null;
+    }
     private void ClearCommitDiff() { SelectedCommitFile = null; SelectedCommitDiffText = null; SelectedCommitDiffCommit = null; }
     private void ClearCommitSelection()
     {

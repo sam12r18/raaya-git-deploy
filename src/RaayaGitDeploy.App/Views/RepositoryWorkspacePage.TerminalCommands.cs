@@ -11,6 +11,7 @@ public sealed partial class RepositoryWorkspacePage
     private bool _shortcutListBinding;
     private bool _shortcutMenuArmed;
     private bool _shortcutExecuting;
+    private bool _shortcutLibraryChecking;
     private bool _shortcutListLoading;
     private bool _shortcutReloadPending;
     private int _shortcutMenuGeneration;
@@ -21,23 +22,23 @@ public sealed partial class RepositoryWorkspacePage
         (left is null && right is null) || SavedCommand.SameProject(left,right);
     private TerminalTab? _shortcutArmedTab;
 
-    private string? TerminalShortcutBlockReason(TerminalTab? tab)
+    private string? TerminalShortcutBlockReason(TerminalTab? tab, bool requirePrompt = true)
     {
         if (_terminalClosing || _terminalOperationBusy || _projectInitializing || _projectSettingsOpen || _shortcutExecuting)
             return "Terminal is busy.";
         if (_testOutputVisible || _testRunCancellation is not null)
             return "Switch to Shell after the current test.";
-        if (tab is null || !_terminalRendererIsReady || !CanSendTerminalInput(tab) || TerminalTabs.Selected != tab)
+        if (tab is null || (requirePrompt && !_terminalRendererIsReady) || !CanSendTerminalInput(tab) || TerminalTabs.Selected != tab)
             return "Open a live PowerShell tab.";
         if (!tab.IsForProject(ViewModel.RepositoryPath))
             return "Select or open a PowerShell tab for the current project.";
-        if (tab.Terminal.ReadyShortcutDirectory is null)
+        if (requirePrompt && tab.Terminal.ReadyShortcutDirectory is null)
             return "Waiting for a fresh empty PowerShell prompt. Finish input, then press Enter or Ctrl+C.";
         return null;
     }
 
-    private static string ExpectedCommandDirectory(SavedCommand command, TerminalTab tab) =>
-        string.IsNullOrWhiteSpace(command.WorkingDirectoryOverride) ? tab.RepositoryPath : command.WorkingDirectoryOverride!;
+    private static string? ExpectedCommandDirectory(SavedCommand command, TerminalTab tab) =>
+        command.ResolveWorkingDirectory(tab.RepositoryPath);
 
     private static bool CommandMatchesTerminal(SavedCommand command, TerminalTab tab) =>
         TerminalViewModel.IsSafeShortcutLine(command.CommandText) &&
@@ -175,20 +176,62 @@ public sealed partial class RepositoryWorkspacePage
             ShowError("Save your command changes before running.");
             return;
         }
-        if (TerminalShortcutBlockReason(TerminalTabs.Selected) is { } reason)
+        if (_shortcutLibraryChecking) return;
+        var tab = TerminalTabs.Selected;
+        var reason = TerminalShortcutBlockReason(tab, requirePrompt: false);
+        if (reason is not null || tab is null)
         {
-            ShowError(reason);
+            ShowError(reason ?? "Open a live PowerShell tab.");
             return;
         }
-        NavigateToSection(WorkspaceSection.Terminal);
-        await RunTerminalShortcutAsync(selected);
+        var project = ViewModel.RepositoryPath;
+        _shortcutLibraryChecking = true;
+        try
+        {
+            // The management page collapses the WebView: never reject an idle shell based
+            // solely on its hidden renderer snapshot. Show/select the exact existing tab,
+            // then perform one bounded, read-only prompt check (no queued shell input).
+            NavigateToSection(WorkspaceSection.Terminal);
+            if (!_terminalRendererIsReady)
+            {
+                // A failed/reloaded renderer cannot prove a prompt; reveal the shell
+                // but never start or replace a process on behalf of this Run action.
+                ShowError("The terminal renderer is unavailable. Recover the live shell before running this saved command.");
+                return;
+            }
+            SelectTerminalTab(tab.Id);
+            RefreshTerminalSurface();
+            var selectionEpoch = _terminalSelectionEpoch;
+            var contextChanged = false;
+            void ContextChanged(object? _, System.ComponentModel.PropertyChangedEventArgs args)
+            {
+                if (args.PropertyName is nameof(RepositoryWorkspaceViewModel.RepositoryPath) or nameof(RepositoryWorkspaceViewModel.SelectedSection))
+                    contextChanged = true;
+            }
+            bool StillCurrent() => !contextChanged && selectionEpoch == _terminalSelectionEpoch &&
+                ViewModel.SelectedSection == WorkspaceSection.Terminal && TerminalTabs.Selected == tab &&
+                SameShortcutProject(project, ViewModel.RepositoryPath);
+            ViewModel.PropertyChanged += ContextChanged;
+            try
+            {
+                var checkedRevision = await CheckVisibleTerminalPromptAsync(tab);
+                if (checkedRevision is null || !StillCurrent())
+                {
+                    ShowError("No fresh empty PowerShell prompt was verified. Finish any input or running command and try Run again.");
+                    return;
+                }
+                await RunTerminalShortcutAsync(selected, tab, checkedRevision, StillCurrent);
+            }
+            finally { ViewModel.PropertyChanged -= ContextChanged; }
+        }
+        finally { _shortcutLibraryChecking = false; }
     }
 
-    private async Task RunTerminalShortcutAsync(SavedCommand selected)
+    private async Task RunTerminalShortcutAsync(SavedCommand selected, TerminalTab? checkedTab = null, long? checkedRevision = null, Func<bool>? stillCurrent = null)
     {
         var tab = TerminalTabs.Selected;
         var blockReason = TerminalShortcutBlockReason(tab);
-        if (blockReason is not null || tab is null)
+        if (blockReason is not null || tab is null || (checkedTab is not null && checkedTab != tab) || stillCurrent?.Invoke() == false)
         {
             ShowError(blockReason ?? "No live PowerShell tab.");
             return;
@@ -197,7 +240,7 @@ public sealed partial class RepositoryWorkspacePage
         IReadOnlyList<SavedCommand> latest;
         try { latest=await _commands.ReadAvailableAsync(project,CancellationToken.None); }
         catch(Exception ex){ShowError(ex.Message);return;}
-        if (!SameShortcutProject(project,ViewModel.RepositoryPath) ||
+        if (stillCurrent?.Invoke() == false || !SameShortcutProject(project,ViewModel.RepositoryPath) ||
             ViewModel.SelectedSection!=WorkspaceSection.Terminal || TerminalTabs.Selected!=tab ||
             !selected.IsAvailableForProject(ViewModel.RepositoryPath) || !latest.Contains(selected))
         {
@@ -218,14 +261,14 @@ public sealed partial class RepositoryWorkspacePage
         }
         try
         {
-            if (TerminalShortcutBlockReason(tab) is not null || ViewModel.SelectedSection!=WorkspaceSection.Terminal || !SameShortcutProject(project,ViewModel.RepositoryPath) ||
+            if (stillCurrent?.Invoke() == false || TerminalShortcutBlockReason(tab) is not null || ViewModel.SelectedSection!=WorkspaceSection.Terminal || !SameShortcutProject(project,ViewModel.RepositoryPath) ||
                 !selected.IsAvailableForProject(ViewModel.RepositoryPath)||!latest.Contains(selected)||!CommandMatchesTerminal(selected, tab))
             {
                 ShowError("The shell changed. Nothing was sent.");
                 return;
             }
             _shortcutExecuting = true;
-            if (!await tab.Terminal.TrySendSavedCommandAsync(selected.CommandText, ExpectedCommandDirectory(selected, tab), CancellationToken.None))
+            if (!await tab.Terminal.TrySendSavedCommandAsync(selected.CommandText, ExpectedCommandDirectory(selected, tab), CancellationToken.None, checkedRevision))
             {
                 ShowError("The prompt or working directory changed. Nothing was sent.");
                 return;

@@ -32,6 +32,11 @@ public sealed class TerminalViewModel : IAsyncDisposable
         }
     }
 
+    public long CurrentPromptCheckRevision
+    {
+        get { lock (_outputGate) return _terminalRevision; }
+    }
+
     public bool CanRunSavedCommand => IsSameDirectory(ReadyShortcutDirectory, _repositoryPath);
     public bool CanRunSavedCommandIn(string? directory) => IsSameDirectory(ReadyShortcutDirectory, directory);
 
@@ -116,13 +121,14 @@ public sealed class TerminalViewModel : IAsyncDisposable
     public Task<bool> TrySendSavedCommandAsync(string command, CancellationToken cancellationToken) =>
         TrySendSavedCommandAsync(command, _repositoryPath, cancellationToken);
 
-    public async Task<bool> TrySendSavedCommandAsync(string command, string? expectedDirectory, CancellationToken cancellationToken)
+    public async Task<bool> TrySendSavedCommandAsync(string command, string? expectedDirectory, CancellationToken cancellationToken, long? verifiedRevision = null)
     {
         if (!IsSafeShortcutLine(command)) return false;
         ITerminalSession session;
         lock (_outputGate)
         {
             if (!IsRunning || !_shortcutPromptReady || _partialTerminalInput || _session is null ||
+                (verifiedRevision is long expectedRevision && expectedRevision != _terminalRevision) ||
                 !IsSameDirectory(_shortcutPromptDirectory, expectedDirectory)) return false;
             session = _session;
             _terminalRevision++;
@@ -184,6 +190,18 @@ public sealed class TerminalViewModel : IAsyncDisposable
             if (!IsSameDirectory(directory, _shortcutPromptDirectory) || _partialTerminalInput ||
                 serial <= _blockedPromptSerial) return false;
             return _shortcutPromptReady = true;
+        }
+    }
+
+    // A renderer reload/clear can no longer prove the current cursor. Only new output
+    // with an unconsumed prompt serial may restore readiness.
+    public void InvalidateRenderedPrompt()
+    {
+        lock (_outputGate)
+        {
+            _terminalRevision++;
+            _shortcutPromptReady = false;
+            _blockedPromptSerial = _lastPromptSerial;
         }
     }
 

@@ -180,7 +180,10 @@ public sealed partial class RepositoryWorkspacePage
     private async Task<bool> OpenProjectCardAsync(DesktopProjectEntry project, bool openWorkspace)
     {
         if (_openingProjectCard || _projectSettingsOpen || _projectInitializing || HistorySelectionBusy || _deployClickInProgress) return false;
-        var sameProject = string.Equals(ViewModel.RepositoryPath, project.RepositoryPath, StringComparison.OrdinalIgnoreCase) &&
+        // A previous failed refresh can leave the same path but no valid branch/HEAD.
+        // Reopening that row must reload rather than reuse an incomplete workspace.
+        var sameProject = ViewModel.HasCompleteRepositoryContext &&
+            string.Equals(ViewModel.RepositoryPath, project.RepositoryPath, StringComparison.OrdinalIgnoreCase) &&
             string.Equals(_currentProject?.RepositoryPath, project.RepositoryPath, StringComparison.OrdinalIgnoreCase);
         if (!sameProject && !CanOpenProject()) return false;
         _openingProjectCard = true;

@@ -16,6 +16,10 @@ public sealed partial class RepositoryWorkspacePage
     private const int MaxTerminalInputCharacters = 128 * 1024;
     private readonly SemaphoreSlim _terminalInputGate = new(1, 1);
     private TaskCompletionSource<bool>? _terminalRendererReady;
+    private long _promptCheckSerial;
+    private long _terminalSelectionEpoch;
+    private int? _lastSelectedTerminalId;
+    private (int TabId, long Request, long Revision, TaskCompletionSource<bool> Completion)? _promptCheck;
     private bool _terminalRendererConfigured;
     private bool _terminalOperationBusy;
     private bool _terminalRendererIsReady;
@@ -57,7 +61,14 @@ public sealed partial class RepositoryWorkspacePage
 
                 // Only the bundled renderer may communicate with the PowerShell process. VT output
                 // is treated as data, and this WebView never navigates to external content.
-                core.NavigationStarting += (_, args) => args.Cancel = !string.Equals(args.Uri, TerminalPage, StringComparison.Ordinal);
+                core.NavigationStarting += (_, args) =>
+                {
+                    args.Cancel = !string.Equals(args.Uri, TerminalPage, StringComparison.Ordinal);
+                    if (args.Cancel) return;
+                    _terminalRendererIsReady = false;
+                    _promptCheck?.Completion.TrySetResult(false);
+                    foreach (var existing in TerminalTabs.Tabs) existing.Terminal.InvalidateRenderedPrompt();
+                };
                 core.NewWindowRequested += (_, args) => args.Handled = true;
                 core.PermissionRequested += (_, args) => args.State = CoreWebView2PermissionState.Deny;
                 // The bundled page's CSP disallows all network connections and permits
@@ -151,6 +162,11 @@ public sealed partial class RepositoryWorkspacePage
     private void SelectTerminalTab(int id)
     {
         if (!TerminalTabs.Select(id)) return;
+        if (_lastSelectedTerminalId != id)
+        {
+            _lastSelectedTerminalId = id;
+            _terminalSelectionEpoch++;
+        }
         PostTerminal(new { type = "select", generation = id });
         RefreshTerminalTabStrip();
         RefreshTerminalSurface();
@@ -306,8 +322,21 @@ public sealed partial class RepositoryWorkspacePage
             var type = typeValue.GetString();
             if (type == "ready")
             {
+                if (_terminalClosing) return;
+                // A new document has no prior emulator state. Recreate panes, but never
+                // authorize from a pre-reload prompt or replay a lossy transcript.
+                _promptCheck?.Completion.TrySetResult(false);
                 _terminalRendererIsReady = true;
+                foreach (var existing in TerminalTabs.Tabs)
+                {
+                    existing.Terminal.InvalidateRenderedPrompt();
+                    PostTerminal(new { type = "session", generation = existing.Id, running = existing.Terminal.IsRunning, reset = true });
+                }
+                _terminalSizes.Clear();
+                if (ViewModel.SelectedSection == RaayaGitDeploy.Presentation.Workspace.WorkspaceSection.Terminal && TerminalTabs.Selected is { } selected)
+                    PostTerminal(new { type = "select", generation = selected.Id });
                 _terminalRendererReady?.TrySetResult(true);
+                RefreshTerminalSurface();
                 return;
             }
             if (_terminalClosing) return;
@@ -328,7 +357,12 @@ public sealed partial class RepositoryWorkspacePage
                         message.TryGetProperty("line", out var lineValue) &&
                         lineValue.ValueKind is JsonValueKind.String or JsonValueKind.Null)
                     {
-                        tab.Terminal.ObserveRenderedPrompt(revision, lineValue.ValueKind == JsonValueKind.String ? lineValue.GetString() : null);
+                        var recognized = tab.Terminal.ObserveRenderedPrompt(revision, lineValue.ValueKind == JsonValueKind.String ? lineValue.GetString() : null);
+                        if (_promptCheck is { } check && check.TabId == id &&
+                            message.TryGetProperty("request", out var requestValue) && requestValue.TryGetInt64(out var request) &&
+                            request == check.Request)
+                            check.Completion.TrySetResult(recognized && revision == check.Revision && TerminalTabs.Selected == tab &&
+                                ViewModel.SelectedSection == RaayaGitDeploy.Presentation.Workspace.WorkspaceSection.Terminal);
                         if(TerminalTabs.Selected==tab) RefreshTerminalShortcutAvailability(tab);
                     }
                     break;
@@ -351,6 +385,24 @@ public sealed partial class RepositoryWorkspacePage
         }
         catch (Exception ex) when (ex is JsonException or InvalidOperationException or FormatException) { }
         catch (Exception ex) { ShowError(ex.Message); }
+    }
+
+    private async Task<long?> CheckVisibleTerminalPromptAsync(TerminalTab tab)
+    {
+        if (!_terminalRendererIsReady || _promptCheck is not null || TerminalTabs.Selected != tab ||
+            ViewModel.SelectedSection != RaayaGitDeploy.Presentation.Workspace.WorkspaceSection.Terminal ||
+            !CanSendTerminalInput(tab)) return null;
+        var request = ++_promptCheckSerial;
+        var revision = tab.Terminal.CurrentPromptCheckRevision;
+        var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _promptCheck = (tab.Id, request, revision, completion);
+        try
+        {
+            PostTerminal(new { type = "prompt-check", generation = tab.Id, request });
+            return await completion.Task.WaitAsync(TimeSpan.FromSeconds(2)) ? revision : null;
+        }
+        catch (TimeoutException) { return null; }
+        finally { _promptCheck = null; }
     }
 
     private static bool TryReadInputString(JsonElement message, out string text)
@@ -419,7 +471,12 @@ public sealed partial class RepositoryWorkspacePage
 
     private void TerminalClear_Click(object sender, RoutedEventArgs e)
     {
-        if (TerminalTabs.Selected is { } tab) PostTerminal(new { type = "clear", generation = tab.Id });
+        if (TerminalTabs.Selected is { } tab)
+        {
+            tab.Terminal.InvalidateRenderedPrompt();
+            PostTerminal(new { type = "clear", generation = tab.Id });
+            RefreshTerminalShortcutAvailability(tab);
+        }
     }
 
     private void PostTerminal<T>(T message)
@@ -429,6 +486,8 @@ public sealed partial class RepositoryWorkspacePage
         catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException)
         {
             _terminalRendererIsReady = false;
+            _promptCheck?.Completion.TrySetResult(false);
+            foreach (var tab in TerminalTabs.Tabs) tab.Terminal.InvalidateRenderedPrompt();
             _terminalFailure = "The terminal renderer stopped responding. Open a new session to recover.";
             ShowError(_terminalFailure);
         }

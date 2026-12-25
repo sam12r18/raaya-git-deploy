@@ -130,6 +130,16 @@ Git for Windows را نصب کنید و PowerShell/Terminal را دوباره ب
 
 پروژه UI فقط برای Windows ساخته شده است. Windows SDK و workload/componentهای لازم برای WinUI/Windows App SDK را در Visual Studio Installer کنترل کنید.
 
+### Build موفق است ولی Publish خطای MSB3027 یا MSB3021 می‌دهد
+
+اگر پیام خطا نشان می‌دهد فایل‌های DLL توسط `RaayaGitDeploy.App` قفل شده‌اند، ابتدا همه کارهای ترمینال و انتقال فعال را تمام کنید و همه پنجره‌های خود برنامه را ببندید. انتشار نسخه تازه خود برنامه را از PowerShell مستقل ویندوز، نه ترمینال داخلی آن، اجرا کنید:
+
+```powershell
+dotnet publish src/RaayaGitDeploy.App/RaayaGitDeploy.App.csproj -c Release -r win-x64 -p:Platform=x64 -o .\publish-win-x64
+```
+
+پس از تکمیل موفق، فایل اجرایی داخل پوشه انتشار را باز کنید. اگر قفل باقی ماند، در Task Manager بررسی کنید برنامه همچنان در حال اجرا نباشد. حذف فایل‌های قفل‌شده یا توقف اجباری انتقال لازم نیست.
+
 ### برنامه build می‌شود ولی باز نمی‌شود
 
 برنامه را یک بار از PowerShell با `dotnet run` اجرا کنید تا exception یا startup error در خروجی قابل مشاهده باشد و همان خروجی کامل را برای بررسی نگه دارید.

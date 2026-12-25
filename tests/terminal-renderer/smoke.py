@@ -56,10 +56,24 @@ with sync_playwright() as p:
     # a real prompt. Snapshot the normal buffer at the cursor, never scrollback.
     page.evaluate('hostSend({type:"output",generation:1,revision:101,data:"\\r\\n\\x1b[2K\\x1b[32mPS C:/project [RD-fixture:1]>\\x1b[0m"})')
     wait('testMessages.some(m=>m.type==="prompt-snapshot"&&m.revision===101&&m.line==="PS C:/project [RD-fixture:1]>")')
+    # Explicit manager request is read-only and reports this exact rendered revision.
+    input_count = page.evaluate('testMessages.filter(m=>m.type==="input").length')
+    page.evaluate('document.getElementById("terminal").style.display="none"')
+    page.evaluate('hostSend({type:"prompt-check",generation:1,request:700})')
+    wait('testMessages.some(m=>m.type==="prompt-snapshot"&&m.request===700&&m.revision===-1&&m.line===null)')
+    page.evaluate('document.getElementById("terminal").style.display=""')
+    page.evaluate('hostSend({type:"select",generation:1})')
+    page.evaluate('hostSend({type:"prompt-check",generation:1,request:701})')
+    wait('testMessages.some(m=>m.type==="prompt-snapshot"&&m.request===701&&m.revision===101&&m.line==="PS C:/project [RD-fixture:1]>")')
+    assert page.evaluate('testMessages.filter(m=>m.type==="input").length') == input_count
     page.evaluate('hostSend({type:"output",generation:1,revision:102,data:" partial\\x1b[3D"})')
     wait('testMessages.some(m=>m.type==="prompt-snapshot"&&m.revision===102&&m.line===null)')
+    page.evaluate('hostSend({type:"prompt-check",generation:1,request:702})')
+    wait('testMessages.some(m=>m.type==="prompt-snapshot"&&m.request===702&&m.revision===102&&m.line===null)')
     page.evaluate('hostSend({type:"output",generation:1,revision:103,data:"\\x1b[?1049h\\x1b[HSCREEN"})')
     wait('testMessages.some(m=>m.type==="prompt-snapshot"&&m.revision===103&&m.line===null)')
+    page.evaluate('hostSend({type:"prompt-check",generation:1,request:703})')
+    wait('testMessages.some(m=>m.type==="prompt-snapshot"&&m.request===703&&m.line===null)')
     page.evaluate('hostSend({type:"output",generation:1,data:"\\x1b[?1049l"})')
     # New tab must not reset the first screen or mix its output/input.
     page.evaluate('hostSend({type:"session",generation:2,running:true,reset:false,focus:true})')

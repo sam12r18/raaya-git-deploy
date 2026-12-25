@@ -87,11 +87,15 @@
     return text;
   }
 
-  function reportPrompt(session) {
-    if (sessions.get(session.generation) !== session ||
-        session.pendingRevision !== session.renderedRevision ||
-        !Number.isSafeInteger(session.renderedRevision)) return;
-    post('prompt-snapshot', session.generation, {revision: session.renderedRevision, line: cursorLine(session.term)});
+  function reportPrompt(session, request) {
+    if (sessions.get(session.generation) !== session) return;
+    const complete = session.pendingRevision === session.renderedRevision && Number.isSafeInteger(session.renderedRevision);
+    if (!complete && request === undefined) return;
+    post('prompt-snapshot', session.generation, {
+      revision: complete ? session.renderedRevision : -1,
+      line: complete ? cursorLine(session.term) : null,
+      ...(request === undefined ? {} : {request})
+    });
   }
 
   function fitToPane() {
@@ -148,6 +152,20 @@
         if (sessions.get(id) !== session || !Number.isSafeInteger(message.revision)) return;
         session.renderedRevision = message.revision;
         reportPrompt(session);
+      });
+    } else if (message.type === 'prompt-check' && Number.isSafeInteger(message.request) && message.request > 0) {
+      // The manager has just made this shell visible. Read its current normal cursor
+      // after selection/reflow and all prior xterm writes; never emit shell input.
+      requestAnimationFrame(() => {
+        if (active !== session || !session.running || host.clientWidth < 40 || host.clientHeight < 40) {
+          post('prompt-snapshot', id, {request: message.request, revision: -1, line: null});
+          return;
+        }
+        term.write('', () => {
+          if (active !== session || !session.running)
+            post('prompt-snapshot', id, {request: message.request, revision: -1, line: null});
+          else reportPrompt(session, message.request);
+        });
       });
     } else if (message.type === 'clear' && active === session) {
       session.pendingRevision = session.renderedRevision = null;

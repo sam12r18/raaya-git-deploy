@@ -41,11 +41,13 @@ public sealed class CommandsViewModelTests
     [Fact]
     public async Task RunSelected_RequiresExplicitAction_AndUsesWorkingDirectoryOverride()
     {
-        var command = new SavedCommand("deploy", "Deploy", "./deploy.ps1", @"C:\release");
+        var release = Path.Combine(Path.GetTempPath(), "release");
+        var repo = Path.Combine(Path.GetTempPath(), "repo");
+        var command = new SavedCommand("deploy", "Deploy", "./deploy.ps1", release);
         var store = new FakeSavedCommandStore(command);
         var executor = new FakeCommandExecutionService();
         var sut = new CommandsViewModel(store, executor);
-        sut.SetRepository(@"C:\repo");
+        sut.SetRepository(repo);
         await sut.LoadAsync(CancellationToken.None);
         sut.SelectedCommand = command;
 
@@ -53,16 +55,17 @@ public sealed class CommandsViewModelTests
 
         var execution = Assert.Single(executor.Executions);
         Assert.Equal("./deploy.ps1", execution.CommandText);
-        Assert.Equal(@"C:\release", execution.WorkingDirectory);
+        Assert.Equal(release, execution.WorkingDirectory);
     }
 
     [Fact]
     public async Task RunSelected_UsesRepositoryWhenNoOverride_AndRejectsMissingSelection()
     {
+        var repo = Path.Combine(Path.GetTempPath(), "repo");
         var command = new SavedCommand("status", "Status", "git status", null);
         var executor = new FakeCommandExecutionService();
         var sut = new CommandsViewModel(new FakeSavedCommandStore(command), executor);
-        sut.SetRepository(@"C:\repo");
+        sut.SetRepository(repo);
         await sut.LoadAsync(CancellationToken.None);
 
         await Assert.ThrowsAsync<InvalidOperationException>(() => sut.RunSelectedAsync(CancellationToken.None));
@@ -70,7 +73,31 @@ public sealed class CommandsViewModelTests
         sut.SelectedCommand = command;
         await sut.RunSelectedAsync(CancellationToken.None);
 
-        Assert.Equal(@"C:\repo", Assert.Single(executor.Executions).WorkingDirectory);
+        Assert.Equal(repo, Assert.Single(executor.Executions).WorkingDirectory);
+    }
+
+    [Fact]
+    public async Task RelativeOverridesAreResolvedOnlyAgainstSelectedProject()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "project-root");
+        var other = Path.Combine(Path.GetTempPath(), "other-project");
+        var relative = new SavedCommand("local", "Local", "Get-Location", ".");
+        Assert.Equal(root, relative.ResolveWorkingDirectory(root));
+        Assert.Equal(other, relative.ResolveWorkingDirectory(other));
+        Assert.Equal(Path.Combine(root, "sub"), (relative with { WorkingDirectoryOverride = "sub" }).ResolveWorkingDirectory(root));
+        Assert.Null((relative with { WorkingDirectoryOverride = "../other-project" }).ResolveWorkingDirectory(root));
+        Assert.Null(relative.ResolveWorkingDirectory(null));
+        Assert.Equal(other, (relative with { WorkingDirectoryOverride = other }).ResolveWorkingDirectory(root));
+        if (OperatingSystem.IsWindows())
+            Assert.Null((relative with { WorkingDirectoryOverride = "C:sub" }).ResolveWorkingDirectory(root));
+
+        var executor = new FakeCommandExecutionService();
+        var sut = new CommandsViewModel(new FakeSavedCommandStore(relative), executor);
+        sut.SetRepository(root);
+        await sut.LoadAsync(CancellationToken.None);
+        sut.SelectedCommand = relative;
+        await sut.RunSelectedAsync(CancellationToken.None);
+        Assert.Equal(root, Assert.Single(executor.Executions).WorkingDirectory);
     }
 
     [Fact]

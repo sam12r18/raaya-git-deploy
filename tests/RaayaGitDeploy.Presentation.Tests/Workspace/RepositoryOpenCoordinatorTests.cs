@@ -89,6 +89,65 @@ public sealed class RepositoryOpenCoordinatorTests
         await Task.WhenAll(firstAttempt, secondAttempt);
     }
 
+    [Fact]
+    public async Task SavedProjectOpenAndRefreshInvalidateHistoryBeforeSynchronousUiObserversRun()
+    {
+        var ct=TestContext.Current.CancellationToken;
+        var folder=Path.Combine(Path.GetTempPath(),Guid.NewGuid().ToString("N"));
+        var first=Path.Combine(folder,"first");
+        var second=Path.Combine(folder,"second");
+        Directory.CreateDirectory(first);
+        Directory.CreateDirectory(second);
+        try
+        {
+            var vm=new RepositoryWorkspaceViewModel(new FakeGitRepositoryService {IncludeCommit=true});
+            var coordinator=new RepositoryOpenCoordinator(new FakeRepositoryFolderPicker(null),vm);
+            await coordinator.OpenSavedRepositoryAsync(first,ct);
+            Assert.Equal(1,coordinator.OpenedVersion);
+            await vm.SelectCommitAsync(Assert.Single(vm.Commits),ct);
+            var prior=vm.SelectedHistoryCommits.ToArray();
+            Assert.True(vm.HistorySelectionMatches(prior));
+            Assert.NotEmpty(vm.ResolveHistoryChanges("src/App.cs"));
+
+            // WinUI's Commits.CollectionChanged / branch notifications query history
+            // synchronously; the old selection can remain visible during a reset.
+            var observed=0;
+            void Observe()
+            {
+                if(vm.BranchName is not null && vm.HeadSha is not null)return;
+                observed++;
+                Assert.False(vm.HistorySelectionMatches(prior));
+                Assert.Empty(vm.ResolveHistoryChanges("src/App.cs"));
+            }
+            vm.Commits.CollectionChanged+=(_,_)=>Observe();
+            vm.PropertyChanged+=(_,e)=>{if(e.PropertyName==nameof(vm.BranchName)||e.PropertyName==nameof(vm.HeadSha))Observe();};
+            vm.SelectedSection=WorkspaceSection.Commands;
+            vm.ReportError(new InvalidOperationException("Previous command failed."));
+            vm.SelectedSection=WorkspaceSection.Projects;
+            await coordinator.OpenSavedRepositoryAsync(second,ct);
+            Assert.Null(vm.ErrorMessage);
+            Assert.Equal(2,coordinator.OpenedVersion);
+            Assert.Equal(second,vm.RepositoryPath);
+            Assert.Equal("main",vm.BranchName);
+            Assert.Equal(new string('a',40),vm.HeadSha);
+            Assert.False(vm.IsBusy);
+            Assert.Empty(vm.SelectedHistoryCommits);
+            Assert.Empty(vm.CommitChanges);
+            Assert.True(observed>0);
+
+            await vm.SelectCommitAsync(Assert.Single(vm.Commits),ct);
+            prior=vm.SelectedHistoryCommits.ToArray();
+            await vm.RefreshCurrentRepositoryAsync(ct);
+            Assert.Null(vm.ErrorMessage);
+            Assert.Equal(second,vm.RepositoryPath);
+            Assert.Equal("main",vm.BranchName);
+            Assert.Equal(new string('a',40),vm.HeadSha);
+            Assert.False(vm.IsBusy);
+            Assert.Empty(vm.SelectedHistoryCommits);
+        }
+        finally {Directory.Delete(folder,true);}
+    }
+
     private sealed class FakeRepositoryFolderPicker(string? path) : IRepositoryFolderPicker
     {
         public Task<string?> PickFolderAsync(CancellationToken cancellationToken) =>
@@ -124,6 +183,11 @@ public sealed class RepositoryOpenCoordinatorTests
     private sealed class FakeGitRepositoryService : IGitRepositoryService
     {
         public string? ContextRequestedPath { get; private set; }
+        public bool IncludeCommit { get; init; }
+        public Task<IReadOnlyList<GitCommitInfo>> GetRecentCommitsAsync(string repositoryPath,int limit,CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<GitCommitInfo>>(IncludeCommit ? [new(new string('a',40),"aaaaaaaa","Fixture","Tester",DateTimeOffset.UtcNow)] : []);
+        public Task<IReadOnlyList<GitChange>> GetCommitChangesAsync(string repositoryPath,string commitSha,CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<GitChange>>([new("src/App.cs",GitChangeKind.Modified)]);
 
         public Task<GitRepositoryContext> GetContextAsync(string path, CancellationToken cancellationToken)
         {

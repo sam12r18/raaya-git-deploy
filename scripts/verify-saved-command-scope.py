@@ -25,6 +25,16 @@ assert 'InvalidateTerminalShortcutList();' in ui[ui.index('private async void Co
 assert 'InvalidateTerminalShortcutList();' in ui[ui.index('private async void CommandDelete_Click'):ui.index('private async void CommandRun_Click')]
 assert any(e.get('HorizontalContentAlignment')=='Right' for e in named('TerminalWorkspace').iter())
 renderer=(src/'RaayaGitDeploy.App/Assets/Terminal/terminal.js').read_text()
-assert 'session.pendingRevision !== session.renderedRevision' in renderer and 'reportPrompt(active)' in renderer
+assert 'session.pendingRevision === session.renderedRevision' in renderer and 'reportPrompt(active)' in renderer
 assert 'RefreshTerminalShortcutAvailability(tab)' in (views/'RepositoryWorkspacePage.TerminalInput.cs').read_text()
-print('PASS: default project commands, legacy global, picker refresh and execution scope checks')
+library=terminal[terminal.index('private async Task RunCommandFromLibraryAsync'):terminal.index('private async Task RunTerminalShortcutAsync')]
+assert library.index('requirePrompt: false') < library.index('NavigateToSection(WorkspaceSection.Terminal)') < library.index('CheckVisibleTerminalPromptAsync(tab)') < library.index('RunTerminalShortcutAsync(selected, tab, checkedRevision, StillCurrent)')
+assert 'ViewModel.PropertyChanged += ContextChanged' in library and 'selectionEpoch == _terminalSelectionEpoch' in library
+assert 'CancellationToken.None, checkedRevision' in terminal and '_terminalInputGate.Wait(0)' in terminal
+assert 'ResolveWorkingDirectory(tab.RepositoryPath)' in terminal and 'ResolveWorkingDirectory' in core
+input=(views/'RepositoryWorkspacePage.TerminalInput.cs').read_text()
+assert 'revision == check.Revision' in input and 'request == check.Request' in input and 'TimeSpan.FromSeconds(2)' in input
+assert 'type = "prompt-check"' in input and 'InvalidateRenderedPrompt()' in input
+assert 'message.type === \'prompt-check\'' in renderer
+assert 'term.write(\'\',' in renderer
+print('PASS: saved command scope, visible-first prompt check, exact revision and relative directory guards')

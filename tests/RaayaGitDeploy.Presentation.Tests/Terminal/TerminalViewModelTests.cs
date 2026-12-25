@@ -261,6 +261,46 @@ public sealed class TerminalViewModelTests
     }
 
     [Fact]
+    public async Task Explicit_visible_prompt_check_cannot_survive_input_or_renderer_reset()
+    {
+        var repo = Path.Combine(Path.GetTempPath(), "prompt-check");
+        var session = new FakeTerminalSession { ShortcutPromptToken = "fixture" };
+        await using var terminal = new TerminalViewModel(new FakeTerminalSessionFactory(session));
+        terminal.SetRepository(repo);
+        await terminal.StartAsync(CancellationToken.None);
+        string Prompt(long serial) => $"PS {repo} [RD-fixture:{serial}]> ";
+        long Render(long serial)
+        {
+            session.EmitOutput(Prompt(serial));
+            Assert.True(terminal.TryTakeRendererOutput(out _, out _, out var revision));
+            Assert.True(terminal.ObserveRenderedPrompt(revision, Prompt(serial)));
+            return revision;
+        }
+
+        var first = Render(1);
+        Assert.Equal(first, terminal.CurrentPromptCheckRevision);
+        terminal.InvalidateRenderedPrompt();
+        Assert.False(terminal.ObserveRenderedPrompt(first, Prompt(1)));
+        Assert.False(await terminal.TrySendSavedCommandAsync("Get-Location", repo, CancellationToken.None, first));
+        Assert.Null(session.LastInput);
+
+        var second = Render(2);
+        // User input while the manager awaits its snapshot invalidates the checked revision.
+        await terminal.SendAsync("partial", CancellationToken.None);
+        Assert.False(terminal.ObserveRenderedPrompt(second, Prompt(2)));
+        Assert.False(await terminal.TrySendSavedCommandAsync("Get-Location", repo, CancellationToken.None, second));
+        await terminal.SendAsync("\r", CancellationToken.None);
+        var third = Render(3);
+        Assert.False(await terminal.TrySendSavedCommandAsync("Get-Location", repo, CancellationToken.None, second));
+        // Even fresh output without user input changes the checked revision.
+        var fourth = Render(4);
+        Assert.False(await terminal.TrySendSavedCommandAsync("Get-Location", repo, CancellationToken.None, third));
+        Assert.True(await terminal.TrySendSavedCommandAsync("Get-Location", repo, CancellationToken.None, fourth));
+        Assert.Equal("Get-Location\r", session.LastInput);
+        Assert.False(await terminal.TrySendSavedCommandAsync("Get-Location", repo, CancellationToken.None, fourth));
+    }
+
+    [Fact]
     public void Shortcut_rejects_control_characters_and_nonmatching_or_relative_directories()
     {
         var repo = Path.Combine(Path.GetTempPath(), "command-project");

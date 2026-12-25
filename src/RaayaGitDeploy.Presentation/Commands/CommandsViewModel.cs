@@ -95,9 +95,7 @@ public sealed class CommandsViewModel
         var selected = SelectedCommand ?? throw new InvalidOperationException("Select a saved command before running it.");
         if(!selected.IsAvailableForProject(_repositoryPath)||!Commands.Contains(selected))
             throw new InvalidOperationException("Select a command available for this project.");
-        var workingDirectory = string.IsNullOrWhiteSpace(selected.WorkingDirectoryOverride)
-            ? _repositoryPath
-            : selected.WorkingDirectoryOverride;
+        var workingDirectory = selected.ResolveWorkingDirectory(_repositoryPath);
 
         if (string.IsNullOrWhiteSpace(workingDirectory))
             throw new InvalidOperationException("Open a repository or configure a working-directory override before running this command.");
