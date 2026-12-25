@@ -76,7 +76,7 @@ public sealed class CodeEditorWindow : Window
         _edit.IsEnabled=_ready&&!_busy&&_document is null&&_rootPath is not null;
         _find.IsEnabled=_wrap.IsEnabled=_ready&&!_busy;
         _save.IsEnabled=_undo.IsEnabled=_redo.IsEnabled=_ready&&!_busy&&_document is not null;
-        _web.IsEnabled=!_busy;
+        _web.IsHitTestVisible=!_busy;
     }
 
     private async Task InitializeAsync()
