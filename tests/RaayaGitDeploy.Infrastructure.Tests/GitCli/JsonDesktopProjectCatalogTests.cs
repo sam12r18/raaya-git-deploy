@@ -5,6 +5,65 @@ namespace RaayaGitDeploy.Infrastructure.Tests.GitCli;
 
 public sealed class JsonDesktopProjectCatalogTests
 {
+    [Theory]
+    [InlineData(ServerTransportKind.Ftp, ServerAuthenticationMode.ExternalCredentialReference)]
+    [InlineData(ServerTransportKind.Ftps, ServerAuthenticationMode.ExternalCredentialReference)]
+    [InlineData(ServerTransportKind.Sftp, ServerAuthenticationMode.SshKey)]
+    [InlineData(ServerTransportKind.Sftp, ServerAuthenticationMode.SshPassword)]
+    public async Task ProjectDestinationPreservesSavedAuthenticationAndTrustAcrossSaveAndReload(
+        ServerTransportKind transport, ServerAuthenticationMode authentication)
+    {
+        var ct=TestContext.Current.CancellationToken;
+        var folder=Path.Combine(Path.GetTempPath(),Guid.NewGuid().ToString("N"));
+        var file=Path.Combine(folder,"projects.json");
+        var first=Path.Combine(folder,"first");
+        var second=Path.Combine(folder,"second");
+        var password=authentication==ServerAuthenticationMode.SshPassword;
+        var reference=password?"ssh-password:00000000000000000000000000000001":"synthetic-private-reference";
+        var sshPin=password?Convert.ToBase64String(new byte[32]).TrimEnd('='):null;
+        var tlsPin=transport==ServerTransportKind.Ftps?new string('A',64):null;
+        var connection=ServerProfilePolicy.Create("shared","Shared","server.example.test",null,"test-user","/default",
+            reference,transport,ftpsCertificateSha256:tlsPin,ftpsCertificateAutoPinned:tlsPin is not null,
+            authentication:authentication,sshHostKeySha256:sshPin);
+        try
+        {
+            var catalog=new JsonDesktopProjectCatalog(file);
+            await catalog.RememberAsync(first,ct);
+            await catalog.RememberAsync(second,ct);
+            var original=(await catalog.LoadAsync(ct)).Single(x=>x.RepositoryPath==first);
+            // The same helper drives the settings preview, Save and subsequent ResolveTarget.
+            var target=DesktopProjectEntry.WithProjectDestination(connection,"/project-a",[new(".","/project-a")]);
+            Assert.Equal(authentication,target.AuthenticationMode);
+            Assert.Equal(reference,target.KeyReference);
+            Assert.Equal(sshPin,target.SshHostKeySha256);
+            Assert.Equal(tlsPin,target.FtpsCertificateSha256);
+            Assert.Equal(connection.FtpsCertificateAutoPinned,target.FtpsCertificateAutoPinned);
+            Assert.True(target.UsesProjectDestination);
+            Assert.False(connection.UsesProjectDestination);
+            await catalog.SaveProjectSettingsAsync(first,target,true,[],null,ct);
+            var reloaded=await new JsonDesktopProjectCatalog(file).LoadAsync(ct);
+            var saved=reloaded.Single(x=>x.RepositoryPath==first);
+            Assert.True(saved.MatchesProjectSettings(original,target,true,[],null,[]));
+            var effective=Assert.IsType<ServerProfile>(saved.ResolveTarget([connection]));
+            Assert.Equal(authentication,effective.AuthenticationMode);
+            Assert.Equal(reference,effective.KeyReference);
+            Assert.Equal(sshPin,effective.SshHostKeySha256);
+            Assert.Equal(tlsPin,effective.FtpsCertificateSha256);
+            Assert.Equal("/project-a",effective.RemoteRoot);
+            Assert.Equal(ServerTargetIdentity.Fingerprint(target),ServerTargetIdentity.Fingerprint(effective));
+            Assert.Null(reloaded.Single(x=>x.RepositoryPath==second).ResolveTarget([connection]));
+            var content=await File.ReadAllTextAsync(file,ct);
+            Assert.DoesNotContain(reference,content);
+            if(sshPin is not null)
+            {
+                Assert.DoesNotContain(sshPin,content);
+                Assert.Throws<ArgumentException>(()=>DesktopProjectEntry.WithProjectDestination(
+                    connection with {SshHostKeySha256=null},"/project-a",null));
+            }
+        }
+        finally {if(Directory.Exists(folder))Directory.Delete(folder,true);}
+    }
+
     [Fact]
     public async Task Shared_connection_keeps_project_folders_and_legacy_fingerprint_isolated()
     {

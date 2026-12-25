@@ -68,7 +68,8 @@ public sealed record DesktopProjectEntry(string RepositoryPath,string? TargetId=
         if(connection.UsesProjectDestination)throw new ArgumentException("Select a saved connection, not a derived destination.");
         return ServerProfilePolicy.Create(connection.Id, connection.DisplayName, connection.Host, connection.Port,
             connection.Username, remoteRoot, connection.KeyReference, connection.Transport, mappings,
-            connection.FtpsCertificateSha256, connection.FtpsCertificateAutoPinned) with { UsesProjectDestination = true };
+            connection.FtpsCertificateSha256, connection.FtpsCertificateAutoPinned,
+            authentication: connection.AuthenticationMode, sshHostKeySha256: connection.SshHostKeySha256) with { UsesProjectDestination = true };
     }
 
     public ServerProfile? ResolveTarget(IEnumerable<ServerProfile> connections)
