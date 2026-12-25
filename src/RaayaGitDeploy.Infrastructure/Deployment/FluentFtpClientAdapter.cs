@@ -124,6 +124,27 @@ public sealed class FluentFtpClientAdapter(string? verifiedCertificateSha256 = n
         }
     }
 
+    public async Task<RemoteFilePreview> ReadFilePreviewAsync(string path,CancellationToken ct)
+    {
+        var client=GetConnectedClient();
+        var parent=path[..Math.Max(1,path.LastIndexOf('/'))];
+        // Inspect the exact parent listing including hidden files. Never follow a listed link
+        // or translate an FTP 550 (which may mean permission denied) into missing.
+        var listing=await FtpListingFallback.GetAsync(
+            ()=>WithCertificateDiagnosticsAsync(()=>client.GetListing(parent,FtpListOption.AllFiles,ct)),
+            ()=>WithCertificateDiagnosticsAsync(()=>client.GetListing(parent,FtpListOption.ForceList|FtpListOption.AllFiles,ct))).ConfigureAwait(false);
+        var item=FtpPublicationListing.FindExactFile(path,listing);
+        if(item is null)
+            return listing.Length==0||FtpPublicationListing.HasExactName(path,listing)?new(RemoteFilePreviewKind.Unsupported):new(RemoteFilePreviewKind.Missing);
+        if(!string.IsNullOrEmpty(item.LinkTarget))return new(RemoteFilePreviewKind.Unsupported);
+        var size=await WithCertificateDiagnosticsAsync(()=>client.GetFileSize(path,-1,ct)).ConfigureAwait(false);
+        if(size>BoundedFilePreview.Limit)return new(RemoteFilePreviewKind.TooLarge);
+        return await WithCertificateDiagnosticsAsync(async()=>{
+            await using var stream=await client.OpenRead(path,FtpDataType.Binary,0,-1L,ct).ConfigureAwait(false);
+            return await BoundedFilePreview.ReadAsync(stream,ct).ConfigureAwait(false);
+        }).ConfigureAwait(false);
+    }
+
     public async Task<RemoteBlobRead> ReadBlobAsync(string path,long expectedSize,CancellationToken ct)
     {
         if (expectedSize<0 || expectedSize>BoundedRemoteBlob.MaxBytes) return new(RemoteBlobReadKind.Unknown,null);

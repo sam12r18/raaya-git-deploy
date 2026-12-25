@@ -16,22 +16,21 @@ public sealed class CodeEditorWindow : Window
     private readonly string _snapshot;
     private readonly Func<Task> _verifyWorkingCopy;
     private readonly string? _rootPath;
+    private readonly bool _localSnapshot;
     private readonly WebView2 _web=new();
     private readonly Grid _layout=new(){Padding=new Thickness(12),RowSpacing=8};
     private readonly TextBlock _caption=new(){TextWrapping=TextWrapping.Wrap,FontSize=12};
     private readonly InfoBar _status=new(){IsOpen=true,IsClosable=false,Severity=InfoBarSeverity.Informational};
     private readonly Button _edit=new(){Content="Open working copy for editing",IsEnabled=false};
     private readonly Button _save=new(){Content="Save local file",IsEnabled=false};
-    private readonly Button _find=new(){Content="Find",IsEnabled=false};
-    private readonly Button _undo=new(){Content="Undo",IsEnabled=false};
-    private readonly Button _redo=new(){Content="Redo",IsEnabled=false};
-    private readonly CheckBox _wrap=new(){Content="Wrap lines",IsEnabled=false};
     private readonly TaskCompletionSource _closed=new(TaskCreationOptions.RunContinuationsAsynchronously);
     private LocalCodeDocument? _document;
     private bool _ready,_busy,_closeApproved,_closingPrompt;
-    public CodeEditorWindow(string path,string snapshot,string metadata,string? rootPath,Func<Task> verifyWorkingCopy)
+    public bool WasSaved{get;private set;}
+    public CodeEditorWindow(string path,string snapshot,string metadata,string? rootPath,Func<Task> verifyWorkingCopy,bool localSnapshot=false)
     {
-        _path=path;_snapshot=snapshot;_rootPath=rootPath;_verifyWorkingCopy=verifyWorkingCopy;
+        if(localSnapshot&&rootPath is null)throw new ArgumentException("A verified working-copy root is required.");
+        _path=path;_snapshot=snapshot;_rootPath=rootPath;_verifyWorkingCopy=verifyWorkingCopy;_localSnapshot=localSnapshot;
         Title="Code editor • "+path;
         // A separate resizable window matches the app branding and gives the code room.
         var icon=Path.Combine(AppContext.BaseDirectory,"Assets","Brand","RaayaGitDeploy.ico");
@@ -48,7 +47,7 @@ public sealed class CodeEditorWindow : Window
         _caption.Text=metadata;
         _layout.Children.Add(_caption);
         var actions=new StackPanel{Orientation=Orientation.Horizontal,Spacing=8};
-        foreach(var element in new UIElement[]{_edit,_save,_find,_undo,_redo,_wrap})actions.Children.Add(element);
+        foreach(var element in new UIElement[]{_edit,_save})actions.Children.Add(element);
         var tools=new ScrollViewer{Content=actions,HorizontalScrollMode=ScrollMode.Enabled,HorizontalScrollBarVisibility=ScrollBarVisibility.Auto,VerticalScrollMode=ScrollMode.Disabled};
         Grid.SetRow(tools,1);_layout.Children.Add(tools);
         Grid.SetRow(_status,2);_layout.Children.Add(_status);
@@ -56,11 +55,6 @@ public sealed class CodeEditorWindow : Window
         _status.Message="Loading local editor…";
         _edit.Click+=async (_,_)=>await EditWorkingCopyAsync();
         _save.Click+=async (_,_)=>await SaveAsync();
-        _find.Click+=async (_,_)=>await CommandAsync("raayaEditor.find()");
-        _undo.Click+=async (_,_)=>await CommandAsync("raayaEditor.undo()");
-        _redo.Click+=async (_,_)=>await CommandAsync("raayaEditor.redo()");
-        _wrap.Checked+=async (_,_)=>await CommandAsync("raayaEditor.wrap(true)");
-        _wrap.Unchecked+=async (_,_)=>await CommandAsync("raayaEditor.wrap(false)");
         _layout.Loaded+=async (_,_)=>await InitializeAsync();
         AppWindow.Closing+=WindowClosing;
         Closed+=(_,_)=>_closed.TrySetResult();
@@ -73,9 +67,9 @@ public sealed class CodeEditorWindow : Window
 
     private void Actions()
     {
+        _edit.Visibility=_document is null&&_rootPath is not null?Visibility.Visible:Visibility.Collapsed;
         _edit.IsEnabled=_ready&&!_busy&&_document is null&&_rootPath is not null;
-        _find.IsEnabled=_wrap.IsEnabled=_ready&&!_busy;
-        _save.IsEnabled=_undo.IsEnabled=_redo.IsEnabled=_ready&&!_busy&&_document is not null;
+        _save.IsEnabled=_ready&&!_busy&&_document is not null;
         _web.IsHitTestVisible=!_busy;
     }
 
@@ -89,7 +83,10 @@ public sealed class CodeEditorWindow : Window
             await _web.EnsureCoreWebView2Async();
             var core=_web.CoreWebView2??throw new InvalidOperationException("WebView2 initialization did not provide a core.");
             core.Settings.AreHostObjectsAllowed=false;
-            core.Settings.IsWebMessageEnabled=false;
+            // Only a literal save action from the exact packaged editor origin is accepted.
+            // No path, source text, arbitrary command or host object crosses this message bridge.
+            core.Settings.IsWebMessageEnabled=true;
+            core.WebMessageReceived+=EditorMessageReceived;
             core.Settings.AreDevToolsEnabled=false;
             core.Settings.AreDefaultContextMenusEnabled=false;
             core.SetVirtualHostNameToFolderMapping(EditorHost,assets,CoreWebView2HostResourceAccessKind.Deny);
@@ -100,8 +97,19 @@ public sealed class CodeEditorWindow : Window
             core.NavigationCompleted+=(_,args)=>navigation.TrySetResult(args.IsSuccess);
             core.Navigate(EditorUrl);
             if(!await navigation.Task.WaitAsync(TimeSpan.FromSeconds(15)))throw new InvalidOperationException("Offline editor failed to load.");
-            await LoadTextAsync(_snapshot,true);
-            _ready=true;Notice("Historical commit snapshot • read-only. Open the working copy separately to make changes.");
+            if(_localSnapshot)
+            {
+                await _verifyWorkingCopy();
+                var doc=LocalCodeDocument.Open(_rootPath!,_path);
+                await LoadTextAsync(doc.Text,false);_document=doc;
+                ShowWorkingCopyCaption();
+            }
+            else
+            {
+                await LoadTextAsync(_snapshot,true);
+                Notice("Historical commit snapshot • read-only. Open the working copy separately to make changes.");
+            }
+            _ready=true;
         }
         catch(Exception ex){Notice(ex.Message,true);}
         finally{_busy=false;Actions();}
@@ -117,13 +125,28 @@ public sealed class CodeEditorWindow : Window
     private async Task<string> ReadTextAsync()
     {
         var result=await _web.CoreWebView2.ExecuteScriptAsync("raayaEditor.text()");
-        return JsonSerializer.Deserialize<string>(result)??throw new InvalidOperationException("The editor could not return its text.");
+        return JsonSerializer.Deserialize<string>(result)??throw new InvalidOperationException("The editor could not return its text. Reduce the buffer below the 256 KiB limit and retry.");
     }
-    private async Task CommandAsync(string script)
+    private async void EditorMessageReceived(CoreWebView2 sender,CoreWebView2WebMessageReceivedEventArgs args)
     {
-        try{if(_ready&&!_busy)await _web.CoreWebView2.ExecuteScriptAsync(script);}
-        catch(Exception ex){Notice(ex.Message,true);}
+        if(!string.Equals(args.Source,EditorUrl,StringComparison.Ordinal))return;
+        string message;
+        try{message=args.TryGetWebMessageAsString();}
+        catch{ return; } // Objects or malformed messages never authorize a native action.
+        if(message=="save")await SaveAsync();
     }
+
+    private async Task SetEditorBusyAsync(bool value)
+    {
+        if(_ready)await _web.CoreWebView2.ExecuteScriptAsync(value?"raayaEditor.setBusy(true)":"raayaEditor.setBusy(false)");
+    }
+
+    private void ShowWorkingCopyCaption()
+    {
+        _caption.Text="LOCAL WORKING COPY • "+_rootPath+"\n"+_path;
+        Notice("Editing current working copy. Ctrl+S or Save checks the repository and original file contents.");
+    }
+
     private async Task EditWorkingCopyAsync()
     {
         if(!_ready||_busy||_rootPath is null||_document is not null)return;
@@ -139,26 +162,37 @@ public sealed class CodeEditorWindow : Window
             var doc=LocalCodeDocument.Open(_rootPath,_path);
             // Use current file text, never the committed snapshot, as the editable baseline.
             await LoadTextAsync(doc.Text,false);_document=doc;
-            _caption.Text="LOCAL WORKING COPY • "+_rootPath+"\n"+_path;
-            Notice("Editing current working copy. Save checks the branch, HEAD and original file contents.");
+            ShowWorkingCopyCaption();
         }
         catch(Exception ex){Notice(ex.Message,true);}
         finally{_busy=false;Actions();}
     }
-    private async Task SaveAsync()
+    private async Task<bool> SaveAsync()
     {
-        if(!_ready||_busy||_document is null)return;
+        if(!_ready||_busy||_document is null)return false;
         _busy=true;Actions();
+        bool persisted=false;
         try
         {
+            await SetEditorBusyAsync(true); // lock keyboard/paste as well as native pointer input
             var text=await ReadTextAsync();
             await _verifyWorkingCopy();
-            _document.Save(text);
+            var changed=text!=_document.Text;
+            _document.Save(text);persisted=true;WasSaved|=changed;
+            // Update the web dirty baseline only AFTER the local file save succeeds.
+            if(await _web.CoreWebView2.ExecuteScriptAsync($"raayaEditor.markSaved({JsonSerializer.Serialize(text)})")!="true")
+                throw new InvalidOperationException("File saved; the visual editor baseline could not be refreshed.");
             Notice("Saved local file. No commit, push or upload was performed.");
+            return true;
         }
-        catch(Exception ex){Notice(ex.Message,true);}
-        finally{_busy=false;Actions();}
+        catch(Exception ex){Notice(ex.Message,true);return persisted;}
+        finally
+        {
+            if(!_closingPrompt)try{await SetEditorBusyAsync(false);}catch(Exception ex){Notice(ex.Message,true);}
+            _busy=false;Actions();
+        }
     }
+
     private async void WindowClosing(AppWindow sender,AppWindowClosingEventArgs args)
     {
         if(_closeApproved||(!_busy&&_document is null))return;
@@ -167,15 +201,32 @@ public sealed class CodeEditorWindow : Window
         _closingPrompt=true;
         try
         {
-            if(_document is not null && await ReadTextAsync()!=_document.Text)
+            bool dirty;
+            try{await SetEditorBusyAsync(true);dirty=_document is not null&&await ReadTextAsync()!=_document.Text;}
+            catch
             {
-                var confirm=new ContentDialog{XamlRoot=_layout.XamlRoot,Title="Discard unsaved edits?",
-                    Content="Your unsaved local edits will be lost. Cancel to continue editing or save.",PrimaryButtonText="Discard and close",CloseButtonText="Keep editing",DefaultButton=ContentDialogButton.Close};
-                if(await confirm.ShowAsync()!=ContentDialogResult.Primary)return;
+                var uncertain=new ContentDialog{XamlRoot=_layout.XamlRoot,Title="Unable to inspect unsaved edits",
+                    Content="The editor could not confirm the contents. Continue editing or explicitly discard the unsaved buffer.",
+                    PrimaryButtonText="Discard and close",CloseButtonText="Keep editing",DefaultButton=ContentDialogButton.Close};
+                if(await uncertain.ShowAsync()!=ContentDialogResult.Primary)return;
+                _closeApproved=true;Close();return;
+            }
+            if(dirty)
+            {
+                var confirm=new ContentDialog{XamlRoot=_layout.XamlRoot,Title="Unsaved edits",
+                    Content="Save your changes to the verified local file, discard them, or continue editing.",
+                    PrimaryButtonText="Save and close",SecondaryButtonText="Discard and close",CloseButtonText="Keep editing",DefaultButton=ContentDialogButton.Close};
+                var result=await confirm.ShowAsync();
+                if(result==ContentDialogResult.None)return;
+                if(result==ContentDialogResult.Primary&&!await SaveAsync())return;
             }
             _closeApproved=true;Close();
         }
         catch(Exception ex){Notice(ex.Message,true);}
-        finally{_closingPrompt=false;}
+        finally
+        {
+            if(!_closeApproved)try{await SetEditorBusyAsync(false);}catch(Exception ex){Notice(ex.Message,true);}
+            _closingPrompt=false;
+        }
     }
 }

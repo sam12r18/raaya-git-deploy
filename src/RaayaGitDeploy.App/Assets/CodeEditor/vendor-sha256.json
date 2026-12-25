@@ -3,6 +3,7 @@
   "sha256": {
     "LICENSE": "850f545c5254e8c08204edb2a6d50bbb72727c38a82982c17a84bebf6064cdf8",
     "ace.js": "d501268416cea35288e8dd07052907ff56340a00b2e26de86fc5595251e7e37c",
+    "ext-language_tools.js": "7c9bf7051f99c0b6b3ea4560010e26baf294973b636ee7cb0f337f7c143a4cd2",
     "ext-searchbox.js": "ef9c2e9285518fa5e16b6f73d25c464ece1a541ed6387da4449bf8a6d913e982",
     "mode-csharp.js": "e72fe10dcc8a9d8cb65af0436ae4450d22268df87be99457dbedd3e6bf0705aa",
     "mode-css.js": "cb6877f5c394feb9dc7647edb862b89634b0c3eaa1e26c97499c446035ae6d34",

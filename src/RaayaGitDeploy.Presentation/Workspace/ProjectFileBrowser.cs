@@ -1,7 +1,7 @@
 namespace RaayaGitDeploy.Presentation.Workspace;
 
 /// <summary>Filesystem-only browser. Enumerates one directory per expansion; never reads file contents.</summary>
-public sealed record ProjectFileRow(string RelativePath, string Name, int Depth, bool IsFolder, bool IsExpanded, bool IsSensitive) : System.ComponentModel.INotifyPropertyChanged
+public sealed record ProjectFileRow(string RelativePath, string Name, int Depth, bool IsFolder, bool IsExpanded, bool IsSensitive, DateTime? LastModifiedLocal=null) : System.ComponentModel.INotifyPropertyChanged
 {
     private bool? _isChecked = false;
     public bool? IsChecked
@@ -25,6 +25,8 @@ public sealed record ProjectFileRow(string RelativePath, string Name, int Depth,
     public double EditorOpacity => IsFile ? 1 : 0;
     public string IconGlyph => IsFolder ? "\uE8B7" : "\uE8A5";
     public string SensitiveLabel => IsSensitive ? "Sensitive" : "";
+    public string ModifiedLabel => IsFolder?"":LastModifiedLocal?.ToString("yyyy-MM-dd HH:mm",System.Globalization.CultureInfo.InvariantCulture)??"—";
+    public string FormatIconLabel => IsFolder?"":TypeBadge.Length==0?"FILE":TypeBadge;
     public string TypeBadge => IsFolder ? "" : Path.GetExtension(Name).ToLowerInvariant() switch
     {
         ".php" => "PHP", ".cs" => "C#", ".js" or ".mjs" or ".cjs" => "JS", ".ts" or ".tsx" => "TS",
@@ -103,6 +105,14 @@ public sealed class ProjectFileBrowser
         }
         _children[row.RelativePath] = children;
         _expanded.Add(row.RelativePath);
+    }
+
+    public void RefreshFileMetadata(string relativePath)
+    {
+        var path=ValidateFile(Root,relativePath);
+        var parent=relativePath.Contains('/')?relativePath[..relativePath.LastIndexOf('/')]:"";
+        if(_children.TryGetValue(parent,out var rows))
+            _children[parent]=rows.Select(row=>row.RelativePath==relativePath?row with {LastModifiedLocal=File.GetLastWriteTime(path)}:row).ToArray();
     }
 
     public bool? SelectionState(ProjectFileRow row)
@@ -219,7 +229,9 @@ public sealed class ProjectFileBrowser
             if (attr.HasFlag(FileAttributes.ReparsePoint)) continue;
             var isFolder = attr.HasFlag(FileAttributes.Directory);
             var rel = relative.Length == 0 ? name : relative + "/" + name;
-            rows.Add(new(rel, name, depth, isFolder, false, !isFolder && IsSensitivePath(rel)));
+            DateTime? modified=null;
+            if(!isFolder)try { modified=File.GetLastWriteTime(entry); } catch(IOException){} catch(UnauthorizedAccessException){}
+            rows.Add(new(rel, name, depth, isFolder, false, !isFolder && IsSensitivePath(rel),modified));
         }
         // Recheck the directory after enumeration; do not retain entries from a replaced junction.
         ValidateDirectory(Root, relative);

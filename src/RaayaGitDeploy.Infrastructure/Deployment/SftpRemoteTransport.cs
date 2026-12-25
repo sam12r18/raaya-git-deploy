@@ -15,11 +15,13 @@ public interface ISftpClientAdapter : IAsyncDisposable
         throw new NotSupportedException("Typed folder listing is not available for this adapter.");
     Task UploadAsync(string localPath, string remotePath, CancellationToken cancellationToken);
     Task DeleteAsync(string remotePath, CancellationToken cancellationToken);
+    Task<RemoteFilePreview> ReadFilePreviewAsync(string remotePath,CancellationToken ct) =>
+        Task.FromResult(new RemoteFilePreview(RemoteFilePreviewKind.Unsupported));
     Task<RemoteBlobRead> ReadBlobAsync(string remotePath,long expectedSize,CancellationToken ct)=>
         Task.FromResult(new RemoteBlobRead(RemoteBlobReadKind.Unknown,null));
 }
 
-public sealed class SftpRemoteTransport : IRemoteTransport, IRemoteBlobReader, IRemoteFolderBrowser
+public sealed class SftpRemoteTransport : IRemoteTransport, IRemoteBlobReader, IRemoteFolderBrowser, IRemoteFilePreviewReader
 {
     private readonly Func<ServerProfile,CancellationToken,ValueTask<ISftpClientAdapter>> _clientFactory;
     private readonly IHostKeyVerifier _hostKeyVerifier;
@@ -78,6 +80,12 @@ public sealed class SftpRemoteTransport : IRemoteTransport, IRemoteBlobReader, I
     {
         await using var client = await ConnectVerifiedAsync(profile, cancellationToken).ConfigureAwait(false);
         await client.DeleteAsync(remotePath, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<RemoteFilePreview> ReadFilePreviewAsync(ServerProfile profile,string path,CancellationToken ct)
+    {
+        await using var client=await ConnectVerifiedAsync(profile,ct).ConfigureAwait(false);
+        return await client.ReadFilePreviewAsync(path,ct).ConfigureAwait(false);
     }
 
     public async Task<RemoteBlobRead> ReadBlobAsync(ServerProfile profile,string path,long expectedSize,CancellationToken ct)

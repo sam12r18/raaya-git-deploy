@@ -30,6 +30,8 @@ public interface IFtpClientAdapter : IAsyncDisposable
     Task UploadAsync(string localPath, string remotePath, CancellationToken cancellationToken);
     Task UploadWithProgressAsync(string localPath, string remotePath, IProgress<TransferByteProgress> progress, CancellationToken cancellationToken) =>
         UploadAsync(localPath, remotePath, cancellationToken);
+    Task<RemoteFilePreview> ReadFilePreviewAsync(string remotePath,CancellationToken ct) =>
+        Task.FromResult(new RemoteFilePreview(RemoteFilePreviewKind.Unsupported));
     Task<RemoteBlobRead> ReadBlobAsync(string remotePath,long expectedSize,CancellationToken ct) =>
         Task.FromResult(new RemoteBlobRead(RemoteBlobReadKind.Unknown,null));
     Task DeleteAsync(string remotePath, CancellationToken cancellationToken);
@@ -38,7 +40,7 @@ public interface IFtpClientAdapter : IAsyncDisposable
 /// <summary>
 /// FTP/FTPS transport kept entirely at the Desktop/agent infrastructure boundary.
 /// </summary>
-public sealed class FtpRemoteTransport : IRemoteTransport, IRemoteBlobReader, IRemoteFolderBrowser
+public sealed class FtpRemoteTransport : IRemoteTransport, IRemoteBlobReader, IRemoteFolderBrowser, IRemoteFilePreviewReader
 {
     private readonly Func<ServerProfile, IFtpClientAdapter> _clientFactory;
     private readonly IFtpCredentialResolver _credentialResolver;
@@ -129,6 +131,12 @@ public sealed class FtpRemoteTransport : IRemoteTransport, IRemoteBlobReader, IR
     {
         await using var client = await ConnectForSavedProfileAsync(profile, cancellationToken).ConfigureAwait(false);
         await client.UploadWithProgressAsync(localPath, remotePath, progress, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<RemoteFilePreview> ReadFilePreviewAsync(ServerProfile profile,string path,CancellationToken ct)
+    {
+        await using var client=await ConnectForSavedProfileAsync(profile,ct).ConfigureAwait(false);
+        return await client.ReadFilePreviewAsync(path,ct).ConfigureAwait(false);
     }
 
     public async Task<RemoteBlobRead> ReadBlobAsync(ServerProfile profile,string path,long expectedSize,CancellationToken ct)

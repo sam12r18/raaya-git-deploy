@@ -17,7 +17,8 @@ files=named("ProjectFilesList")
 assert any(e.get("Click")=="ProjectFilesOpenEditor_Click" for e in files.iter())
 assert any(e.get("Width")=="{Binding Indent}" for e in files.iter())
 assert any(e.get("Glyph")=="{Binding IconGlyph}" for e in files.iter())
-assert any(e.get("Text")=="{Binding TypeBadge}" for e in files.iter())
+assert any(e.get("Text")=="{Binding FormatIconLabel}" for e in files.iter())
+assert any(e.get("Text")=="{Binding ModifiedLabel}" for e in files.iter())
 assert any(e.get("Click")=="ProjectFilesCheckbox_Click" for e in files.iter())
 assert files.get("SelectionMode")=="Extended"
 print("PASS: independent compact card actions and compact local file tree preserve selection controls")
@@ -67,3 +68,7 @@ runpy.run_path(str(root/"scripts/verify-offline-code-editor.py"))
 
 runpy.run_path(str(root/"scripts/verify-saved-command-scope.py"))
 runpy.run_path(str(root/"scripts/verify-android-project-targets.py"))
+
+runpy.run_path(str(root/"scripts/verify-continuous-commit-graph.py"))
+
+runpy.run_path(str(root/"scripts/verify-advanced-code-editor.py"))

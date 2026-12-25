@@ -5,6 +5,26 @@ namespace RaayaGitDeploy.Presentation.Tests.Workspace;
 public sealed class ProjectFileBrowserTests
 {
     [Fact]
+    public void File_rows_include_local_modified_time_and_format_icon()
+    {
+        var root=Path.Combine(Path.GetTempPath(),Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var path=Path.Combine(root,"index.html");
+            File.WriteAllText(path,"<html></html>");
+            var date=new DateTime(2026,1,2,14,30,0,DateTimeKind.Local);
+            File.SetLastWriteTime(path,date);
+            var browser=new ProjectFileBrowser(root);
+            var row=Assert.Single(browser.Rows);
+            Assert.Equal("HTML",row.FormatIconLabel);
+            Assert.Equal(File.GetLastWriteTime(path),row.LastModifiedLocal);
+            Assert.Equal("2026-01-02 14:30",row.ModifiedLabel);
+        }
+        finally{Directory.Delete(root,true);}
+    }
+
+    [Fact]
     public void EnumeratesOnlyExpandedFoldersIncludingHiddenAndGeneratedFilesAndPreservesSelection()
     {
         var root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));

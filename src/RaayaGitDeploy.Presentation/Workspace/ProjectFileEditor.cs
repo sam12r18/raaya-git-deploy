@@ -7,7 +7,7 @@ public sealed record ProjectCodeEditor(string Name, string ExecutablePath);
 /// <summary>Open a validated local file as an argument to a known code editor, never through a shell or its file association.</summary>
 public static class ProjectFileEditor
 {
-    public static ProjectCodeEditor? FindInstalled()
+    public static ProjectCodeEditor? FindInstalled(bool visualStudioCodeOnly=false)
     {
         var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         var programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
@@ -26,7 +26,7 @@ public static class ProjectFileEditor
         Add("Visual Studio Code Insiders", local, "Programs", "Microsoft VS Code Insiders", "Code - Insiders.exe");
         Add("Notepad++", programFiles, "Notepad++", "notepad++.exe");
         Add("Notepad++", programFilesX86, "Notepad++", "notepad++.exe");
-        return candidates.FirstOrDefault(e => File.Exists(e.ExecutablePath));
+        return candidates.FirstOrDefault(e => (!visualStudioCodeOnly || e.Name.StartsWith("Visual Studio Code",StringComparison.Ordinal)) && File.Exists(e.ExecutablePath));
     }
 
     public static ProcessStartInfo Prepare(string root, ProjectFileRow row, ProjectCodeEditor editor)

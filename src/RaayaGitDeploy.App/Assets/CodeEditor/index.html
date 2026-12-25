@@ -3,5 +3,52 @@
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <title>Raaya Code Editor</title><link rel="stylesheet" href="editor.css"></head>
-<body><main id="editor" aria-label="Code editor"></main><script src="ace/ace.js"></script><script src="editor.js"></script></body>
+<body data-theme="light">
+<div id="workbench" aria-label="Code editor workbench">
+  <header id="toolbar" aria-label="Editor tools">
+    <div class="tool-group" aria-label="Editing">
+      <button id="save" class="primary" title="Save local file (Ctrl+S)" disabled>Save</button>
+      <button id="undo" title="Undo (Ctrl+Z)" disabled>Undo</button>
+      <button id="redo" title="Redo (Ctrl+Y)" disabled>Redo</button>
+    </div>
+    <div class="tool-group" aria-label="Find and navigate">
+      <button id="find" title="Find (Ctrl+F)">Find</button>
+      <button id="replace" title="Find and replace (Ctrl+H)" disabled>Replace</button>
+      <button id="gotoLine" title="Go to line (Ctrl+G)">Go to line</button>
+      <button id="outline" aria-pressed="false" title="Show quick outline">Outline</button>
+    </div>
+    <div class="tool-group" aria-label="Code view">
+      <button id="fold" title="Fold all code sections">Fold all</button>
+      <button id="unfold" title="Unfold all code sections">Unfold</button>
+      <button id="wrap" aria-pressed="false">Wrap</button>
+      <button id="whitespace" aria-pressed="false" title="Show invisible characters">Spaces</button>
+      <label class="select-label" for="tabSize">Tab <select id="tabSize" aria-label="Tab width"><option>2</option><option selected>4</option><option>8</option></select></label>
+    </div>
+    <div class="tool-group zoom-tools" aria-label="Appearance">
+      <button id="zoomOut" aria-label="Decrease editor zoom" title="Decrease font size">−</button>
+      <button id="zoomReset" aria-label="Reset editor zoom" title="Reset font size"><span id="zoomLabel">14px</span></button>
+      <button id="zoomIn" aria-label="Increase editor zoom" title="Increase font size">+</button>
+      <button id="theme" title="Switch light or dark theme">Dark</button>
+    </div>
+  </header>
+  <div id="gotoPanel" hidden>
+    <label for="gotoInput">Go to line</label><input id="gotoInput" type="number" min="1" inputmode="numeric">
+    <button id="gotoApply" class="primary">Go</button><button id="gotoCancel">Cancel</button>
+  </div>
+  <div id="workspace">
+    <aside id="outlinePanel" hidden aria-label="Quick outline">
+      <div class="outline-header"><strong>Quick outline</strong><button id="outlineClose" aria-label="Close outline">×</button></div>
+      <input id="outlineFilter" type="search" placeholder="Filter declarations" aria-label="Filter declarations">
+      <p class="outline-hint">Local declaration scan · not a language server</p>
+      <div id="outlineItems"></div>
+    </aside>
+    <main id="editor" aria-label="Source code"></main>
+  </div>
+  <footer id="statusbar" aria-label="Editor status">
+    <span id="documentState" class="badge" role="status">Loading</span><span id="fileName" title="">No file</span>
+    <span id="language">Plain text</span><span id="position">Ln 1, Col 1</span><span id="selection">0 selected</span><span id="lineCount">1 line</span><span id="size">0 B</span><span class="completion-hint">Ctrl+Space: completion</span>
+  </footer>
+</div>
+<script src="ace/ace.js"></script><script src="ace/ext-searchbox.js"></script><script src="ace/ext-language_tools.js"></script><script src="editor.js"></script>
+</body>
 </html>

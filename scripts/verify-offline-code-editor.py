@@ -19,7 +19,8 @@ history=(r/'src/RaayaGitDeploy.App/Views/RepositoryWorkspacePage.HistorySelectio
 assert 'new CodeEditorWindow' in history and 'ls-files","--stage","-z"' in history
 window=(r/'src/RaayaGitDeploy.App/Views/CodeEditorWindow.cs').read_text()
 assert 'JsonSerializer.Serialize(text)' in window and 'LoadTextAsync(doc.Text,false)' in window and 'WindowClosing' in window
-assert 'IsWebMessageEnabled=false' in window and 'NavigationStarting' in window
+assert 'IsWebMessageEnabled=true' in window and 'NavigationStarting' in window
+assert 'args.Source,EditorUrl' in window and 'message=="save"' in window and 'AreHostObjectsAllowed=false' in window
 source=(r/'src/RaayaGitDeploy.Presentation/Workspace/LocalCodeDocument.cs').read_text()
 assert 'ValidateFile' in source and 'SequenceEqual(_baseline)' in source and 'File.Replace' in source
 assert 'Assets\\CodeEditor\\**\\*' in (r/'src/RaayaGitDeploy.App/RaayaGitDeploy.App.csproj').read_text()

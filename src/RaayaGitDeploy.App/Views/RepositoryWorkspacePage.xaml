@@ -599,7 +599,7 @@
   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
   <StackPanel Spacing="6">
     <TextBlock Text="Project files" Style="{ThemeResource TitleTextBlockStyle}"/>
-    <TextBlock Text="Browse local and generated files. Expand folders, select files with checkboxes or Ctrl/Shift, and double-click a file to open it in a code editor. Selections in collapsed folders are preserved." TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+    <TextBlock Text="Browse local and generated files. Expand folders, select files with checkboxes or Ctrl/Shift, and double-click a file to open the built-in editor or use the right-click menu for VS Code and host comparison. Selections in collapsed folders are preserved." TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
     <StackPanel Orientation="Horizontal" Spacing="8">
       <Button x:Name="ProjectFilesUploadButton" Content="Upload selected…" IsEnabled="False" Click="ProjectFilesUpload_Click" Style="{StaticResource AccentButtonStyle}"/>
       <Button x:Name="ProjectFilesAddButton" Content="Add selected to Deploy" IsEnabled="False" Click="ProjectFilesAdd_Click"/>
@@ -616,19 +616,22 @@
       </Style></ListView.ItemContainerStyle>
       <ListView.ItemTemplate><DataTemplate>
         <Grid Padding="5,1" ColumnSpacing="4" MinHeight="32">
-          <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="23"/><ColumnDefinition Width="22"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="29"/></Grid.ColumnDefinitions>
+          <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="23"/><ColumnDefinition Width="22"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="29"/></Grid.ColumnDefinitions>
           <Border Width="{Binding Indent}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="0,0,1,0" Opacity="{Binding IndentOpacity}"/>
           <Button Grid.Column="1" Width="23" Height="25" MinWidth="0" MinHeight="0" Padding="0" Background="Transparent" BorderThickness="0"
             Content="{Binding ExpandGlyph}" IsEnabled="{Binding IsFolder}" Opacity="{Binding ExpandOpacity}" Click="ProjectFilesExpand_Click" ToolTipService.ToolTip="Expand or collapse folder"/>
           <CheckBox Grid.Column="2" MinWidth="0" Padding="0" VerticalAlignment="Center" IsChecked="{Binding IsChecked, Mode=OneWay}" IsThreeState="{Binding IsFolder}" Click="ProjectFilesCheckbox_Click" AutomationProperties.Name="{Binding RelativePath}"/>
-          <FontIcon Grid.Column="3" Glyph="{Binding IconGlyph}" FontSize="15" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center"/>
+          <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+            <FontIcon Glyph="{Binding IconGlyph}" FontSize="17" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+            <Border CornerRadius="4" Padding="4,2" Loaded="ProjectFilesFormatBadge_Loaded" DataContextChanged="ProjectFilesFormatBadge_DataContextChanged" ActualThemeChanged="ProjectFilesFormatBadge_ThemeChanged"><TextBlock Text="{Binding FormatIconLabel}" FontSize="10" FontWeight="SemiBold"/></Border>
+          </StackPanel>
           <TextBlock Grid.Column="4" VerticalAlignment="Center" Text="{Binding Name}" FontSize="13" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding RelativePath}"/>
           <StackPanel Grid.Column="5" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-            <TextBlock Text="{Binding TypeBadge}" FontSize="11" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+            
             <TextBlock Text="{Binding SensitiveLabel}" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
           </StackPanel>
-          <Button Grid.Column="6" Width="28" Height="26" Padding="0" MinWidth="0" MinHeight="0" Background="Transparent" BorderThickness="0"
-            IsEnabled="{Binding IsFile}" Opacity="{Binding EditorOpacity}" Click="ProjectFilesOpenEditor_Click" AutomationProperties.Name="Open full file in code editor" ToolTipService.ToolTip="Open full file in code editor"><FontIcon Glyph="&#xE8A7;" FontSize="14"/></Button>
+          <TextBlock Grid.Column="6" Text="{Binding ModifiedLabel}" FontSize="11" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" ToolTipService.ToolTip="Last modified (local time)"/><Button Grid.Column="7" Width="28" Height="26" Padding="0" MinWidth="0" MinHeight="0" Background="Transparent" BorderThickness="0"
+            IsEnabled="{Binding IsFile}" Opacity="{Binding EditorOpacity}" Click="ProjectFilesOpenEditor_Click" AutomationProperties.Name="Open in built-in editor" ToolTipService.ToolTip="Open in built-in editor"><FontIcon Glyph="&#xE8A7;" FontSize="14"/></Button>
         </Grid>
       </DataTemplate></ListView.ItemTemplate>
     </ListView>
@@ -778,11 +781,11 @@
             </ResourceDictionary.ThemeDictionaries>
           </ResourceDictionary>
         </ListView.Resources>
-        <ListView.ItemContainerStyle><Style TargetType="ListViewItem"><Setter Property="HorizontalContentAlignment" Value="Stretch"/><Setter Property="MinHeight" Value="30"/><Setter Property="Padding" Value="0"/></Style></ListView.ItemContainerStyle>
+        <ListView.ItemContainerStyle><Style TargetType="ListViewItem"><Setter Property="HorizontalContentAlignment" Value="Stretch"/><Setter Property="VerticalContentAlignment" Value="Stretch"/><Setter Property="MinHeight" Value="30"/><Setter Property="Margin" Value="0"/><Setter Property="Padding" Value="0"/></Style></ListView.ItemContainerStyle>
         <ListView.ItemTemplate><DataTemplate>
-          <Grid Padding="6,2" ColumnSpacing="8">
+          <Grid Padding="6,0" ColumnSpacing="8" MinHeight="30">
             <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="100"/><ColumnDefinition Width="112"/><ColumnDefinition Width="70"/></Grid.ColumnDefinitions>
-            <Canvas Width="{Binding Graph.Width}" IsHitTestVisible="False"
+            <Canvas Width="{Binding Graph.Width}" VerticalAlignment="Stretch" Margin="0" IsHitTestVisible="False"
                     Loaded="CommitGraph_Loaded" SizeChanged="CommitGraph_SizeChanged" DataContextChanged="CommitGraph_DataContextChanged"
                     ActualThemeChanged="CommitGraph_ActualThemeChanged"/>
             <Grid Grid.Column="1" ColumnSpacing="6" VerticalAlignment="Center">

@@ -1,4 +1,7 @@
 using System.Diagnostics;
+using Microsoft.Extensions.DependencyInjection;
+using RaayaGitDeploy.Core.Deployment;
+using RaayaGitDeploy.Infrastructure.GitCli;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
@@ -185,7 +188,7 @@ public sealed partial class RepositoryWorkspacePage
     }
 
     private bool _openingProjectFileEditor;
-    private async Task OpenProjectFileInEditorAsync(ProjectFileRow row)
+    private async Task OpenProjectFileInVSCodeAsync(ProjectFileRow row)
     {
         if (_openingProjectFileEditor || HistorySelectionBusy || _projectBrowser is not { } browser || row.IsFolder) return;
         _openingProjectFileEditor = true;
@@ -194,8 +197,8 @@ public sealed partial class RepositoryWorkspacePage
             var root = RequiredRepository();
             if (!string.Equals(browser.Root, System.IO.Path.GetFullPath(root), StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("The selected repository changed.");
-            var editor = ProjectFileEditor.FindInstalled()
-                ?? throw new InvalidOperationException("Install Visual Studio Code, Cursor or Notepad++ to open local source files.");
+            var editor = ProjectFileEditor.FindInstalled(visualStudioCodeOnly:true)
+                ?? throw new InvalidOperationException("Install Visual Studio Code to open this file externally.");
             if (row.IsSensitive || ProjectFileBrowser.IsSensitivePath(row.RelativePath))
             {
                 var confirm = new ContentDialog { XamlRoot = XamlRoot, Title = "Open sensitive file?",
@@ -210,6 +213,121 @@ public sealed partial class RepositoryWorkspacePage
         }
         catch (Exception error) { ShowError(error.Message); }
         finally { _openingProjectFileEditor = false; }
+    }
+
+    private async Task OpenProjectFileInEditorAsync(ProjectFileRow row)
+    {
+        if(_openingProjectFileEditor||HistorySelectionBusy||_projectBrowser is not { } browser||row.IsFolder)return;
+        _openingProjectFileEditor=true;
+        try
+        {
+            var root=RequiredRepository();
+            var context=ViewModel.GetHistoryContext();
+            if(!string.Equals(browser.Root,Path.GetFullPath(root),StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("The selected repository changed.");
+            if(row.IsSensitive||ProjectFileBrowser.IsSensitivePath(row.RelativePath))
+            {
+                var confirm=new ContentDialog{XamlRoot=XamlRoot,Title="Open sensitive file?",
+                    Content="This file may contain private data or credentials. Open it in the offline built-in editor only if intended.",
+                    PrimaryButtonText="Open locally",CloseButtonText="Cancel",DefaultButton=ContentDialogButton.Close};
+                if(await confirm.ShowAsync()!=ContentDialogResult.Primary)return;
+            }
+            var runner=((App)Application.Current).Services.GetRequiredService<IGitProcessRunner>();
+            async Task VerifyWorkingCopy()
+            {
+                if(!ReferenceEquals(browser,_projectBrowser)||ViewModel.GetHistoryContext()!=context)
+                    throw new InvalidOperationException("The selected project or branch changed. Reopen the file.");
+                _=ProjectFileBrowser.ValidateFile(root,row.RelativePath);
+                var head=await runner.RunAsync(root,["rev-parse","HEAD"],CancellationToken.None);
+                var branch=await runner.RunAsync(root,["branch","--show-current"],CancellationToken.None);
+                if(head.ExitCode!=0||branch.ExitCode!=0||head.StandardOutput.Trim()!=context.HeadSha||branch.StandardOutput.Trim()!=context.BranchName)
+                    throw new InvalidOperationException("The checked-out branch or HEAD changed. Reopen the file.");
+                if(!ReferenceEquals(browser,_projectBrowser)||ViewModel.GetHistoryContext()!=context)
+                    throw new InvalidOperationException("The selected project changed.");
+            }
+            await VerifyWorkingCopy();
+            var editor=new CodeEditorWindow(row.RelativePath,string.Empty,"LOCAL WORKING COPY • "+root+"\n"+row.RelativePath,root,VerifyWorkingCopy,localSnapshot:true);
+            await editor.ShowAsync();
+            if(editor.WasSaved&&ReferenceEquals(browser,_projectBrowser))
+            { browser.RefreshFileMetadata(row.RelativePath);RefreshProjectFilesSurface(); }
+        }
+        catch(Exception ex){ShowError(ex.Message);}
+        finally{_openingProjectFileEditor=false;}
+    }
+
+    private void ProjectFilesFormatBadge_Loaded(object sender,RoutedEventArgs e)
+    {
+        if(sender is Border badge)ApplyProjectFileFormatBadge(badge);
+    }
+
+    private void ProjectFilesFormatBadge_DataContextChanged(FrameworkElement sender,DataContextChangedEventArgs e)
+    {
+        if(sender is Border badge)ApplyProjectFileFormatBadge(badge);
+    }
+
+    private void ProjectFilesFormatBadge_ThemeChanged(FrameworkElement sender,object args)
+    {if(sender is Border badge)ApplyProjectFileFormatBadge(badge);}
+
+    private static void ApplyProjectFileFormatBadge(Border badge)
+    {
+        if(badge.DataContext is not ProjectFileRow row||badge.Child is not TextBlock text)return;
+        badge.Visibility=row.IsFolder?Visibility.Collapsed:Visibility.Visible;
+        var dark=badge.ActualTheme==ElementTheme.Dark;
+        var color=row.TypeBadge switch
+        {
+            "HTML" or "JSX" => dark?"#FFB688":"#9A410B",
+            "JS" => dark?"#FFE38C":"#765600",
+            "TS" or "CSS" or "CS" or "C#" => dark?"#92CCFF":"#185B97",
+            "PHP" or "KT" => dark?"#D6B6FF":"#6A3899",
+            "VUE" or "JSON" => dark?"#8FE0B2":"#1E7145",
+            "JAVA" or "PY" or "SQL" => dark?"#FFC3A8":"#98471C",
+            _ => dark?"#BFCEDC":"#506478"
+        };
+        var hex=color.TrimStart('#');
+        var ink=Windows.UI.Color.FromArgb(255,Convert.ToByte(hex[..2],16),Convert.ToByte(hex[2..4],16),Convert.ToByte(hex[4..],16));
+        text.Foreground=new SolidColorBrush(ink);
+        badge.Background=new SolidColorBrush(Windows.UI.Color.FromArgb(30,ink.R,ink.G,ink.B));
+    }
+
+    private async Task VerifyComparisonConnectionAsync(ServerProfile effective,CancellationToken ct)
+    {
+        var store=((App)Application.Current).Services.GetRequiredService<IServerProfileStore>();
+        var saved=(await store.LoadAsync(ct)).SingleOrDefault(profile=>profile.Id==effective.Id);
+        if(saved is null||saved.UsesProjectDestination||saved.AuthenticationMode!=effective.AuthenticationMode||
+            saved.KeyReference!=effective.KeyReference||
+            !ServerProfilePolicy.HasSameConnection(saved,effective.Host,effective.Port,effective.Username,effective.Transport)||
+            !string.Equals(saved.SshHostKeySha256,effective.SshHostKeySha256,StringComparison.Ordinal)||
+            (!string.Equals(saved.FtpsCertificateSha256,effective.FtpsCertificateSha256,StringComparison.OrdinalIgnoreCase)&&
+                !(effective.FtpsCertificateSha256 is null&&saved.FtpsCertificateAutoPinned&&saved.FtpsCertificateSha256 is not null)))
+            throw new InvalidOperationException("The saved connection changed. Reopen Project settings and compare again.");
+    }
+
+    private async Task CompareProjectFileWithHostAsync(ProjectFileBrowser browser,ProjectFileRow row,ServerProfile target)
+    {
+        if(!ReferenceEquals(browser,_projectBrowser)||HistorySelectionBusy||!TryBeginGitMutation("Reading actual host file for comparison…"))return;
+        try
+        {
+            var root=RequiredRepository();
+            if(!string.Equals(browser.Root,Path.GetFullPath(root),StringComparison.OrdinalIgnoreCase)||!ReferenceEquals(QuickTarget(),target))
+                throw new InvalidOperationException("The project destination changed. Open the comparison again.");
+            using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            var transport=((App)Application.Current).Services.GetRequiredService<IRemoteTransport>();
+            if(transport is not IRemoteFolderBrowser folders||transport is not IRemoteFilePreviewReader reader)
+                throw new InvalidOperationException("The selected connection does not support verified file comparison.");
+            await VerifyComparisonConnectionAsync(target,timeout.Token);
+            var exclusions=_currentProject?.ExclusionRules()??[];
+            var result=await ProjectHostFileComparison.CompareAsync(root,row.RelativePath,target,exclusions,folders,reader,timeout.Token);
+            await VerifyComparisonConnectionAsync(target,timeout.Token);
+            if(!ReferenceEquals(browser,_projectBrowser)||!string.Equals(root,ViewModel.RepositoryPath,StringComparison.OrdinalIgnoreCase)||
+                !ReferenceEquals(QuickTarget(),target))throw new InvalidOperationException("The project or destination changed. Compare again.");
+            var metadata=$"LOCAL: {row.RelativePath}\nHOST: {target.DisplayName} • {target.Host}:{target.Port}\nREMOTE: {result.RemotePath}";
+            await ShowHistoryInspectionDialogAsync("Compare local file with host",metadata,
+                string.IsNullOrEmpty(result.Diff)?result.Detail:result.Diff,result.Detail+" No files were written.");
+        }
+        catch(OperationCanceledException){ShowError("Host file comparison timed out. No files were changed.");}
+        catch(UnauthorizedAccessException){ShowError("Permission denied while reading the local or host file. No files were changed.");}
+        catch(Exception){ShowError("Comparison could not be completed. Check project mapping, file permissions and the saved connection. No files were changed.");}
+        finally{EndGitMutation();}
     }
 
     private void ProjectFiles_RightTapped(object sender, RightTappedRoutedEventArgs args)
@@ -231,9 +349,17 @@ public sealed partial class RepositoryWorkspacePage
         var upload = new MenuFlyoutItem { Text = "Upload selected…" };
         upload.Click += (source, eventArgs) => { if (SelectForTransfer()) ProjectFilesUpload_Click(source, eventArgs); };
         var menu = new MenuFlyout();
-        var open = new MenuFlyoutItem { Text = "Open full file in code editor" };
-        open.Click += async (_, _) => await OpenProjectFileInEditorAsync(row);
+        var open = new MenuFlyoutItem { Text = "Open in built-in editor" };
+        open.Click += async (_, _) => { if(ReferenceEquals(browser,_projectBrowser))await OpenProjectFileInEditorAsync(row); };
         menu.Items.Add(open);
+        var vscode=new MenuFlyoutItem{Text="Open in VS Code"};
+        vscode.Click+=async (_,_)=>{if(ReferenceEquals(browser,_projectBrowser))await OpenProjectFileInVSCodeAsync(row);};
+        menu.Items.Add(vscode);
+        var target=QuickTarget();
+        var compare=new MenuFlyoutItem{Text=target is null?"Compare with host (configure destination)":"Compare with host • "+target.DisplayName,
+            IsEnabled=target is not null&&!row.IsSensitive&&!ProjectFileBrowser.IsSensitivePath(row.RelativePath)};
+        compare.Click+=async (_,_)=>{if(target is not null)await CompareProjectFileWithHostAsync(browser,row,target);};
+        menu.Items.Add(compare);
         menu.Items.Add(upload);
         var add = new MenuFlyoutItem { Text = "Add selected to Deploy" };
         add.Click += (source, eventArgs) => { if (SelectForTransfer()) ProjectFilesAdd_Click(source, eventArgs); };

@@ -75,6 +75,25 @@ public sealed class SshNetSftpClientAdapter : ISftpClientAdapter
     public Task DeleteAsync(string remotePath, CancellationToken cancellationToken) =>
         Task.Run(() => _client.DeleteFile(remotePath), cancellationToken);
 
+    public async Task<RemoteFilePreview> ReadFilePreviewAsync(string path,CancellationToken ct)
+    {
+        try
+        {
+            var parent=path[..Math.Max(1,path.LastIndexOf('/'))];
+            var name=path[(path.LastIndexOf('/')+1)..];
+            var entries=await Task.Run(()=>_client.ListDirectory(parent).Where(item=>item.Name==name).Take(2).ToArray(),ct).ConfigureAwait(false);
+            if(entries.Length==0)return new(RemoteFilePreviewKind.Missing);
+            if(entries.Length!=1||!entries[0].IsRegularFile||entries[0].IsSymbolicLink)return new(RemoteFilePreviewKind.Unsupported);
+            var attrs=await _client.GetAttributesAsync(path,ct).ConfigureAwait(false);
+            if(!attrs.IsRegularFile||attrs.IsSymbolicLink)return new(RemoteFilePreviewKind.Unsupported);
+            if(attrs.Size>BoundedFilePreview.Limit)return new(RemoteFilePreviewKind.TooLarge);
+            await using var stream=await _client.OpenAsync(path,FileMode.Open,FileAccess.Read,ct).ConfigureAwait(false);
+            return await BoundedFilePreview.ReadAsync(stream,ct).ConfigureAwait(false);
+        }
+        catch(SftpPathNotFoundException){return new(RemoteFilePreviewKind.Missing);}
+        catch(SftpPermissionDeniedException){return new(RemoteFilePreviewKind.AccessDenied);}
+    }
+
     public async Task<RemoteBlobRead> ReadBlobAsync(string path,long expectedSize,CancellationToken ct)
     {
         if(expectedSize<0||expectedSize>BoundedRemoteBlob.MaxBytes)return new(RemoteBlobReadKind.Unknown,null);
