@@ -1,4 +1,5 @@
 using RaayaGitDeploy.Core.Terminal;
+using RaayaGitDeploy.Presentation.Terminal;
 
 namespace RaayaGitDeploy.Presentation.Commands;
 
@@ -15,6 +16,10 @@ public sealed class TerminalCommandExecutionService : ICommandExecutionService
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(commandText);
         ArgumentException.ThrowIfNullOrWhiteSpace(workingDirectory);
+        // This legacy one-shot executor is not the selected-terminal Run path.
+        // A multiline script must never be fed to its stdin ahead of the exit line.
+        if (!TerminalViewModel.IsSafeShortcutLine(commandText))
+            throw new InvalidOperationException("Run multiline scripts in the live selected PowerShell tab instead.");
 
         await using var session = _sessionFactory.Create();
         var exited = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);

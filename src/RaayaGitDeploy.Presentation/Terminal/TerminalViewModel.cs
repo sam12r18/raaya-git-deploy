@@ -8,6 +8,10 @@ public sealed class TerminalViewModel : IAsyncDisposable
     private readonly ITerminalSessionFactory _sessionFactory;
     private readonly object _outputGate = new();
     public const int MaxScrollbackCharacters = 250_000;
+    public const int MaxSavedCommandSourceCharacters = 8192;
+    public const int MaxSavedCommandTransportCharacters = 16384;
+    public const string InvalidSavedCommandMessage = "Use a PowerShell command or script without unsupported control characters (up to 8,192 source characters and 16,384 encoded line characters).";
+    private static readonly UTF8Encoding StrictUtf8 = new(false, true);
     private readonly TerminalTranscript _transcript = new(MaxScrollbackCharacters);
     private bool _outputChanged;
     // The full VT stream feeds the renderer; the old plain transcript stays useful for diagnostics.
@@ -138,7 +142,7 @@ public sealed class TerminalViewModel : IAsyncDisposable
 
     public async Task<bool> TrySendSavedCommandAsync(string command, string? expectedDirectory, CancellationToken cancellationToken, long? verifiedRevision = null)
     {
-        if (!IsSafeShortcutLine(command)) return false;
+        if (!TryPrepareSavedCommand(command, out var terminalLine)) return false;
         ITerminalSession session;
         lock (_outputGate)
         {
@@ -151,13 +155,49 @@ public sealed class TerminalViewModel : IAsyncDisposable
             _shortcutPromptReady = false;
             _promptDiagnostic = "Waiting for new prompt after command.";
         }
-        await session.WriteAsync(command + "\r", cancellationToken).ConfigureAwait(false);
+        // One complete PowerShell expression, one PTY write, one Enter.
+        // Never paste multiline script source or append a second interactive input line.
+        await session.WriteAsync(terminalLine + "\r", cancellationToken).ConfigureAwait(false);
         return true;
     }
 
     public static bool IsSafeShortcutLine(string? command) =>
-        !string.IsNullOrWhiteSpace(command) && command.Length <= 8192 &&
+        !string.IsNullOrWhiteSpace(command) && command.Length <= MaxSavedCommandSourceCharacters &&
         !command.Any(char.IsControl) && !command.Contains('\u2028') && !command.Contains('\u2029');
+
+    public static bool TryPrepareSavedCommand(string? source, out string terminalLine)
+    {
+        terminalLine = string.Empty;
+        if (string.IsNullOrWhiteSpace(source) || source.Length > MaxSavedCommandSourceCharacters) return false;
+        try
+        {
+            // Validate Unicode even for the unchanged single-line transport.
+            _ = StrictUtf8.GetByteCount(source);
+            if (IsSafeShortcutLine(source))
+            {
+                terminalLine = source;
+                return true;
+            }
+
+            // Multiline source can contain ordinary indentation and line endings,
+            // but never other controls or alternate Unicode line separators.
+            if (!source.Contains('\r') && !source.Contains('\n')) return false;
+            if (source.Any(ch => (char.IsControl(ch) && ch is not ('\r' or '\n' or '\t')) ||
+                ch is '\u2028' or '\u2029')) return false;
+
+            // Base64 is transport encoding, not encryption. A fixed ASCII PowerShell
+            // expression reconstructs exact UTF-8 source and dot-sources the resulting
+            // ScriptBlock in the current shell scope. The script is parsed as a whole,
+            // not as a sequence of potentially interactive stdin responses.
+            var encoded = Convert.ToBase64String(StrictUtf8.GetBytes(source));
+            var line = ". ([scriptblock]::Create([System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('" +
+                encoded + "'))))";
+            if (line.Length > MaxSavedCommandTransportCharacters) return false;
+            terminalLine = line;
+            return true;
+        }
+        catch (EncoderFallbackException) { return false; }
+    }
 
     public static bool IsSameDirectory(string? first, string? second)
     {

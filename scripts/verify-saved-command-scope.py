@@ -37,4 +37,11 @@ assert 'revision == check.Revision' in input and 'request == check.Request' in i
 assert 'type = "prompt-check"' in input and 'InvalidateRenderedPrompt()' in input
 assert 'message.type === \'prompt-check\'' in renderer
 assert 'term.write(\'\',' in renderer
-print('PASS: saved command scope, visible-first prompt check, exact revision and relative directory guards')
+assert 'TryPrepareSavedCommand(command.CommandText, out _)' in terminal
+assert 'GetCommandEditorSource(), selected.CommandText' in terminal
+assert 'CommandText.Text.Trim()' not in ui and 'CommandText.Text.Trim()' not in terminal
+assert '_commandEditorOriginal=c; _commandEditorDisplay=CommandText.Text;' in ui
+assert 'PowerShell command or script' in named('CommandText').get('Header')
+terminal_model=(src/'RaayaGitDeploy.Presentation/Terminal/TerminalViewModel.cs').read_text()
+assert 'terminalLine + "\\r"' in terminal_model and 'FromBase64String' in terminal_model and 'ScriptBlock' in terminal_model
+print('PASS: saved command scope, current prompt safety, exact script source and one-line transport')

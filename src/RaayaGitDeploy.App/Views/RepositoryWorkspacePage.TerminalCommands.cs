@@ -41,7 +41,7 @@ public sealed partial class RepositoryWorkspacePage
         command.ResolveWorkingDirectory(tab.RepositoryPath);
 
     private static bool CommandMatchesTerminal(SavedCommand command, TerminalTab tab) =>
-        TerminalViewModel.IsSafeShortcutLine(command.CommandText) &&
+        TerminalViewModel.TryPrepareSavedCommand(command.CommandText, out _) &&
         tab.Terminal.CanRunSavedCommandIn(ExpectedCommandDirectory(command, tab));
 
     private void TerminalNewCommand_Click(object sender, RoutedEventArgs e)
@@ -170,7 +170,7 @@ public sealed partial class RepositoryWorkspacePage
         }
         if ((CommandGlobal.IsChecked == true) != (selected.ProjectRepositoryPath is null) ||
             !string.Equals(CommandName.Text.Trim(), selected.Name, StringComparison.Ordinal) ||
-            !string.Equals(CommandText.Text.Trim(), selected.CommandText, StringComparison.Ordinal) ||
+            !string.Equals(GetCommandEditorSource(), selected.CommandText, StringComparison.Ordinal) ||
             !string.Equals(CommandWorkingDirectory.Text.Trim(), selected.WorkingDirectoryOverride ?? string.Empty, StringComparison.Ordinal))
         {
             ShowError("Save your command changes before running.");
@@ -248,9 +248,14 @@ public sealed partial class RepositoryWorkspacePage
             ShowError("The saved command or project changed. Select the command again; nothing was sent.");
             return;
         }
+        if (!TerminalViewModel.TryPrepareSavedCommand(selected.CommandText, out _))
+        {
+            ShowError(TerminalViewModel.InvalidSavedCommandMessage);
+            return;
+        }
         if (!CommandMatchesTerminal(selected, tab))
         {
-            ShowError("Only single-line commands are supported; the current shell directory must match the command's required directory. Open the correct directory or edit the command.");
+            ShowError("The current shell directory must match the command's required directory. Open the correct directory or edit the command.");
             return;
         }
         // Never queue a shortcut behind pending keyboard input or a session operation.

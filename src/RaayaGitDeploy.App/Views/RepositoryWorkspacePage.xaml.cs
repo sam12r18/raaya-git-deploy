@@ -869,11 +869,22 @@ public sealed partial class RepositoryWorkspacePage : Page
             ? "Current project: " + root
             : "No project open. Open a project or explicitly choose Global.";
     }
+    private SavedCommand? _commandEditorOriginal;
+    private string? _commandEditorDisplay;
+    // WinUI may normalize newline sequences when assigning TextBox.Text. Preserve
+    // the exact stored original when the displayed text has not been edited.
+    private string GetCommandEditorSource() =>
+        _commands.SelectedCommand is { } selected && selected == _commandEditorOriginal &&
+        string.Equals(CommandText.Text, _commandEditorDisplay, StringComparison.Ordinal)
+            ? selected.CommandText : CommandText.Text;
+
     private void CommandsList_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         _commands.SelectedCommand = CommandsList.SelectedItem as SavedCommand;
+        _commandEditorOriginal=null; _commandEditorDisplay=null;
         if (_commands.SelectedCommand is not { } c) return;
         CommandName.Text=c.Name; CommandText.Text=c.CommandText;
+        _commandEditorOriginal=c; _commandEditorDisplay=CommandText.Text;
         CommandWorkingDirectory.Text=c.WorkingDirectoryOverride ?? string.Empty;
         CommandGlobal.IsChecked = c.ProjectRepositoryPath is null;
     }
@@ -881,15 +892,18 @@ public sealed partial class RepositoryWorkspacePage : Page
     {
         try
         {
-            if(string.IsNullOrWhiteSpace(CommandName.Text)||string.IsNullOrWhiteSpace(CommandText.Text))
+            var script=GetCommandEditorSource();
+            if(string.IsNullOrWhiteSpace(CommandName.Text)||string.IsNullOrWhiteSpace(script))
                 throw new InvalidOperationException("Command name and command text are required.");
+            if (!TerminalViewModel.TryPrepareSavedCommand(script, out _))
+                throw new InvalidOperationException(TerminalViewModel.InvalidSavedCommandMessage);
             string? scope = CommandGlobal.IsChecked == true ? null : (ViewModel.RepositoryPath
                 ?? throw new InvalidOperationException("Open a project or explicitly select Global command."));
             // The form is bound to the current project; an old form must never save into the next project.
             if(!string.Equals(_commands.RepositoryPath,ViewModel.RepositoryPath,StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("Project changed. Reopen Saved commands.");
             var id=_commands.SelectedCommand?.Id ?? Guid.NewGuid().ToString("N");
-            await _commands.SaveAsync(new SavedCommand(id,CommandName.Text.Trim(),CommandText.Text.Trim(),
+            await _commands.SaveAsync(new SavedCommand(id,CommandName.Text.Trim(),script,
                 string.IsNullOrWhiteSpace(CommandWorkingDirectory.Text)?null:CommandWorkingDirectory.Text.Trim(),scope),CancellationToken.None);
             RefreshCommandsSurface();
             InvalidateTerminalShortcutList();
@@ -899,6 +913,7 @@ public sealed partial class RepositoryWorkspacePage : Page
     private void ClearCommandEditor()
     {
         _commands.SelectedCommand=null;
+        _commandEditorOriginal=null; _commandEditorDisplay=null;
         CommandsList.SelectedItem=null;
         CommandName.Text=CommandText.Text=CommandWorkingDirectory.Text=string.Empty;
         CommandGlobal.IsChecked = false;

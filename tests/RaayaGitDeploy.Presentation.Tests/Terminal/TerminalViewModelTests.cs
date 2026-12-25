@@ -249,7 +249,7 @@ public sealed class TerminalViewModelTests
         Assert.False(sut.CanRunSavedCommand);
         Render("\u001b[?1049l", Prompt(4, repo));
         Assert.True(sut.CanRunSavedCommand);
-        Assert.False(await sut.TrySendSavedCommandAsync("npm run build\r\nphp artisan", CancellationToken.None));
+        Assert.False(await sut.TrySendSavedCommandAsync("echo x\u001b[0m", CancellationToken.None));
         Assert.Equal("Get-Location\r", session.LastInput);
         Assert.True(await sut.TrySendSavedCommandAsync("npm run build", CancellationToken.None));
         Assert.Equal("npm run build\r", session.LastInput);
@@ -354,6 +354,134 @@ public sealed class TerminalViewModelTests
     }
 
     [Fact]
+    public async Task Multiline_saved_script_is_a_single_atomic_shell_input()
+    {
+        var repo = Path.Combine(Path.GetTempPath(), "multiline");
+        var session = new FakeTerminalSession { ShortcutPromptToken = "fixture" };
+        await using var terminal = new TerminalViewModel(new FakeTerminalSessionFactory(session));
+        terminal.SetRepository(repo);
+        await terminal.StartAsync(CancellationToken.None);
+        string Prompt(long serial) => $"PS {repo} [RD-fixture:{serial}]> ";
+        long Render(long serial)
+        {
+            session.EmitOutput(Prompt(serial));
+            Assert.True(terminal.TryTakeRendererOutput(out _, out _, out var revision));
+            Assert.True(terminal.ObserveRenderedPrompt(revision, Prompt(serial)));
+            return revision;
+        }
+
+        // Synthetic only: an interactive prompt followed by code must never receive
+        // the next source lines as stdin. Preserve quotes, here-string, Unicode,
+        // backtick continuation, comments, tabs, and exact mixed newline sequence.
+        const string script = "  # comment\r\n\t$answer = Read-Host 'fixture'\n$h = @'\r\nسلام 'quoted' \"text\" $literal\r\n'@\r\n$number = 1 + `\r\n 2\r\n# trailing comment\n";
+        var first = Render(1);
+        Assert.False(await terminal.TrySendSavedCommandAsync(script, repo + "-other", CancellationToken.None, first));
+        Assert.Null(session.LastInput);
+        Assert.True(await terminal.TrySendSavedCommandAsync(script, repo, CancellationToken.None, first));
+        Assert.Equal(1, session.WriteCount);
+        var input = Assert.IsType<string>(session.LastInput);
+        Assert.EndsWith("\r", input);
+        Assert.DoesNotContain('\r', input[..^1]);
+        Assert.DoesNotContain('\n', input);
+        Assert.DoesNotContain("Read-Host", input); // not raw pasted script lines
+        const string prefix = ". ([scriptblock]::Create([System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('";
+        const string suffix = "'))))";
+        Assert.StartsWith(prefix, input);
+        Assert.EndsWith(suffix + "\r", input);
+        var base64 = input[prefix.Length..^(suffix.Length + 1)];
+        Assert.Equal(script, System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(base64)));
+        Assert.False(await terminal.TrySendSavedCommandAsync(script, repo, CancellationToken.None, first));
+        Assert.Equal(input, session.LastInput);
+        Assert.Equal(1, session.WriteCount);
+        var second = Render(2);
+        Assert.False(await terminal.TrySendSavedCommandAsync(script, repo, CancellationToken.None, first));
+        await terminal.SendAsync("partial", CancellationToken.None);
+        Assert.False(await terminal.TrySendSavedCommandAsync(script, repo, CancellationToken.None, second));
+        Assert.Equal("partial", session.LastInput);
+    }
+
+    [Fact]
+    public void Saved_script_transport_is_bounded_and_rejects_unsupported_controls()
+    {
+        const string direct = "  Write-Output 'same'  ";
+        Assert.True(TerminalViewModel.TryPrepareSavedCommand(direct, out var unchanged));
+        Assert.Equal(direct, unchanged);
+        Assert.True(TerminalViewModel.TryPrepareSavedCommand("# comment\r\n\tGet-Location\r\n", out var encoded));
+        Assert.DoesNotContain('\r', encoded);
+        Assert.DoesNotContain('\n', encoded);
+        Assert.False(TerminalViewModel.TryPrepareSavedCommand("  \r\n\t ", out _));
+        Assert.False(TerminalViewModel.TryPrepareSavedCommand("echo x\u001b[0m\n", out _));
+        Assert.False(TerminalViewModel.TryPrepareSavedCommand("echo x\u0003\n", out _));
+        Assert.False(TerminalViewModel.TryPrepareSavedCommand("echo x\u0000\n", out _));
+        Assert.False(TerminalViewModel.TryPrepareSavedCommand("echo x\u2028\n", out _));
+        Assert.False(TerminalViewModel.TryPrepareSavedCommand("echo x\u2029\n", out _));
+        Assert.False(TerminalViewModel.TryPrepareSavedCommand("echo x\ud800\n", out _));
+        Assert.False(TerminalViewModel.TryPrepareSavedCommand(new string('x', TerminalViewModel.MaxSavedCommandSourceCharacters + 1), out _));
+        Assert.False(TerminalViewModel.TryPrepareSavedCommand(new string('ش', TerminalViewModel.MaxSavedCommandSourceCharacters - 1) + "\n", out _));
+    }
+
+    [Fact]
+    public async Task Legacy_separate_process_executor_rejects_multiline_before_starting_any_shell()
+    {
+        var session = new FakeTerminalSession();
+        var executor = new RaayaGitDeploy.Presentation.Commands.TerminalCommandExecutionService(new FakeTerminalSessionFactory(session));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            executor.ExecuteAsync("Read-Host 'fixture'\r\nWrite-Output 'later'", Path.GetTempPath(), CancellationToken.None));
+        Assert.Null(session.StartedWorkingDirectory);
+        Assert.Null(session.LastInput);
+    }
+
+    [Fact]
+    public async Task Encoded_command_runs_in_current_scope_in_real_windows_powershell()
+    {
+        if (!OperatingSystem.IsWindows()) { Assert.Skip("Real Windows PowerShell fixture requires Windows."); return; }
+        // Fixed synthetic source only. No project, files, passwords, user commands
+        // or host connections. A second expression sees script variables/functions.
+        const string script = "$rdValue = 'سلام ''quoted'' $literal'\r\n# comment\n" +
+            "$rdHere = @'\r\nfirst\r\nsecond\r\n'@\r\n" +
+            "$rdNumber = 1 + `\r\n 2\r\nfunction Get-RdFixtureValue { $rdValue }\n" +
+            "$rdAnswer = Read-Host 'fixture-only prompt'\r\n$rdAfter = $rdAnswer + ':after'\n";
+        Assert.True(TerminalViewModel.TryPrepareSavedCommand(script, out var line));
+        var expected = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes("سلام 'quoted' $literal"));
+        var verification = "$ErrorActionPreference='Stop'; " + line +
+            "; if ($rdNumber -ne 3 -or $rdHere -notmatch 'first\\s+second' -or $rdAfter -ne 'fixture-answer:after' -or " +
+            "[System.Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes((Get-RdFixtureValue))) -ne '" +
+            expected + "') { exit 19 }; [Console]::WriteLine('RGD_SCOPE_OK')";
+        var powershell = Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe");
+        var start = new System.Diagnostics.ProcessStartInfo(powershell)
+        {
+            UseShellExecute = false, CreateNoWindow = true,
+            RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true,
+            WorkingDirectory = Path.GetTempPath()
+        };
+        start.ArgumentList.Add("-NoLogo");
+        start.ArgumentList.Add("-NoProfile");
+        start.ArgumentList.Add("-Command");
+        start.ArgumentList.Add(verification);
+        using var process = System.Diagnostics.Process.Start(start) ?? throw new InvalidOperationException("Windows PowerShell did not start.");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var output = process.StandardOutput.ReadToEndAsync(timeout.Token);
+        var errors = process.StandardError.ReadToEndAsync(timeout.Token);
+        try
+        {
+            // The one synthetic answer is deliberately the only stdin line.
+            // If source lines had been pasted as stdin, Read-Host could consume
+            // them instead and the independent post-script scope assertion fails.
+            await process.StandardInput.WriteLineAsync("fixture-answer").WaitAsync(timeout.Token);
+            process.StandardInput.Close();
+            await process.WaitForExitAsync(timeout.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            if (!process.HasExited) process.Kill(entireProcessTree: true);
+            throw;
+        }
+        Assert.Equal(0, process.ExitCode);
+        Assert.Contains("RGD_SCOPE_OK", await output);
+        Assert.True(string.IsNullOrWhiteSpace(await errors));
+    }
+
+    [Fact]
     public void Shortcut_rejects_control_characters_and_nonmatching_or_relative_directories()
     {
         var repo = Path.Combine(Path.GetTempPath(), "command-project");
@@ -403,6 +531,7 @@ public sealed class TerminalViewModelTests
         public string? StartedWorkingDirectory { get; private set; }
         public string? ShortcutPromptToken { get; init; }
         public string? LastInput { get; private set; }
+        public int WriteCount { get; private set; }
         public (int Columns, int Rows)? LastSize { get; private set; }
         public int StopCount { get; private set; }
         public int DisposeCount { get; private set; }
@@ -421,6 +550,7 @@ public sealed class TerminalViewModelTests
         public Task WriteAsync(string input, CancellationToken cancellationToken)
         {
             LastInput = input;
+            WriteCount++;
             return Task.CompletedTask;
         }
 
