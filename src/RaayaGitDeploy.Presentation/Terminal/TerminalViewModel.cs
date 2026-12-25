@@ -23,6 +23,19 @@ public sealed class TerminalViewModel : IAsyncDisposable
     private bool _shortcutPromptReady;
     private bool _partialTerminalInput;
     private string? _shortcutPromptDirectory;
+    // Fixed diagnostic labels only: never copy command text, paths, prompt tokens,
+    // VT streams, or other shell content into UI diagnostics or logs.
+    private string _promptDiagnostic = "No shell output yet.";
+    public string ShortcutPromptDiagnostic
+    {
+        get
+        {
+            lock (_outputGate)
+                return _partialTerminalInput ? "Unfinished keyboard input." :
+                    _shortcutPromptReady ? "Prompt recognized." : _promptDiagnostic;
+        }
+    }
+
     public string? ReadyShortcutDirectory
     {
         get
@@ -80,7 +93,7 @@ public sealed class TerminalViewModel : IAsyncDisposable
         if (_session is not null)
             await ReleaseSessionAsync(stopRunning: false, cancellationToken).ConfigureAwait(false);
 
-        lock (_outputGate) { _lastPromptSerial = _blockedPromptSerial = 0; _terminalRevision++; _shortcutPromptReady = _partialTerminalInput = false; }
+        lock (_outputGate) { _lastPromptSerial = _blockedPromptSerial = 0; _terminalRevision++; _shortcutPromptReady = _partialTerminalInput = false; _promptDiagnostic = "Waiting for first shell output."; }
         var session = _sessionFactory.Create();
         Attach(session);
         _session = session;
@@ -105,13 +118,15 @@ public sealed class TerminalViewModel : IAsyncDisposable
             throw new InvalidOperationException("Start the terminal before sending input.");
         lock (_outputGate)
         {
-            // xterm's CPR/DA replies are terminal protocol, not typed command text.
+            // xterm's CPR/DA and DECSET 1004 focus reports are terminal protocol,
+            // not typed command text. Forward them unchanged without consuming a prompt.
             if (!IsTerminalDeviceReply(input) && input.Length > 0)
             {
                 _terminalRevision++;
                 _blockedPromptSerial = _lastPromptSerial;
                 _shortcutPromptReady = false;
                 _partialTerminalInput = input[^1] is not ('\r' or '\n' or '\u0003');
+                _promptDiagnostic = "Waiting for new prompt after keyboard input.";
             }
         }
         return _session.WriteAsync(input, cancellationToken);
@@ -134,6 +149,7 @@ public sealed class TerminalViewModel : IAsyncDisposable
             _terminalRevision++;
             _blockedPromptSerial = _lastPromptSerial;
             _shortcutPromptReady = false;
+            _promptDiagnostic = "Waiting for new prompt after command.";
         }
         await session.WriteAsync(command + "\r", cancellationToken).ConfigureAwait(false);
         return true;
@@ -157,7 +173,7 @@ public sealed class TerminalViewModel : IAsyncDisposable
     }
 
     private static bool IsTerminalDeviceReply(string input) =>
-        System.Text.RegularExpressions.Regex.IsMatch(input, @"\A\x1b\[(?:[0-9]+;[0-9]+R|[?=>]?[0-9;]+c|0n)\z",
+        System.Text.RegularExpressions.Regex.IsMatch(input, @"\A\x1b\[(?:[0-9]+;[0-9]+R|[?=>]?[0-9;]+c|0n|I|O)\z",
             System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
     // The full xterm buffer (not the simplified diagnostic transcript) supplies the
@@ -168,27 +184,34 @@ public sealed class TerminalViewModel : IAsyncDisposable
         lock (_outputGate)
         {
             if (revision != _terminalRevision || revision != _rendererOutputRevision || !IsRunning)
+            {
+                if (!_shortcutPromptReady) _promptDiagnostic = "Renderer snapshot is not current.";
                 return false;
+            }
             _shortcutPromptReady = false;
             var token = _session?.ShortcutPromptToken;
-            if (cursorLine is null || cursorLine.Length > 16384 || token is null) return false;
+            if (token is null) { _promptDiagnostic = "Shell prompt identity unavailable."; return false; }
+            if (cursorLine is null || cursorLine.Length > 16384)
+            { _promptDiagnostic = "No empty normal-screen cursor line."; return false; }
             var line = cursorLine.TrimEnd(' ');
             if (!line.StartsWith("PS ", StringComparison.Ordinal) || !line.EndsWith("]>", StringComparison.Ordinal))
-                return false;
+            { _promptDiagnostic = "Cursor line is not a recognized prompt."; return false; }
             var marker = " [RD-" + token + ":";
             var index = line.LastIndexOf(marker, StringComparison.Ordinal);
             if (index <= 3 || !long.TryParse(line.AsSpan(index + marker.Length, line.Length - index - marker.Length - 2),
                 System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var serial) || serial <= 0)
-                return false;
+            { _promptDiagnostic = "Prompt marker is invalid."; return false; }
             var directory = line[3..index];
-            if (!IsSameDirectory(directory, directory) || serial < _lastPromptSerial) return false;
+            if (!IsSameDirectory(directory, directory) || serial < _lastPromptSerial)
+            { _promptDiagnostic = "Prompt directory or sequence is invalid."; return false; }
             if (serial > _lastPromptSerial)
             {
                 _lastPromptSerial = serial;
                 _shortcutPromptDirectory = directory;
             }
             if (!IsSameDirectory(directory, _shortcutPromptDirectory) || _partialTerminalInput ||
-                serial <= _blockedPromptSerial) return false;
+                serial <= _blockedPromptSerial)
+            { _promptDiagnostic = "Waiting for an unused prompt."; return false; }
             return _shortcutPromptReady = true;
         }
     }
@@ -202,6 +225,7 @@ public sealed class TerminalViewModel : IAsyncDisposable
             _terminalRevision++;
             _shortcutPromptReady = false;
             _blockedPromptSerial = _lastPromptSerial;
+            _promptDiagnostic = "Renderer changed; waiting for new prompt.";
         }
     }
 
@@ -267,6 +291,7 @@ public sealed class TerminalViewModel : IAsyncDisposable
         {
             _rendererOutputRevision = ++_terminalRevision;
             _shortcutPromptReady = false;
+            _promptDiagnostic = "Waiting for current renderer snapshot.";
             // Never strip, replay or re-encode ANSI. The terminal emulator maintains its own screen.
             // If a renderer is offline or overwhelmed, discard the whole pending stream and signal reset
             // rather than splice an arbitrary escape sequence into the next batch.
@@ -293,6 +318,7 @@ public sealed class TerminalViewModel : IAsyncDisposable
             _terminalRevision++;
             _shortcutPromptReady = false;
             _blockedPromptSerial = _lastPromptSerial;
+            _promptDiagnostic = "No shell output yet.";
             _transcript.Clear();
             _rendererOutput.Clear();
             _rendererOverflow = false;

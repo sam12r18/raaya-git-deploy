@@ -94,6 +94,18 @@ with sync_playwright() as p:
     page.keyboard.type('blocked')
     page.wait_for_timeout(300)
     assert page.evaluate('testMessages.filter(m=>m.type==="input").length')==count
+    # Microsoft ConPTY sends DECSET 1004 on startup. Actual bundled xterm
+    # immediately reports its focus via onData before the output callback.
+    page.evaluate('hostSend({type:"session",generation:3,running:true,reset:true,focus:true})')
+    page.evaluate('hostSend({type:"output",generation:3,revision:201,data:"\\x1b[?1004h\\x1b[?9001hPS C:/sample [RD-test:1]> "})')
+    wait('testMessages.some(m=>m.type==="prompt-snapshot"&&m.generation===3&&m.revision===201&&m.line==="PS C:/sample [RD-test:1]> ")')
+    focus_order=page.evaluate('testMessages.filter(m=>m.generation===3&&(m.type==="input"||m.type==="prompt-snapshot"))')
+    assert focus_order[0]['type']=='input' and focus_order[0]['data']=='\x1b[I', repr(focus_order)
+    page.evaluate('const other=document.createElement("button");other.textContent="fixture only";document.body.appendChild(other);other.focus()')
+    wait('testMessages.some(m=>m.generation===3&&m.type==="input"&&m.data==="\\x1b[O")')
+    page.evaluate('hostSend({type:"select",generation:3})')
+    wait('testMessages.filter(m=>m.generation===3&&m.type==="input"&&m.data==="\\x1b[I").length===2')
+    print('PASS: actual xterm DECSET 1004 generates CSI I before the first prompt snapshot, then CSI O/I on focus loss/return.')
     assert errors==[], errors
     print('PASS: direct input, ANSI, alternate screen, resize, independent tabs and background output, selection retains screen, close isolation, stopped input.')
     browser.close()

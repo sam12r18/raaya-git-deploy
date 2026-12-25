@@ -261,6 +261,59 @@ public sealed class TerminalViewModelTests
     }
 
     [Fact]
+    public async Task ConPty_focus_reports_do_not_invalidate_empty_prompt_or_rearm_partial_input()
+    {
+        var repo = Path.Combine(Path.GetTempPath(), "focus-prompt");
+        var session = new FakeTerminalSession { ShortcutPromptToken = "fixture" };
+        await using var terminal = new TerminalViewModel(new FakeTerminalSessionFactory(session));
+        terminal.SetRepository(repo);
+        await terminal.StartAsync(CancellationToken.None);
+        string Prompt(long serial) => $"PS {repo} [RD-fixture:{serial}]> ";
+
+        // ConPTY enables focus reporting on startup. xterm emits CSI I or CSI O
+        // synchronously during its output write, before the prompt snapshot callback.
+        session.EmitOutput("\u001b[?1004h\u001b[?9001h" + Prompt(1));
+        Assert.True(terminal.TryTakeRendererOutput(out _, out _, out var initialRevision));
+        await terminal.SendAsync("\u001b[I", CancellationToken.None);
+        Assert.Equal("\u001b[I", session.LastInput);
+        Assert.Equal(initialRevision, terminal.CurrentPromptCheckRevision);
+        Assert.True(terminal.ObserveRenderedPrompt(initialRevision, Prompt(1)));
+        Assert.Equal("Prompt recognized.", terminal.ShortcutPromptDiagnostic);
+
+        // Chrome blur/focus while opening the saved-command list is not typed input.
+        await terminal.SendAsync("\u001b[O", CancellationToken.None);
+        await terminal.SendAsync("\u001b[I", CancellationToken.None);
+        Assert.Equal(initialRevision, terminal.CurrentPromptCheckRevision);
+        Assert.True(terminal.CanRunSavedCommand);
+        Assert.True(await terminal.TrySendSavedCommandAsync("Get-Location", repo, CancellationToken.None, initialRevision));
+        Assert.Equal("Get-Location\r", session.LastInput);
+        Assert.False(await terminal.TrySendSavedCommandAsync("Get-Location", repo, CancellationToken.None, initialRevision));
+
+        session.EmitOutput(Prompt(2));
+        Assert.True(terminal.TryTakeRendererOutput(out _, out _, out var secondRevision));
+        Assert.True(terminal.ObserveRenderedPrompt(secondRevision, Prompt(2)));
+        // A genuine keyboard sequence, or a focus-looking sequence with extra text,
+        // must still disarm the shortcut. Later focus reports cannot clear that input.
+        await terminal.SendAsync("\u001b[A", CancellationToken.None);
+        Assert.False(terminal.CanRunSavedCommand);
+        Assert.Equal("Unfinished keyboard input.", terminal.ShortcutPromptDiagnostic);
+        await terminal.SendAsync("\u001b[O", CancellationToken.None);
+        Assert.False(terminal.CanRunSavedCommand);
+        Assert.False(terminal.ObserveRenderedPrompt(secondRevision, Prompt(2)));
+        await terminal.SendAsync("\u0003", CancellationToken.None);
+        session.EmitOutput(Prompt(3));
+        Assert.True(terminal.TryTakeRendererOutput(out _, out _, out var thirdRevision));
+        Assert.True(terminal.ObserveRenderedPrompt(thirdRevision, Prompt(3)));
+        await terminal.SendAsync("\u001b[Iextra", CancellationToken.None);
+        Assert.False(terminal.CanRunSavedCommand);
+        await terminal.SendAsync("\u001b[I", CancellationToken.None);
+        session.EmitOutput(Prompt(4));
+        Assert.True(terminal.TryTakeRendererOutput(out _, out _, out var fourthRevision));
+        Assert.False(terminal.ObserveRenderedPrompt(fourthRevision, Prompt(4)));
+        Assert.False(await terminal.TrySendSavedCommandAsync("Get-Location", repo, CancellationToken.None, fourthRevision));
+    }
+
+    [Fact]
     public async Task Explicit_visible_prompt_check_cannot_survive_input_or_renderer_reset()
     {
         var repo = Path.Combine(Path.GetTempPath(), "prompt-check");

@@ -33,7 +33,7 @@ public sealed partial class RepositoryWorkspacePage
         if (!tab.IsForProject(ViewModel.RepositoryPath))
             return "Select or open a PowerShell tab for the current project.";
         if (requirePrompt && tab.Terminal.ReadyShortcutDirectory is null)
-            return "Waiting for a fresh empty PowerShell prompt. Finish input, then press Enter or Ctrl+C.";
+            return $"Waiting for a fresh empty PowerShell prompt. {tab.Terminal.ShortcutPromptDiagnostic} Finish input, then press Enter or Ctrl+C.";
         return null;
     }
 
