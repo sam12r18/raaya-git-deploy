@@ -121,7 +121,13 @@ public sealed class GitMergeServiceTests
         }
         public ValueTask DisposeAsync()
         {
-            if(Directory.Exists(Root))Directory.Delete(Root,true);
+            if(Directory.Exists(Root))
+            {
+                // Git object files can be read-only on Windows. The fixture exclusively owns this random temp directory.
+                foreach(var file in Directory.EnumerateFiles(Root,"*",SearchOption.AllDirectories))
+                    File.SetAttributes(file,File.GetAttributes(file)&~FileAttributes.ReadOnly);
+                Directory.Delete(Root,true);
+            }
             return ValueTask.CompletedTask;
         }
     }
