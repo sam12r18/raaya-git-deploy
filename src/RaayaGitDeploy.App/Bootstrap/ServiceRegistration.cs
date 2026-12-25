@@ -38,6 +38,7 @@ public static class ServiceRegistration
         services.AddTransient<DeploymentBaselineService>();
         services.AddTransient<DeploymentBaselineOnboardingService>();
         services.AddSingleton<IHostKeyVerifier>(_ => new TofuHostKeyVerifier(Path.Combine(appData, "known-hosts")));
+        services.AddSingleton<ISshHostKeyProbe,SshHostKeyProbe>();
         services.AddTransient<ISftpClientAdapter>(_ => throw new InvalidOperationException("Resolve SFTP adapters through the profile factory."));
         services.AddSingleton(_ => new DesktopFtpCredentialStore(Path.Combine(appData, "ftp-credentials")));
         services.AddSingleton<IRemoteTransport>(provider =>

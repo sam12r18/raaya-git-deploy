@@ -129,6 +129,18 @@ public sealed class TofuHostKeyVerifier : IHostKeyVerifier
         }
     }
 
+    /// <summary>Read-only comparison against an already recorded legacy MD5 host key. Never enrolls a discovered key.</summary>
+    public bool IsCompatibleWithKnownKey(string host,int port,string fingerprint)
+    {
+        if(fingerprint.Length!=32||fingerprint.Any(c=>!Uri.IsHexDigit(c)))return false;
+        lock(_gate)
+        {
+            var entries=Load();
+            var key=$"{host.Trim().ToLowerInvariant()}:{port}";
+            return !entries.TryGetValue(key,out var pinned)||string.Equals(pinned,fingerprint,StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
     private Dictionary<string, string> Load()
     {
         var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);

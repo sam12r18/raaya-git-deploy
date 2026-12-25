@@ -6,7 +6,7 @@ adapter=read('src/RaayaGitDeploy.Infrastructure/Deployment/SshNetSftpClientAdapt
 assert 'PasswordAuthenticationMethod' in adapter and 'FingerPrintSHA256' in adapter
 assert 'ssh-password:' in read('src/RaayaGitDeploy.App/Services/DesktopFtpCredentialStore.cs')
 assert 'ServerSshAuthentication' in read('src/RaayaGitDeploy.App/Views/RepositoryWorkspacePage.xaml')
-assert 'ConfirmNewSshPinAsync' in read('src/RaayaGitDeploy.App/Views/RepositoryWorkspacePage.xaml.cs')
+assert 'EnsureSshHostKeyAsync' in read('src/RaayaGitDeploy.App/Views/RepositoryWorkspacePage.xaml.cs')
 print('PASS: password authentication, guarded host-key pin and encrypted credential bridge')
 
 # Compact host/port row: retain original editable controls and handlers.

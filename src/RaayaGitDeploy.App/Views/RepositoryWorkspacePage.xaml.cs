@@ -27,6 +27,7 @@ public sealed partial class RepositoryWorkspacePage : Page
     private bool _serverFormBusy;
     private bool _populatingServerEditor;
     private ServerProfile? _automaticallyVerifiedFtpsDraft;
+    private SshHostKeyCandidate? _approvedSshTrust;
     private CancellationTokenSource? _stopDeployment;
     private bool _deployClickInProgress;
     private bool _startupInitialized;
@@ -327,6 +328,7 @@ public sealed partial class RepositoryWorkspacePage : Page
     private void PopulateServerEditor(ServerProfile? profile)
     {
         _automaticallyVerifiedFtpsDraft = null;
+        _approvedSshTrust=null;
         _populatingServerEditor = true;
         try
         {
@@ -351,6 +353,7 @@ public sealed partial class RepositoryWorkspacePage : Page
     {
         if (_populatingServerEditor) return;
         _automaticallyVerifiedFtpsDraft = null;
+        _approvedSshTrust=null;
         if (FtpsCertificatePin is not null) FtpsCertificatePin.Text = string.Empty;
         if(SshHostKeyPin is not null)SshHostKeyPin.Text=string.Empty;
         if(ServerPassword is not null)ServerPassword.Password=string.Empty;
@@ -362,6 +365,7 @@ public sealed partial class RepositoryWorkspacePage : Page
         if (_populatingServerEditor) return;
         // A pin entered for a previous host, port or account must never carry over.
         _automaticallyVerifiedFtpsDraft = null;
+        _approvedSshTrust=null;
         if (FtpsCertificatePin is not null) FtpsCertificatePin.Text = string.Empty;
         if(SshHostKeyPin is not null)SshHostKeyPin.Text=string.Empty;
         if(ServerPassword is not null&&UsesSshPassword)ServerPassword.Password=string.Empty;
@@ -390,6 +394,7 @@ public sealed partial class RepositoryWorkspacePage : Page
     private void ServerSshAuthentication_SelectionChanged(object sender,SelectionChangedEventArgs e)
     {
         if(_populatingServerEditor||ServerTransport is null)return;
+        _approvedSshTrust=null;
         if(ServerPassword is not null)ServerPassword.Password=string.Empty;
         UpdateServerTransportFields(SelectedServerTransport,resetDefaultPort:false);
     }
@@ -429,15 +434,88 @@ public sealed partial class RepositoryWorkspacePage : Page
         UpdateFtpsCertificateHint();
     }
 
-    private async Task<bool> ConfirmNewSshPinAsync(ServerProfile draft)
+    private SshProbeEndpoint ReadSshEndpoint()
     {
-        if(draft.AuthenticationMode!=ServerAuthenticationMode.SshPassword)return true;
-        if(_deployment.Servers.SelectedConnection is {AuthenticationMode:ServerAuthenticationMode.SshPassword} saved&&MatchesSavedConnection(saved)&&
-            string.Equals(saved.SshHostKeySha256,draft.SshHostKeySha256,StringComparison.Ordinal))return true;
-        var confirm=new ContentDialog{XamlRoot=XamlRoot,Title="Confirm independently verified SSH host key",
-            Content=new TextBlock{Text=$"Host: {draft.Host}:{draft.Port}\nAccount: {draft.Username}\nSHA256:{draft.SshHostKeySha256}\n\nContinue only if this fingerprint was independently verified with the Linux administrator through a trusted channel. The password will never be sent if the presented key differs.",TextWrapping=TextWrapping.Wrap,IsTextSelectionEnabled=true},
-            PrimaryButtonText="I verified the host key",CloseButtonText="Cancel",DefaultButton=ContentDialogButton.Close};
-        return await confirm.ShowAsync()==ContentDialogResult.Primary;
+        var port=22;
+        if(!string.IsNullOrWhiteSpace(ServerPort.Text)&&!int.TryParse(ServerPort.Text,out port))throw new InvalidOperationException("Port must be a number.");
+        return SshProbeEndpoint.Create(ServerHost.Text,port,ServerUsername.Text);
+    }
+
+    private async Task<bool> EnsureSshHostKeyAsync()
+    {
+        if(!UsesSshPassword)return true;
+        if(string.IsNullOrEmpty(ServerPassword.Password)&&!CanReuseSavedPassword())
+            throw new InvalidOperationException("Enter the SSH account password.");
+        var endpoint=ReadSshEndpoint();
+        var selectedSnapshot=_deployment.Servers.SelectedConnection;
+        var selectedId=selectedSnapshot?.Id;
+        var manual=ServerProfilePolicy.NormalizeSshHostKeySha256(SshHostKeyPin.Text);
+        void EnsureEndpointUnchanged()
+        {
+            if(!UsesSshPassword||ReadSshEndpoint()!=endpoint||_deployment.Servers.SelectedConnection?.Id!=selectedId||
+                ServerProfilePolicy.NormalizeSshHostKeySha256(SshHostKeyPin.Text)!=manual)
+                throw new InvalidOperationException("The SSH connection changed during host-key verification. Try again.");
+        }
+
+        var services=((App)Application.Current).Services;
+        var store=services.GetRequiredService<IServerProfileStore>();
+        var knownHosts=services.GetRequiredService<IHostKeyVerifier>() as TofuHostKeyVerifier
+            ??throw new InvalidOperationException("Saved SSH host-key verification is unavailable.");
+        async Task<IReadOnlyList<ServerProfile>> ReadUnchangedProfilesAsync()
+        {
+            var loaded=await store.LoadAsync(CancellationToken.None);
+            EnsureEndpointUnchanged();
+            if(selectedSnapshot is not null)
+            {
+                var current=loaded.SingleOrDefault(p=>p.Id==selectedId);
+                if(current is null||System.Text.Json.JsonSerializer.Serialize(current)!=System.Text.Json.JsonSerializer.Serialize(selectedSnapshot))
+                    throw new InvalidOperationException("The saved connection changed during host-key verification. Reselect it and try again.");
+            }
+            return loaded;
+        }
+
+        var profiles=await ReadUnchangedProfilesAsync();
+        var known=SshFirstUseTrust.KnownPin(endpoint,profiles,manual);
+        if(known is not null)
+        {
+            SshHostKeyPin.Text="SHA256:"+known;
+            return true;
+        }
+
+        // A prior explicit trust decision in this editor is reusable for this endpoint only.
+        if(_approvedSshTrust is { } approved&&approved.Endpoint==endpoint&&manual==approved.Sha256)
+        {
+            if(!knownHosts.IsCompatibleWithKnownKey(endpoint.Host,endpoint.Port,approved.LegacyMd5))
+                throw new InvalidOperationException("The SSH host key differs from the previously recorded host key. Connection blocked.");
+            return true;
+        }
+
+        ServerConnectionStatus.Text=$"Discovering SSH host key for {endpoint.Host}:{endpoint.Port} (no password sent)…";
+        var observed=await services.GetRequiredService<ISshHostKeyProbe>().DiscoverAsync(endpoint,CancellationToken.None);
+        EnsureEndpointUnchanged();
+        var candidate=SshFirstUseTrust.ValidateCandidate(endpoint,observed,manual);
+        if(!knownHosts.IsCompatibleWithKnownKey(endpoint.Host,endpoint.Port,candidate.LegacyMd5))
+            throw new InvalidOperationException("The SSH host key differs from the previously recorded host key. Connection blocked; verify the change with your administrator.");
+        // Re-read pins in case another connection saved one while the network probe was pending.
+        var latestKnown=SshFirstUseTrust.KnownPin(endpoint,await ReadUnchangedProfilesAsync(),candidate.Sha256);
+        EnsureEndpointUnchanged();
+        if(latestKnown is not null){SshHostKeyPin.Text="SHA256:"+latestKnown;return true;}
+        var confirm=new ContentDialog{XamlRoot=XamlRoot,Title="Trust this host key?",
+            Content=new TextBlock{Text=$"Host: {endpoint.Host}:{endpoint.Port}\nAccount: {endpoint.Username}\nAlgorithm: {candidate.Algorithm}\nSHA256:{candidate.Sha256}\n\nThis is the key presented by the server before sign-in. No password has been sent. If this is the server you intended to connect to, compare the fingerprint with your server administrator where possible. Trust records this exact key when you save; a different key will block future connections.",TextWrapping=TextWrapping.Wrap,IsTextSelectionEnabled=true},
+            PrimaryButtonText="Trust this host key",CloseButtonText="Cancel",DefaultButton=ContentDialogButton.Close};
+        if(await confirm.ShowAsync()!=ContentDialogResult.Primary)
+        {
+            ServerConnectionStatus.Text="SSH host-key trust cancelled. No password was sent.";
+            return false;
+        }
+        EnsureEndpointUnchanged();
+        _=SshFirstUseTrust.KnownPin(endpoint,await ReadUnchangedProfilesAsync(),candidate.Sha256);
+        EnsureEndpointUnchanged();
+        if(!knownHosts.IsCompatibleWithKnownKey(endpoint.Host,endpoint.Port,candidate.LegacyMd5))
+            throw new InvalidOperationException("The saved host key changed during confirmation. Connection blocked.");
+        _approvedSshTrust=candidate;
+        SshHostKeyPin.Text="SHA256:"+candidate.Sha256;
+        return true;
     }
 
     private void FtpsCertificatePin_TextChanged(object sender, TextChangedEventArgs e) => UpdateFtpsCertificateHint();
@@ -573,7 +651,7 @@ public sealed partial class RepositoryWorkspacePage : Page
         if(UsesProtectedPassword&&string.IsNullOrEmpty(ServerPassword.Password)&&!CanReuseSavedPassword())
             throw new InvalidOperationException("Enter the account password to create a protected credential.");
         var sshPin=UsesSshPassword?ServerProfilePolicy.NormalizeSshHostKeySha256(SshHostKeyPin.Text):null;
-        if(UsesSshPassword&&sshPin is null)throw new InvalidOperationException("Enter the independently verified SSH SHA256 host key.");
+        if(UsesSshPassword&&sshPin is null)throw new InvalidOperationException("Verify the SSH host key before testing or saving.");
         var fingerprint = transport == ServerTransportKind.Ftps
             ? ServerProfilePolicy.NormalizeFtpsCertificateSha256(FtpsCertificatePin.Text) : null;
         var automaticPin = fingerprint is not null &&
@@ -654,8 +732,9 @@ public sealed partial class RepositoryWorkspacePage : Page
         try
         {
             await RefreshSavedCertificateBeforeEditingAsync();
+            if(!await EnsureSshHostKeyAsync())return;
             var draft = ReadServerDraft();
-            if (!await ConfirmNewFtpsPinAsync(draft)||!await ConfirmNewSshPinAsync(draft)) return;
+            if (!await ConfirmNewFtpsPinAsync(draft)) return;
             if(_deployment.Servers.SelectedConnection is { } current &&
                 !ServerProfilePolicy.HasSameConnection(current,draft.Host,draft.Port,draft.Username,draft.Transport))
             {
@@ -707,6 +786,7 @@ public sealed partial class RepositoryWorkspacePage : Page
         try
         {
             await RefreshSavedCertificateBeforeEditingAsync();
+            if(!await EnsureSshHostKeyAsync())return;
             var draft = ReadServerDraft();
             if (draft.Transport == ServerTransportKind.Ftps && draft.FtpsCertificateSha256 is null &&
                 _deployment.Servers.SelectedConnection is { FtpsCertificateSha256: not null } saved && MatchesSavedConnection(saved))
@@ -714,7 +794,7 @@ public sealed partial class RepositoryWorkspacePage : Page
                 ServerConnectionStatus.Text = "Save target to deliberately reset the previous certificate before testing again.";
                 return;
             }
-            if (!await ConfirmNewFtpsPinAsync(draft)||!await ConfirmNewSshPinAsync(draft)) return;
+            if (!await ConfirmNewFtpsPinAsync(draft)) return;
             if (draft.Transport == ServerTransportKind.Ftp)
             {
                 var confirm = new ContentDialog { XamlRoot = XamlRoot, Title = "Test unencrypted FTP?", Content = "Plain FTP transmits the account password without TLS. Prefer FTPS when available.", PrimaryButtonText = "Test FTP", CloseButtonText = "Cancel", DefaultButton = ContentDialogButton.Close };

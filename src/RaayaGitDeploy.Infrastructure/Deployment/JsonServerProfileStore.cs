@@ -31,6 +31,13 @@ public sealed class JsonServerProfileStore : IServerProfileStore
         try
         {
             var profiles = (await LoadCoreAsync(cancellationToken).ConfigureAwait(false)).ToList();
+            // Enforce the same host/port trust boundary even if a stale editor
+            // raced with another saved connection. Never replace a recorded SSH key silently.
+            if(profile.Transport==ServerTransportKind.Sftp&&profile.SshHostKeySha256 is not null)
+            {
+                var endpoint=SshProbeEndpoint.Create(profile.Host,profile.Port,profile.Username);
+                _=SshFirstUseTrust.KnownPin(endpoint,profiles,profile.SshHostKeySha256);
+            }
             var index = profiles.FindIndex(candidate => string.Equals(candidate.Id, profile.Id, StringComparison.Ordinal));
             if (index >= 0) profiles[index] = profile; else profiles.Add(profile);
             await SaveCoreAsync(profiles, cancellationToken).ConfigureAwait(false);
