@@ -508,7 +508,8 @@ public sealed class DeploymentWorkspaceViewModel
             if (plan.Context is { VerifySelectedHeadFilesOnly: true } selectedContext)
                 await ValidateGitContextAsync(selectedContext, cancellationToken, plan);
             var startedAt = DateTimeOffset.UtcNow;
-            var result = await _executor.ExecuteAsync(profile, plan, cancellationToken, stopAfterCurrent, progress);
+            var result = await _executor.ExecuteAsync(profile, plan, cancellationToken, stopAfterCurrent, progress,
+                preferReusableUploadConnection: true);
             LastResult = result;
             var context = plan.Context;
             var advance = false;

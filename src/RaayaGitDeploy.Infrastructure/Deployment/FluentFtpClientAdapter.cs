@@ -99,6 +99,9 @@ public sealed class FluentFtpClientAdapter(string? verifiedCertificateSha256 = n
         var client = GetConnectedClient();
         var total = progress is null ? 0L : new FileInfo(localPath).Length;
         var reporter = progress is null ? null : new InlineFtpProgress(progress, total);
+        // Small/empty files may never trigger FluentFTP's periodic byte callback.
+        // Publish the known local length and the acknowledged completion.
+        progress?.Report(new TransferByteProgress(0, total, null));
         var status = await WithCertificateDiagnosticsAsync(() => client.UploadFile(
             localPath,
             remotePath,
@@ -111,6 +114,8 @@ public sealed class FluentFtpClientAdapter(string? verifiedCertificateSha256 = n
         {
             throw new IOException($"FTP upload failed for remote path '{remotePath}'.");
         }
+        if (status == FtpStatus.Success)
+            progress?.Report(new TransferByteProgress(total, total, null));
     }
 
     private sealed class InlineFtpProgress(IProgress<TransferByteProgress> output, long total) : IProgress<FtpProgress>

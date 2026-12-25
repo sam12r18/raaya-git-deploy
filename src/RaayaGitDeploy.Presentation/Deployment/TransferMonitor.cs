@@ -1,4 +1,4 @@
-using System.Collections.Concurrent;
+using System.Collections.ObjectModel;
 using System.Diagnostics;
 using CommunityToolkit.Mvvm.ComponentModel;
 using RaayaGitDeploy.Core.Deployment;
@@ -13,14 +13,47 @@ public sealed class TransferMonitorRow(DeploymentOperation operation, string roo
     public DeploymentOperation Operation { get; } = operation;
     public string LocalPath { get; } = Path.GetRelativePath(root, operation.LocalPath);
     public string RemotePath => string.IsNullOrEmpty(Operation.RemotePath) ? "Not transferred" : Operation.RemotePath;
-    public DeploymentTransferState State { get => _state; private set => SetProperty(ref _state, value); }
+    public DeploymentTransferState State
+    {
+        get => _state;
+        private set { if (SetProperty(ref _state, value)) RaiseProgressProperties(); }
+    }
     public string? Reason { get => _reason; private set => SetProperty(ref _reason, value); }
-    public TransferByteProgress? Bytes { get => _bytes; private set { if (SetProperty(ref _bytes, value)) OnPropertyChanged(nameof(ByteText)); } }
-    public string ByteText => Bytes is { } bytes
-        ? $"{bytes.TransferredBytes:N0}" + (bytes.TotalBytes is { } total ? $" / {total:N0} B" + (total > 0 ? $" ({Math.Clamp(bytes.TransferredBytes * 100d / total, 0, 100):0}%)" : "") : " B") +
-            (bytes.BytesPerSecond is { } speed ? $" • {speed / 1024:N1} KiB/s" : "")
+    public TransferByteProgress? Bytes
+    {
+        get => _bytes;
+        private set { if (SetProperty(ref _bytes, value)) RaiseProgressProperties(); }
+    }
+
+    private string MeasuredByteText => Bytes is { } bytes
+        ? $"{bytes.TransferredBytes:N0}" + (bytes.TotalBytes is { } total
+            ? $" / {total:N0} B" + (total > 0 ? $" ({Math.Clamp(bytes.TransferredBytes * 100d / total, 0, 100):0}%)" : State == DeploymentTransferState.Succeeded ? " (100%)" : "")
+            : " B")
         : "";
-    internal bool IsFinished => State is not (DeploymentTransferState.Pending or DeploymentTransferState.Uploading or DeploymentTransferState.Deleting);
+    public string ByteText => MeasuredByteText + (Bytes?.BytesPerSecond is { } speed ? $" • {speed / 1024:N1} KiB/s" : "");
+    public string StatusText
+    {
+        get
+        {
+            var state = State == DeploymentTransferState.Succeeded ? "Success" : State.ToString();
+            return string.IsNullOrEmpty(MeasuredByteText) ? state : $"{state} • {MeasuredByteText}";
+        }
+    }
+    public double ProgressValue => State == DeploymentTransferState.Succeeded ? 100d :
+        Bytes is { TotalBytes: long total } measured && total > 0
+            ? Math.Clamp(measured.TransferredBytes * 100d / total, 0, 100)
+            : 0d;
+    public bool IsProgressIndeterminate => State == DeploymentTransferState.Uploading && Bytes?.TotalBytes is not > 0;
+    public double ProgressOpacity => Operation.Kind == DeploymentOperationKind.Upload ? 1d : 0d;
+    internal bool IsActive => State is DeploymentTransferState.Uploading or DeploymentTransferState.Deleting;
+    internal bool IsFinished => State != DeploymentTransferState.Pending && !IsActive;
+    private void RaiseProgressProperties()
+    {
+        OnPropertyChanged(nameof(ByteText));
+        OnPropertyChanged(nameof(StatusText));
+        OnPropertyChanged(nameof(ProgressValue));
+        OnPropertyChanged(nameof(IsProgressIndeterminate));
+    }
     internal void Update(DeploymentTransferProgress update)
     {
         if (IsFinished) return;
@@ -36,11 +69,17 @@ public sealed class TransferMonitorRow(DeploymentOperation operation, string roo
 public sealed class TransferMonitor
 {
     private readonly Stopwatch _clock = Stopwatch.StartNew();
+    private readonly ObservableCollection<TransferMonitorRow> _displayRows;
     public TransferMonitor(string root, IReadOnlyList<DeploymentOperation> operations)
     {
         Rows = operations.Select(operation => new TransferMonitorRow(operation, root)).ToArray();
+        _displayRows = new(Rows);
+        DisplayRows = new(_displayRows);
     }
+    /// <summary>Original immutable plan row order for progress and evidence.</summary>
     public IReadOnlyList<TransferMonitorRow> Rows { get; }
+    /// <summary>Active files first, all remaining rows in their original relative order.</summary>
+    public ReadOnlyObservableCollection<TransferMonitorRow> DisplayRows { get; }
     public int Finished { get; private set; }
     public int EligibleTotal=>Rows.Count(row=>row.Operation.Kind!=DeploymentOperationKind.Skip);
     public int EligibleProcessed=>Rows.Count(row=>row.Operation.Kind!=DeploymentOperationKind.Skip&&row.IsFinished);
@@ -60,7 +99,18 @@ public sealed class TransferMonitor
         if ((uint)update.OperationIndex >= (uint)Rows.Count) return;
         var row = Rows[update.OperationIndex];
         if (row.IsFinished) return;
+        var wasActive = row.IsActive;
         row.Update(update);
+        if (wasActive != row.IsActive)
+        {
+            // Move only the transitioning row, not every byte update. Rows
+            // remains indexed by the reviewed plan for all status callbacks.
+            var target = row.IsActive
+                ? Rows.Take(update.OperationIndex).Count(candidate => candidate.IsActive)
+                : Rows.Count(candidate => candidate.IsActive) + Rows.Take(update.OperationIndex).Count(candidate => !candidate.IsActive);
+            var position = _displayRows.IndexOf(row);
+            if (position != target) _displayRows.Move(position, target);
+        }
         if (row.IsFinished)
         {
             Finished++;
@@ -68,9 +118,9 @@ public sealed class TransferMonitor
             else if (row.State == DeploymentTransferState.Skipped) Skipped++;
             else if (row.State == DeploymentTransferState.Failed) Failed++;
             else if (row.State is DeploymentTransferState.Stopped or DeploymentTransferState.Blocked) Blocked++;
-            if (ReferenceEquals(Current, row)) Current = null;
+            if (ReferenceEquals(Current, row)) Current = _displayRows.FirstOrDefault(candidate => candidate.IsActive);
         }
-        else if (row.State is DeploymentTransferState.Uploading or DeploymentTransferState.Deleting) Current = row;
+        else if (row.IsActive) Current = row;
     }
     public void Finish(DeploymentResult result)
     {
@@ -99,20 +149,45 @@ public sealed class TransferMonitor
     }
 }
 
-/// <summary>Coalesce byte callbacks while retaining every ordered file-state transition; drain on UI thread.</summary>
+/// <summary>Coalesce byte callbacks while retaining ordered file-state transitions; drain on UI thread.</summary>
 public sealed class TransferProgressBuffer : IProgress<DeploymentTransferProgress>
 {
-    private readonly ConcurrentQueue<DeploymentTransferProgress> _states = new();
-    private readonly ConcurrentDictionary<int, DeploymentTransferProgress> _bytes = new();
+    private readonly object _gate = new();
+    private readonly Queue<DeploymentTransferProgress> _states = new();
+    private readonly Dictionary<int, DeploymentTransferProgress> _bytes = new();
+    private readonly HashSet<int> _finished = new();
+
     public void Report(DeploymentTransferProgress value)
     {
-        if (value.Bytes is not null) _bytes[value.OperationIndex] = value;
-        else _states.Enqueue(value);
+        lock (_gate)
+        {
+            if (_finished.Contains(value.OperationIndex)) return;
+            var terminal = value.State is not (DeploymentTransferState.Pending or DeploymentTransferState.Uploading or DeploymentTransferState.Deleting);
+            if (terminal)
+            {
+                // A tiny file can complete between UI ticks. Preserve its last
+                // measured bytes before the terminal state freezes the row.
+                if (_bytes.Remove(value.OperationIndex, out var latest)) _states.Enqueue(latest);
+                _finished.Add(value.OperationIndex);
+                _states.Enqueue(value);
+            }
+            else if (value.Bytes is not null) _bytes[value.OperationIndex] = value;
+            else _states.Enqueue(value);
+        }
     }
+
     public void DrainTo(TransferMonitor monitor)
     {
-        while (_states.TryDequeue(out var state)) monitor.Apply(state);
-        foreach (var key in _bytes.Keys)
-            if (_bytes.TryRemove(key, out var bytes)) monitor.Apply(bytes);
+        DeploymentTransferProgress[] states;
+        DeploymentTransferProgress[] bytes;
+        lock (_gate)
+        {
+            states = _states.ToArray();
+            _states.Clear();
+            bytes = _bytes.Values.ToArray();
+            _bytes.Clear();
+        }
+        foreach (var state in states) monitor.Apply(state);
+        foreach (var update in bytes) monitor.Apply(update);
     }
 }

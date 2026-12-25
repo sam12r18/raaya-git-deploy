@@ -959,16 +959,16 @@
 
     </Grid>
     <StackPanel Grid.Row="1" Spacing="5"><TextBlock x:Name="TransferCountText" FontWeight="SemiBold"/><ProgressBar x:Name="TransferTotalProgress" Minimum="0" Maximum="1" Value="0"/><TextBlock x:Name="TransferOutcomeText" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/></StackPanel>
-    <Border Grid.Row="2" Background="{ThemeResource WorkbenchSoftFillBrush}" CornerRadius="6" Padding="8"><StackPanel Spacing="4"><TextBlock x:Name="TransferCurrentText" TextWrapping="Wrap" FontWeight="SemiBold"/><TextBlock x:Name="TransferSpeedText" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/><ProgressBar x:Name="TransferFileProgress" Maximum="100" IsIndeterminate="True" Visibility="Collapsed"/></StackPanel></Border>
+    <Border Grid.Row="2" Background="{ThemeResource WorkbenchSoftFillBrush}" CornerRadius="6" Padding="8"><StackPanel Spacing="4"><TextBlock x:Name="TransferCurrentText" TextWrapping="Wrap" FontWeight="SemiBold"/><TextBlock x:Name="TransferSpeedText" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/></StackPanel></Border>
     <ListView Grid.Row="3" x:Name="TransferRowsList" ScrollViewer.VerticalScrollMode="Enabled" ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.IsVerticalScrollChainingEnabled="False" SelectionMode="None">
       <ListView.ItemContainerStyle><Style TargetType="ListViewItem"><Setter Property="HorizontalContentAlignment" Value="Stretch"/></Style></ListView.ItemContainerStyle>
       <ListView.ItemTemplate><DataTemplate><Grid Padding="6,4" ColumnSpacing="8"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
         <TextBlock Text="{Binding LocalPath}" FontFamily="Consolas" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding LocalPath}"/>
         <TextBlock Grid.Column="1" Text="{Binding RemotePath}" FontFamily="Consolas" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding RemotePath}"/>
-        <TextBlock Grid.Column="2" Text="{Binding State}" FontWeight="SemiBold"/>
-        <TextBlock Grid.Row="1" Grid.ColumnSpan="2" Text="{Binding Reason}" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-        <TextBlock Grid.Row="1" Grid.Column="2" Text="{Binding ByteText}" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+        <TextBlock Grid.Column="2" Text="{Binding StatusText}" FontWeight="SemiBold" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" MaxWidth="360" ToolTipService.ToolTip="{Binding StatusText}"/>
+        <ProgressBar Grid.Row="1" Grid.ColumnSpan="2" Minimum="0" Maximum="100" Value="{Binding ProgressValue}" IsIndeterminate="{Binding IsProgressIndeterminate}" Opacity="{Binding ProgressOpacity}" Height="4" Margin="0,3" HorizontalAlignment="Stretch"/>
+        <TextBlock Grid.Row="1" Grid.Column="2" Text="{Binding Reason}" TextWrapping="Wrap" MaxWidth="360" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
       </Grid></DataTemplate></ListView.ItemTemplate>
     </ListView>
   </Grid>

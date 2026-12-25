@@ -133,6 +133,83 @@ public sealed class FtpRemoteTransport : IRemoteTransport, IRemoteBlobReader, IR
         await client.UploadWithProgressAsync(localPath, remotePath, progress, cancellationToken).ConfigureAwait(false);
     }
 
+    /// <summary>Open a private connection for one reviewed, sequential upload-only run.</summary>
+    public async Task<IRemoteUploadSession?> OpenUploadSessionAsync(ServerProfile profile, CancellationToken cancellationToken)
+    {
+        ServerProfile? connectedProfile = null;
+        FtpCredential? connectedCredential = null;
+        var client = await ConnectForSavedProfileAsync(profile, cancellationToken, onConnected: (effective, credential) =>
+        {
+            connectedProfile = effective;
+            connectedCredential = credential;
+        }).ConfigureAwait(false);
+        try
+        {
+            return new FtpUploadSession(this, client,
+                connectedProfile ?? throw new InvalidOperationException("FTP connected profile unavailable."),
+                connectedCredential ?? throw new InvalidOperationException("FTP connected credential unavailable."));
+        }
+        catch
+        {
+            try { await client.DisposeAsync().ConfigureAwait(false); } catch { }
+            throw;
+        }
+    }
+
+    private sealed class FtpUploadSession(
+        FtpRemoteTransport owner, IFtpClientAdapter client, ServerProfile effective, FtpCredential connectedCredential)
+        : IRemoteUploadSession
+    {
+        private bool _faulted;
+        private bool _disposed;
+        private int _inUse;
+
+        public async Task UploadAsync(string localPath, string remotePath, IProgress<TransferByteProgress>? progress,
+            CancellationToken cancellationToken)
+        {
+            if (_disposed || _faulted || Interlocked.CompareExchange(ref _inUse, 1, 0) != 0)
+                throw new InvalidOperationException("This reviewed FTP upload connection is no longer available for a file.");
+            try
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                // Recheck the exact saved target, credentials and trust policy
+                // before each mutation, without reauthenticating the connection.
+                if (owner._profileStore is not null)
+                {
+                    ServerProfile current;
+                    try { current = await owner.ReadExactSavedTargetAsync(effective, cancellationToken).ConfigureAwait(false); }
+                    catch (InvalidOperationException exception)
+                    { throw new RemoteUploadSessionInvalidatedException(exception.Message, exception); }
+                    if (effective.Transport == ServerTransportKind.Ftps &&
+                        (!string.Equals(effective.FtpsCertificateSha256, current.FtpsCertificateSha256, StringComparison.OrdinalIgnoreCase) ||
+                            effective.FtpsCertificateAutoPinned != current.FtpsCertificateAutoPinned))
+                        throw new RemoteUploadSessionInvalidatedException("The saved FTPS certificate setting changed. Review the target and run Dry Run again.");
+                }
+                var credential = await owner._credentialResolver.ResolveAsync(effective, cancellationToken).ConfigureAwait(false);
+                if (credential != connectedCredential)
+                    throw new RemoteUploadSessionInvalidatedException("The saved FTP credential changed. Review the target and run Dry Run again.");
+                cancellationToken.ThrowIfCancellationRequested();
+                if (progress is null)
+                    await client.UploadAsync(localPath, remotePath, cancellationToken).ConfigureAwait(false);
+                else
+                    await client.UploadWithProgressAsync(localPath, remotePath, progress, cancellationToken).ConfigureAwait(false);
+            }
+            catch
+            {
+                _faulted = true;
+                throw;
+            }
+            finally { Interlocked.Exchange(ref _inUse, 0); }
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            if (_disposed) return;
+            _disposed = true;
+            await client.DisposeAsync().ConfigureAwait(false);
+        }
+    }
+
     public async Task<RemoteFilePreview> ReadFilePreviewAsync(ServerProfile profile,string path,CancellationToken ct)
     {
         await using var client=await ConnectForSavedProfileAsync(profile,ct).ConfigureAwait(false);
@@ -154,10 +231,11 @@ public sealed class FtpRemoteTransport : IRemoteTransport, IRemoteBlobReader, IR
         await client.DeleteAsync(remotePath, cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task<IFtpClientAdapter> ConnectForSavedProfileAsync(ServerProfile profile, CancellationToken cancellationToken, Action<FtpProbeStage>? onStage = null)
+    private async Task<IFtpClientAdapter> ConnectForSavedProfileAsync(ServerProfile profile, CancellationToken cancellationToken,
+        Action<FtpProbeStage>? onStage = null, Action<ServerProfile, FtpCredential>? onConnected = null)
     {
         if (profile.Transport != ServerTransportKind.Ftps || _profileStore is null)
-            return await ConnectAsync(profile, cancellationToken, onStage).ConfigureAwait(false);
+            return await ConnectAsync(profile, cancellationToken, onStage, onConnected).ConfigureAwait(false);
 
         // Serialized first-use decision: concurrent operations cannot race and
         // each trust a different certificate for the same saved destination.
@@ -169,14 +247,14 @@ public sealed class FtpRemoteTransport : IRemoteTransport, IRemoteBlobReader, IR
                 !string.Equals(profile.FtpsCertificateSha256, saved.FtpsCertificateSha256, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("The saved FTPS certificate setting changed. Review the target and run Dry Run again.");
             var effective = profile with { FtpsCertificateSha256 = saved.FtpsCertificateSha256, FtpsCertificateAutoPinned = saved.FtpsCertificateAutoPinned };
-            try { return await ConnectAsync(effective, cancellationToken, onStage).ConfigureAwait(false); }
+            try { return await ConnectAsync(effective, cancellationToken, onStage, onConnected).ConfigureAwait(false); }
             catch (FtpsCertificateRejectedException ex) when (effective.FtpsCertificateSha256 is null && ex.Candidate is { CanAutoPin: true })
             {
                 var presented = ex.Candidate!;
                 if (!string.Equals(presented.Host, effective.Host, StringComparison.OrdinalIgnoreCase) || presented.Port != effective.Port)
                     throw;
                 var pinned = effective with { FtpsCertificateSha256 = presented.Sha256, FtpsCertificateAutoPinned = true };
-                var client = await ConnectAsync(pinned, cancellationToken, onStage).ConfigureAwait(false);
+                var client = await ConnectAsync(pinned, cancellationToken, onStage, onConnected).ConfigureAwait(false);
                 try
                 {
                     // Confirm the remote root and TLS-protected data path before
@@ -217,7 +295,8 @@ public sealed class FtpRemoteTransport : IRemoteTransport, IRemoteBlobReader, IR
     private async Task<IFtpClientAdapter> ConnectAsync(
         ServerProfile profile,
         CancellationToken cancellationToken,
-        Action<FtpProbeStage>? onStage = null)
+        Action<FtpProbeStage>? onStage = null,
+        Action<ServerProfile, FtpCredential>? onConnected = null)
     {
         ArgumentNullException.ThrowIfNull(profile);
         cancellationToken.ThrowIfCancellationRequested();
@@ -251,6 +330,7 @@ public sealed class FtpRemoteTransport : IRemoteTransport, IRemoteBlobReader, IR
                 credential,
                 useTls: profile.Transport == ServerTransportKind.Ftps,
                 cancellationToken).ConfigureAwait(false);
+            onConnected?.Invoke(profile, credential);
             return client;
         }
         catch

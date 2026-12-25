@@ -33,6 +33,9 @@ public sealed class RemoteTransportRouter : IRemoteTransport, IRemoteBlobReader,
         IProgress<TransferByteProgress> progress, CancellationToken cancellationToken) =>
         Resolve(profile).UploadWithProgressAsync(profile, localPath, remotePath, progress, cancellationToken);
 
+    public Task<IRemoteUploadSession?> OpenUploadSessionAsync(ServerProfile profile, CancellationToken cancellationToken) =>
+        Resolve(profile).OpenUploadSessionAsync(profile, cancellationToken);
+
     public Task DeleteAsync(ServerProfile profile, string remotePath, CancellationToken cancellationToken) =>
         Resolve(profile).DeleteAsync(profile, remotePath, cancellationToken);
 

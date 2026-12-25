@@ -30,7 +30,8 @@ public sealed class DeploymentExecutor(IRemoteTransport transport)
         DeploymentPlan plan,
         CancellationToken cancellationToken,
         CancellationToken stopAfterCurrent = default,
-        IProgress<DeploymentTransferProgress>? progress = null)
+        IProgress<DeploymentTransferProgress>? progress = null,
+        bool preferReusableUploadConnection = false)
     {
         if (plan.IsDryRun)
             throw new InvalidOperationException("A dry-run deployment plan cannot mutate the remote server.");
@@ -67,37 +68,78 @@ public sealed class DeploymentExecutor(IRemoteTransport transport)
         foreach (var item in skips)
             Notify(item.Index, DeploymentTransferState.Skipped, item.Operation.SkipReason ?? "Not transferred by the reviewed deployment plan.");
 
-        foreach (var item in uploads)
+        // A reusable connection is strictly an opt-in upload-only optimization.
+        // Plans with deletes retain the previous per-file connection and phase ordering.
+        var tryUploadSession = preferReusableUploadConnection && uploads.Length > 1 && deletes.Length == 0 &&
+            profile.Transport is ServerTransportKind.Ftp or ServerTransportKind.Ftps;
+        IRemoteUploadSession? uploadSession = null;
+        string? uploadSessionInvalidated = null;
+
+        async ValueTask CloseSessionAsync()
         {
-            var operation = item.Operation;
-            if (stopAfterCurrent.IsCancellationRequested)
+            if (uploadSession is not { } session) return;
+            uploadSession = null;
+            // Each successful file has already received the transport's final
+            // acknowledgement. A failed QUIT/disposal is not another file transfer
+            // and cannot undo that acknowledgement or justify retrying it.
+            try { await session.DisposeAsync().ConfigureAwait(false); }
+            catch (Exception) { }
+        }
+
+        try
+        {
+            foreach (var item in uploads)
             {
-                stopped = true;
-                Record(item, DeploymentItemStatus.Blocked, stopReason, stoppedByUser: true);
-                continue;
-            }
-            cancellationToken.ThrowIfCancellationRequested();
-            Notify(item.Index, DeploymentTransferState.Uploading);
-            try
-            {
-                if (progress is null)
-                    await transport.UploadAsync(profile, operation.LocalPath, operation.RemotePath, cancellationToken).ConfigureAwait(false);
-                else
-                    await transport.UploadWithProgressAsync(profile, operation.LocalPath, operation.RemotePath,
-                        new InlineProgress<TransferByteProgress>(bytes => Notify(item.Index, DeploymentTransferState.Uploading, bytes: bytes)),
-                        cancellationToken).ConfigureAwait(false);
-                Record(item, DeploymentItemStatus.Succeeded);
-            }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-            {
-                throw;
-            }
-            catch (Exception exception)
-            {
-                uploadFailed = true;
-                Record(item, DeploymentItemStatus.Failed, exception.Message);
+                var operation = item.Operation;
+                if (stopAfterCurrent.IsCancellationRequested)
+                {
+                    stopped = true;
+                    Record(item, DeploymentItemStatus.Blocked, stopReason, stoppedByUser: true);
+                    continue;
+                }
+                cancellationToken.ThrowIfCancellationRequested();
+                if (uploadSessionInvalidated is not null)
+                {
+                    Record(item, DeploymentItemStatus.Blocked, uploadSessionInvalidated);
+                    continue;
+                }
+                Notify(item.Index, DeploymentTransferState.Uploading);
+                try
+                {
+                    if (tryUploadSession && uploadSession is null)
+                    {
+                        uploadSession = await transport.OpenUploadSessionAsync(profile, cancellationToken).ConfigureAwait(false);
+                        if (uploadSession is null) tryUploadSession = false; // Unsupported, not a connection failure.
+                    }
+
+                    var byteProgress = progress is null ? null :
+                        new InlineProgress<TransferByteProgress>(bytes => Notify(item.Index, DeploymentTransferState.Uploading, bytes: bytes));
+                    if (uploadSession is not null)
+                        await uploadSession.UploadAsync(operation.LocalPath, operation.RemotePath, byteProgress, cancellationToken).ConfigureAwait(false);
+                    else if (byteProgress is null)
+                        await transport.UploadAsync(profile, operation.LocalPath, operation.RemotePath, cancellationToken).ConfigureAwait(false);
+                    else
+                        await transport.UploadWithProgressAsync(profile, operation.LocalPath, operation.RemotePath, byteProgress,
+                            cancellationToken).ConfigureAwait(false);
+                    Record(item, DeploymentItemStatus.Succeeded);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception exception)
+                {
+                    uploadFailed = true;
+                    if (exception is RemoteUploadSessionInvalidatedException)
+                        uploadSessionInvalidated = "Upload blocked because the saved target or credentials changed. Review again before retrying.";
+                    Record(item, DeploymentItemStatus.Failed, exception.Message);
+                    // Never replay a file after an ambiguous failure. Retire this
+                    // connection; a later independently reviewed file may open one.
+                    await CloseSessionAsync().ConfigureAwait(false);
+                }
             }
         }
+        finally { await CloseSessionAsync().ConfigureAwait(false); }
 
         foreach (var item in skips)
             results.Add(new(item.Operation, DeploymentItemStatus.Skipped,

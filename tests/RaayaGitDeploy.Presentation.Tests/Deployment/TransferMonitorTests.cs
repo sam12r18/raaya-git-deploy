@@ -124,6 +124,55 @@ public sealed class TransferMonitorTests
         Assert.Equal(0,none.EligibleTotal);Assert.Equal(0,none.EligibleRemaining);
     }
 
+    [Fact]
+    public void UploadingRowsMoveToTopWithoutChangingReviewedOperationIndices()
+    {
+        var root = Path.GetTempPath();
+        var operations = Enumerable.Range(0, 4)
+            .Select(i => new DeploymentOperation(DeploymentOperationKind.Upload, Path.Combine(root, $"{i}.js"), $"/{i}.js")).ToArray();
+        var monitor = new TransferMonitor(root, operations);
+        monitor.Apply(new(2, DeploymentTransferState.Uploading, Bytes: new(40, 100, 1024)));
+        monitor.Apply(new(3, DeploymentTransferState.Uploading, Bytes: new(20, 100, null)));
+        Assert.Equal([operations[2], operations[3], operations[0], operations[1]], monitor.DisplayRows.Select(row => row.Operation).ToArray());
+        Assert.Equal(operations, monitor.Rows.Select(row => row.Operation).ToArray());
+        Assert.Equal(40d, monitor.Rows[2].ProgressValue);
+        Assert.False(monitor.Rows[2].IsProgressIndeterminate);
+        monitor.Apply(new(3, DeploymentTransferState.Succeeded));
+        Assert.Equal([operations[2], operations[0], operations[1], operations[3]], monitor.DisplayRows.Select(row => row.Operation).ToArray());
+        Assert.Same(monitor.Rows[2], monitor.Current);
+        Assert.Equal(100d, monitor.Rows[3].ProgressValue);
+        Assert.Contains("Success", monitor.Rows[3].StatusText);
+        Assert.Contains("100%", monitor.Rows[3].StatusText);
+        monitor.Apply(new(2, DeploymentTransferState.Succeeded));
+        Assert.Equal(operations, monitor.DisplayRows.Select(row => row.Operation).ToArray());
+    }
+
+    [Fact]
+    public void ShortFilesRetainMeasuredSizeAndFailureKeepsPartialProgressEvenWithoutIntermediateDrain()
+    {
+        var root = Path.GetTempPath();
+        var operations = Enumerable.Range(0, 2)
+            .Select(i => new DeploymentOperation(DeploymentOperationKind.Upload, Path.Combine(root, $"{i}.js"), $"/{i}.js")).ToArray();
+        var monitor = new TransferMonitor(root, operations);
+        var buffer = new TransferProgressBuffer();
+        buffer.Report(new(0, DeploymentTransferState.Uploading));
+        buffer.Report(new(0, DeploymentTransferState.Uploading, Bytes: new(75, 100, 1024)));
+        buffer.Report(new(0, DeploymentTransferState.Succeeded));
+        buffer.Report(new(0, DeploymentTransferState.Uploading, Bytes: new(10, 100, 1024))); // late callback
+        buffer.Report(new(1, DeploymentTransferState.Uploading));
+        buffer.Report(new(1, DeploymentTransferState.Uploading, Bytes: new(15, 50, null)));
+        buffer.Report(new(1, DeploymentTransferState.Failed, "Connection closed"));
+        buffer.DrainTo(monitor);
+        Assert.Equal(100L, monitor.Rows[0].Bytes!.TransferredBytes);
+        Assert.Equal(100L, monitor.Rows[0].Bytes!.TotalBytes);
+        Assert.Contains("100%", monitor.Rows[0].StatusText);
+        Assert.Equal(15L, monitor.Rows[1].Bytes!.TransferredBytes);
+        Assert.Equal(30d, monitor.Rows[1].ProgressValue);
+        Assert.Contains("30%", monitor.Rows[1].StatusText);
+        Assert.Equal("Connection closed", monitor.Rows[1].Reason);
+        Assert.Equal(2, monitor.Finished);
+    }
+
     private sealed class DelayedTransport : IRemoteTransport
     {
         public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);

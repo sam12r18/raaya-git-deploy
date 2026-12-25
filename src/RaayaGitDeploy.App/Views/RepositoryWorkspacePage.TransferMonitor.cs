@@ -18,7 +18,7 @@ public sealed partial class RepositoryWorkspacePage
         _transferMonitor = new TransferMonitor(RequiredRepository(), review.Operations);
         _transferProgress = new TransferProgressBuffer();
         TransferMonitorTarget.Text = $"{target.DisplayName} • {target.Transport} • {target.Host}:{target.Port} • {target.RemoteRoot}";
-        TransferRowsList.ItemsSource = _transferMonitor.Rows;
+        TransferRowsList.ItemsSource = _transferMonitor.DisplayRows;
         TransferMonitorButton.IsEnabled = true;
         TransferQueueButton.IsEnabled = false;
         ShowTransferMonitor();
@@ -50,13 +50,6 @@ public sealed partial class RepositoryWorkspacePage
             : $"{current.State}: {current.LocalPath} → {current.RemotePath}";
         TransferSpeedText.Text = current?.ByteText is { Length: > 0 } bytes ? bytes :
             current is not null ? "Byte progress unavailable or connecting…" : "";
-        TransferFileProgress.Visibility = current is null ? Visibility.Collapsed : Visibility.Visible;
-        if (current?.Bytes is { TotalBytes: long total } measured && total > 0)
-        {
-            TransferFileProgress.IsIndeterminate = false;
-            TransferFileProgress.Value = Math.Clamp(measured.TransferredBytes * 100d / total, 0, 100);
-        }
-        else TransferFileProgress.IsIndeterminate = true;
         TransferOutcomeText.Text = $"{monitor.Uploaded} uploaded • {monitor.Skipped} skipped • {monitor.Failed} failed • {monitor.Blocked} blocked/stopped";
     }
 
@@ -110,7 +103,6 @@ public sealed partial class RepositoryWorkspacePage
         TransferRowsList.ItemsSource = null;
         TransferMonitorTarget.Text = TransferCountText.Text = TransferOutcomeText.Text = TransferCurrentText.Text = TransferSpeedText.Text = "";
         TransferTotalProgress.Value = 0;
-        TransferFileProgress.Visibility = Visibility.Collapsed;
         TransferMonitorButton.IsEnabled = false;
         TransferQueueButton.IsEnabled = true;
         TransferMonitorPane.Visibility = Visibility.Collapsed;
