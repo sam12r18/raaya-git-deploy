@@ -8,13 +8,27 @@ namespace RaayaGitDeploy.App.Views;
 
 public sealed partial class RepositoryWorkspacePage
 {
-    private bool _terminalShortcutDialogOpen;
+    private bool _shortcutListBinding;
+    private bool _shortcutMenuArmed;
+    private bool _shortcutExecuting;
+    private bool _shortcutListLoading;
+    private int _shortcutMenuGeneration;
+    private TerminalTab? _shortcutArmedTab;
 
-    private bool CanRunTerminalShortcut(TerminalTab tab) =>
-        !_terminalClosing && !_terminalOperationBusy && !_testOutputVisible &&
-        _testRunCancellation is null && !_projectInitializing && !_projectSettingsOpen &&
-        _terminalRendererIsReady && TerminalTabs.Selected == tab && CanSendTerminalInput(tab) &&
-        tab.IsForProject(ViewModel.RepositoryPath) && tab.Terminal.ReadyShortcutDirectory is not null;
+    private string? TerminalShortcutBlockReason(TerminalTab? tab)
+    {
+        if (_terminalClosing || _terminalOperationBusy || _projectInitializing || _projectSettingsOpen || _shortcutExecuting)
+            return "Terminal is busy.";
+        if (_testOutputVisible || _testRunCancellation is not null)
+            return "Switch to Shell after the current test.";
+        if (tab is null || !_terminalRendererIsReady || !CanSendTerminalInput(tab) || TerminalTabs.Selected != tab)
+            return "Open a live PowerShell tab.";
+        if (!tab.IsForProject(ViewModel.RepositoryPath))
+            return "Select or open a PowerShell tab for the current project.";
+        if (tab.Terminal.ReadyShortcutDirectory is null)
+            return "Waiting for a fresh empty PowerShell prompt. Finish input, then press Enter or Ctrl+C.";
+        return null;
+    }
 
     private static string ExpectedCommandDirectory(SavedCommand command, TerminalTab tab) =>
         string.IsNullOrWhiteSpace(command.WorkingDirectoryOverride) ? tab.RepositoryPath : command.WorkingDirectoryOverride!;
@@ -34,8 +48,74 @@ public sealed partial class RepositoryWorkspacePage
     private void TerminalBackFromCommands_Click(object sender, RoutedEventArgs e) =>
         NavigateToSection(WorkspaceSection.Terminal);
 
-    private async void TerminalRunCommand_Click(object sender, RoutedEventArgs e) =>
-        await ConfirmTerminalCommandAsync(null);
+    private async Task LoadTerminalShortcutListAsync()
+    {
+        if (_shortcutListLoading) return;
+        _shortcutListLoading = true;
+        _shortcutListBinding = true;
+        _shortcutMenuArmed = false;
+        try
+        {
+            await _commands.LoadAsync(CancellationToken.None);
+            TerminalSavedCommandsPicker.ItemsSource = _commands.Commands.ToArray();
+            TerminalSavedCommandsPicker.SelectedIndex = -1;
+        }
+        catch (Exception ex) { ShowError(ex.Message); }
+        finally
+        {
+            _shortcutListBinding = _shortcutListLoading = false;
+            RefreshTerminalShortcutAvailability(TerminalTabs.Selected);
+        }
+    }
+
+    private void RefreshTerminalShortcutAvailability(TerminalTab? tab)
+    {
+        if (TerminalSavedCommandsPicker is null || TerminalCommandStatus is null) return;
+        var reason = TerminalShortcutBlockReason(tab);
+        var hasCommands = TerminalSavedCommandsPicker.Items.Count > 0;
+        TerminalSavedCommandsPicker.IsEnabled = reason is null && hasCommands && !_shortcutListLoading;
+        TerminalCommandStatus.Text = _shortcutListLoading ? "Loading saved commands…" :
+            !hasCommands ? "No saved commands. Choose New command to add one." :
+            reason ?? "Choosing a saved command runs it immediately in this shell.";
+        ToolTipService.SetToolTip(TerminalSavedCommandsPicker, TerminalCommandStatus.Text);
+    }
+
+    private void TerminalCommandPickerOpened(object sender, object e)
+    {
+        _shortcutMenuGeneration++;
+        _shortcutArmedTab = TerminalTabs.Selected;
+        _shortcutMenuArmed = !_shortcutListBinding && !_shortcutExecuting && TerminalShortcutBlockReason(_shortcutArmedTab) is null;
+    }
+
+    private void TerminalCommandPickerClosed(object sender, object e)
+    {
+        // WinUI Committed selection is raised when a choice commits and the menu closes.
+        // Clear arming next dispatcher turn as event ordering can vary.
+        var generation = _shortcutMenuGeneration;
+        DispatcherQueue.TryEnqueue(() => { if (generation == _shortcutMenuGeneration) _shortcutMenuArmed = false; });
+    }
+
+    private void ResetTerminalCommandPicker()
+    {
+        _shortcutListBinding = true;
+        try { TerminalSavedCommandsPicker.SelectedIndex = -1; }
+        finally { _shortcutListBinding = false; }
+    }
+
+    private async void TerminalCommandPickerSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_shortcutListBinding || TerminalSavedCommandsPicker.SelectedItem is not SavedCommand selected) return;
+        if (!_shortcutMenuArmed || _shortcutExecuting || _shortcutArmedTab != TerminalTabs.Selected)
+        {
+            // Programmatic binding or arrow keys on a closed control never execute a command.
+            ResetTerminalCommandPicker();
+            return;
+        }
+        _shortcutMenuArmed = false;
+        _shortcutArmedTab = null;
+        try { await RunTerminalShortcutAsync(selected); }
+        finally { ResetTerminalCommandPicker(); }
+    }
 
     private async Task RunCommandFromLibraryAsync()
     {
@@ -51,89 +131,56 @@ public sealed partial class RepositoryWorkspacePage
             ShowError("Save your command changes before running.");
             return;
         }
-        if (TerminalTabs.Selected is not { } tab || !CanRunTerminalShortcut(tab))
+        if (TerminalShortcutBlockReason(TerminalTabs.Selected) is { } reason)
         {
-            ShowError("Open Terminal, select the live PowerShell tab for this project, and return to a fresh prompt in the correct working directory.");
+            ShowError(reason);
             return;
         }
         NavigateToSection(WorkspaceSection.Terminal);
-        await ConfirmTerminalCommandAsync(selected);
+        await RunTerminalShortcutAsync(selected);
     }
 
-    private async Task ConfirmTerminalCommandAsync(SavedCommand? preselected)
+    private async Task RunTerminalShortcutAsync(SavedCommand selected)
     {
-        if (_terminalShortcutDialogOpen) return;
-        if (TerminalTabs.Selected is not { } tab || !CanRunTerminalShortcut(tab))
+        var tab = TerminalTabs.Selected;
+        var blockReason = TerminalShortcutBlockReason(tab);
+        if (blockReason is not null || tab is null)
         {
-            ShowError("Select a live PowerShell tab for this project. Finish the current command or clear partial input, press Enter, and wait for a fresh prompt in the required working directory.");
+            ShowError(blockReason ?? "No live PowerShell tab.");
             return;
         }
-        _terminalShortcutDialogOpen = true;
+        if (!CommandMatchesTerminal(selected, tab))
+        {
+            ShowError("Only single-line commands are supported; the current shell directory must match the command's required directory. Open the correct directory or edit the command.");
+            return;
+        }
+        // Never queue a shortcut behind pending keyboard input or a session operation.
+        if (!_terminalInputGate.Wait(0))
+        {
+            ShowError("The terminal is receiving input. Try again at a fresh prompt.");
+            return;
+        }
         try
         {
-            if (preselected is null) await _commands.LoadAsync(CancellationToken.None);
-            if (!CanRunTerminalShortcut(tab)) return;
-            var available = _commands.Commands.ToArray();
-            if (available.Length == 0)
+            if (TerminalShortcutBlockReason(tab) is not null || !CommandMatchesTerminal(selected, tab))
             {
-                ShowError("No saved commands. Use New command to create one.");
+                ShowError("The shell changed. Nothing was sent.");
                 return;
             }
-            var selector = new ComboBox { Header = "Saved command", ItemsSource = available,
-                DisplayMemberPath = "Name", HorizontalAlignment = HorizontalAlignment.Stretch };
-            var commandPreview = new TextBox { Header = "Exact command", IsReadOnly = true,
-                TextWrapping = TextWrapping.Wrap, AcceptsReturn = true, MinHeight = 75,
-                FontFamily = new Microsoft.UI.Xaml.Media.FontFamily("Consolas") };
-            var detail = new TextBlock { TextWrapping = TextWrapping.Wrap };
-            var panel = new StackPanel { Spacing = 10, MinWidth = 320 };
-            panel.Children.Add(new TextBlock { Text = $"Session: {tab.Label}\nProject: {tab.RepositoryPath}\nCurrent shell directory: {tab.Terminal.ReadyShortcutDirectory}",
-                TextWrapping = TextWrapping.Wrap });
-            panel.Children.Add(selector);
-            panel.Children.Add(commandPreview);
-            panel.Children.Add(detail);
-            panel.Children.Add(new TextBlock { Text = "Verify the visible PowerShell prompt is empty and ready. Run sends the selected line and Enter immediately. Commands may change files or data.", TextWrapping = TextWrapping.Wrap });
-            var dialog = new ContentDialog { XamlRoot = XamlRoot, Title = "Run a saved command",
-                Content = panel, IsPrimaryButtonEnabled = false, PrimaryButtonText = "Run command",
-                CloseButtonText = "Cancel", DefaultButton = ContentDialogButton.Close };
-            void RefreshSelection()
+            _shortcutExecuting = true;
+            if (!await tab.Terminal.TrySendSavedCommandAsync(selected.CommandText, ExpectedCommandDirectory(selected, tab), CancellationToken.None))
             {
-                var command = selector.SelectedItem as SavedCommand;
-                commandPreview.Text = command?.CommandText ?? string.Empty;
-                var compatible = command is not null && CommandMatchesTerminal(command, tab);
-                detail.Text = command is null ? "Choose a command to review." :
-                    compatible ? "Working directory: " + ExpectedCommandDirectory(command, tab) :
-                    "Cannot run here: only safe single-line commands whose required directory matches the current shell directory are supported. Change to the command\u0027s directory in this terminal or edit the command.";
-                dialog.IsPrimaryButtonEnabled = compatible;
-            }
-            selector.SelectionChanged += (_, _) => RefreshSelection();
-            if (preselected is not null) selector.SelectedItem = available.FirstOrDefault(c => c.Id == preselected.Id);
-            else if (available.Length == 1) selector.SelectedItem = available[0];
-            RefreshSelection();
-            if (await dialog.ShowAsync() != ContentDialogResult.Primary ||
-                selector.SelectedItem is not SavedCommand selected) return;
-            if (!CommandMatchesTerminal(selected, tab))
-            {
-                ShowError("The shell prompt or working directory changed. Nothing was sent.");
+                ShowError("The prompt or working directory changed. Nothing was sent.");
                 return;
             }
-            // Do not wait behind other pending terminal writes. Recheck the exact selected session.
-            if (!_terminalInputGate.Wait(0))
-            {
-                ShowError("The terminal is receiving input. Try again at a fresh prompt.");
-                return;
-            }
-            try
-            {
-                if (!CanRunTerminalShortcut(tab) || !await tab.Terminal.TrySendSavedCommandAsync(selected.CommandText, ExpectedCommandDirectory(selected, tab), CancellationToken.None))
-                {
-                    ShowError("The terminal changed or no fresh prompt is available. Nothing was sent.");
-                    return;
-                }
-            }
-            finally { _terminalInputGate.Release(); }
             PostTerminal(new { type = "focus", generation = tab.Id });
         }
         catch (Exception ex) { ShowError(ex.Message); }
-        finally { _terminalShortcutDialogOpen = false; RefreshTerminalSurface(); }
+        finally
+        {
+            _shortcutExecuting = false;
+            _terminalInputGate.Release();
+            RefreshTerminalSurface();
+        }
     }
 }

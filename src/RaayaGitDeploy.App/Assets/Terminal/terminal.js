@@ -67,6 +67,26 @@
     return session;
   }
 
+  // Read only the active normal buffer at the real cursor. Previous screen lines,
+  // alternate-screen programs and any nonblank text after the cursor are not prompts.
+  function cursorLine(term) {
+    const buffer = term.buffer.active;
+    if (buffer.type !== 'normal') return null;
+    const row = buffer.baseY + buffer.cursorY;
+    const line = buffer.getLine(row);
+    if (!line || line.translateToString(true, buffer.cursorX).length > 0) return null;
+    let text = line.translateToString(false, 0, buffer.cursorX);
+    let previous = line;
+    let number = row;
+    while (previous.isWrapped && number > 0) {
+      previous = buffer.getLine(--number);
+      if (!previous) return null;
+      text = previous.translateToString(false) + text;
+      if (text.length > 16384) return null;
+    }
+    return text;
+  }
+
   function fitToPane() {
     cancelAnimationFrame(nextFrame);
     nextFrame = requestAnimationFrame(() => {
@@ -114,7 +134,10 @@
       sessions.delete(id);
     } else if (message.type === 'output' && typeof message.data === 'string') {
       if (message.reset) term.reset();
-      term.write(message.data);
+      term.write(message.data, () => {
+        if (sessions.get(id) !== session || !Number.isSafeInteger(message.revision)) return;
+        post('prompt-snapshot', id, {revision: message.revision, line: cursorLine(term)});
+      });
     } else if (message.type === 'clear' && active === session) {
       term.clear();
     } else if (message.type === 'copy' && active === session) {

@@ -206,38 +206,55 @@ public sealed class TerminalViewModelTests
 
 
     [Fact]
-    public async Task Shortcut_requires_fresh_project_prompt_and_only_sends_one_explicit_line()
+    public async Task Shortcut_requires_fresh_rendered_prompt_and_only_sends_one_explicit_line()
     {
         var repo = Path.Combine(Path.GetTempPath(), "shortcut-repo");
         var session = new FakeTerminalSession { ShortcutPromptToken = "fixture" };
         var sut = new TerminalViewModel(new FakeTerminalSessionFactory(session));
         sut.SetRepository(repo);
         await sut.StartAsync(CancellationToken.None);
-        session.EmitOutput($"PS {repo}> ");
+        string Prompt(long serial, string directory) => $"PS {directory} [RD-fixture:{serial}]>";
+        long Render(string raw, string? line)
+        {
+            session.EmitOutput(raw);
+            Assert.True(sut.TryTakeRendererOutput(out _, out _, out var revision));
+            sut.ObserveRenderedPrompt(revision, line);
+            return revision;
+        }
+
+        Render($"PS {repo}> ", $"PS {repo}> ");
         Assert.False(sut.CanRunSavedCommand);
-        session.EmitOutput($"\r\nPS {repo} [RD-fixture:1]> ");
+        // Model the ConPTY redraw that left the old plain transcript's cursor wrong.
+        var firstLine = Prompt(1, repo);
+        var firstRevision = Render($"old\r\u001b[2K\u001b[32m{firstLine}\u001b[0m\u001b[2C", firstLine);
         Assert.True(sut.CanRunSavedCommand);
+        await sut.SendAsync("\u001b[12;44R", CancellationToken.None);
+        Assert.True(sut.CanRunSavedCommand); // A CPR response is not typed partial input.
         await sut.SendAsync("partial", CancellationToken.None);
-        session.EmitOutput("\u001b[0m");
+        Assert.False(sut.ObserveRenderedPrompt(firstRevision, firstLine)); // Stale output revision.
         Assert.False(sut.CanRunSavedCommand);
-        session.EmitOutput($"\r\nPS {repo} [RD-fixture:1]> ");
-        Assert.False(sut.CanRunSavedCommand);
-        session.EmitOutput($"\r\nPS {repo} [RD-fixture:2]> ");
-        Assert.False(sut.CanRunSavedCommand); // Even a new marker cannot append to outstanding partial input.
+        Render("\u001b[0m", firstLine);
+        Assert.False(sut.CanRunSavedCommand); // Old prompt serial cannot re-arm.
+        Render("\r\n" + Prompt(2, repo), Prompt(2, repo));
+        Assert.False(sut.CanRunSavedCommand); // New marker also cannot append to partial input.
         await sut.SendAsync("\u0003", CancellationToken.None);
-        session.EmitOutput($"\r\nPS {repo}-other [RD-fixture:3]> ");
+        Render("\r\n" + Prompt(3, repo + "-other"), Prompt(3, repo + "-other"));
         Assert.False(sut.CanRunSavedCommand);
         Assert.False(await sut.TrySendSavedCommandAsync("Get-Location", CancellationToken.None));
         Assert.True(sut.CanRunSavedCommandIn(repo + "-other"));
         Assert.True(await sut.TrySendSavedCommandAsync("Get-Location", repo + "-other", CancellationToken.None));
-        session.EmitOutput($"\r\nPS {repo} [RD-fixture:4]> ");
+        Render("\r\n" + Prompt(4, repo), Prompt(4, repo) + " ");
+        Assert.True(sut.CanRunSavedCommand);
+        Render("\u001b[?1049h", null);
+        Assert.False(sut.CanRunSavedCommand);
+        Render("\u001b[?1049l", Prompt(4, repo));
         Assert.True(sut.CanRunSavedCommand);
         Assert.False(await sut.TrySendSavedCommandAsync("npm run build\r\nphp artisan", CancellationToken.None));
         Assert.Equal("Get-Location\r", session.LastInput);
         Assert.True(await sut.TrySendSavedCommandAsync("npm run build", CancellationToken.None));
         Assert.Equal("npm run build\r", session.LastInput);
         Assert.False(await sut.TrySendSavedCommandAsync("php artisan", CancellationToken.None));
-        session.EmitOutput($"\r\nPS {repo} [RD-fixture:5]> ");
+        Render("\r\n" + Prompt(5, repo), Prompt(5, repo));
         Assert.True(sut.CanRunSavedCommand);
         await sut.StopAsync(CancellationToken.None);
         Assert.False(sut.CanRunSavedCommand);
@@ -266,7 +283,10 @@ public sealed class TerminalViewModelTests
         var current = Path.Combine(Path.GetTempPath(), "project-current");
         var tab = workspace.Add(original);
         await tab.Terminal.StartAsync(CancellationToken.None);
-        session.EmitOutput($"PS {original} [RD-fixture:1]> ");
+        var line = $"PS {original} [RD-fixture:1]> ";
+        session.EmitOutput(line);
+        Assert.True(tab.Terminal.TryTakeRendererOutput(out _, out _, out var revision));
+        Assert.True(tab.Terminal.ObserveRenderedPrompt(revision, line));
         Assert.True(tab.Terminal.CanRunSavedCommand);
         Assert.True(tab.IsForProject(original));
         Assert.False(workspace.Selected!.IsForProject(current));

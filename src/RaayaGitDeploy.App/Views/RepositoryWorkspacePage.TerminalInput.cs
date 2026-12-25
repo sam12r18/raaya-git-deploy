@@ -84,6 +84,7 @@ public sealed partial class RepositoryWorkspacePage
 
     private async Task OpenTerminalSectionAsync()
     {
+        await LoadTerminalShortcutListAsync();
         if(_testOutputVisible){ShowTestConsole();return;}
         RefreshTerminalSurface();
         if (TerminalTabs.Selected is not null)
@@ -161,17 +162,24 @@ public sealed partial class RepositoryWorkspacePage
         TerminalTabStrip.Children.Clear();
         foreach (var tab in TerminalTabs.Tabs)
         {
-            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
-            var select = new ToggleButton { Content = tab.Label, IsChecked = TerminalTabs.Selected == tab, MinHeight = 32 };
+            var selected = TerminalTabs.Selected == tab;
+            var chrome = new Border { Style = (Style)Resources[selected ? "TerminalTabChromeSelected" : "TerminalTabChrome"], Padding = new Thickness(1, 0, 3, 0) };
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 0 };
+            var transparent = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent);
+            var select = new Button { Content = new TextBlock { Text = tab.Label, FontWeight = selected ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal },
+                Background = transparent, BorderThickness = new Thickness(0), MinHeight = 28, Padding = new Thickness(8, 3, 4, 3) };
             ToolTipService.SetToolTip(select, tab.RepositoryPath);
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(select, selected ? tab.Label + " (selected)" : tab.Label);
             select.Click += (_, _) => { if (!_terminalOperationBusy) SelectTerminalTab(tab.Id); };
-            var close = new Button { Content = new SymbolIcon(Symbol.Cancel), MinWidth = 28, MinHeight = 32, Padding = new Thickness(4) };
+            var close = new Button { Content = new FontIcon { Glyph = "\uE711", FontSize = 10 },
+                Background = transparent, BorderThickness = new Thickness(0), MinWidth = 22, MinHeight = 22, Padding = new Thickness(2), VerticalAlignment = VerticalAlignment.Center };
             ToolTipService.SetToolTip(close, $"Close {tab.Label}");
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(close, $"Close {tab.Label}");
             close.Click += async (_, _) => await CloseTerminalTabAsync(tab.Id);
             row.Children.Add(select);
             row.Children.Add(close);
-            TerminalTabStrip.Children.Add(row);
+            chrome.Child = row;
+            TerminalTabStrip.Children.Add(chrome);
         }
     }
 
@@ -315,6 +323,12 @@ public sealed partial class RepositoryWorkspacePage
                         columns is >= 2 and <= 1000 && lines is >= 2 and <= 500)
                         await ResizeTerminalAsync(tab, columns, lines);
                     break;
+                case "prompt-snapshot":
+                    if (message.TryGetProperty("revision", out var revisionValue) && revisionValue.TryGetInt64(out var revision) &&
+                        message.TryGetProperty("line", out var lineValue) &&
+                        lineValue.ValueKind is JsonValueKind.String or JsonValueKind.Null)
+                        tab.Terminal.ObserveRenderedPrompt(revision, lineValue.ValueKind == JsonValueKind.String ? lineValue.GetString() : null);
+                    break;
                 case "input":
                     if (TryReadInputString(message, out var input))
                         await SendTerminalInputAsync(tab, input);
@@ -426,10 +440,7 @@ public sealed partial class RepositoryWorkspacePage
         TerminalStartButton.IsEnabled = !string.IsNullOrWhiteSpace(current) && !_terminalOperationBusy && TerminalTabs.Tabs.Count < TerminalTabWorkspace.MaximumTabs;
         TerminalStopButton.IsEnabled = selected?.Terminal.IsRunning == true && !_terminalOperationBusy;
         TerminalExternalButton.IsEnabled = !string.IsNullOrWhiteSpace(selected?.RepositoryPath ?? current);
-        TerminalRunCommandButton.IsEnabled = selected is not null && CanRunTerminalShortcut(selected) && !_terminalShortcutDialogOpen;
-        ToolTipService.SetToolTip(TerminalRunCommandButton, TerminalRunCommandButton.IsEnabled
-            ? "Select and review a saved command for this PowerShell tab"
-            : "Open this project's PowerShell tab and wait for a fresh empty prompt in the command's working directory.");
+        RefreshTerminalShortcutAvailability(selected);
         var selectedError = selected is not null && _terminalErrors.TryGetValue(selected.Id, out var error) ? error : null;
         TerminalState.Text = _terminalOperationBusy ? "Starting / stopping…" :
             _terminalFailure ?? selectedError ?? (selected?.Terminal.IsRunning == true ? "Running · PowerShell" : selected?.Terminal.ExitCode is int code ? $"Exited ({code})" : "Stopped");
@@ -437,10 +448,10 @@ public sealed partial class RepositoryWorkspacePage
         if (!_terminalRendererIsReady) return;
         foreach (var tab in TerminalTabs.Tabs)
         {
-            if (tab.Terminal.TryTakeRendererOutput(out var output, out var reset))
+            if (tab.Terminal.TryTakeRendererOutput(out var output, out var reset, out var revision))
             {
                 if (reset) output = "[Terminal output backlog exceeded the limit.]\r\n" + output;
-                PostTerminal(new { type = "output", generation = tab.Id, data = output, reset });
+                PostTerminal(new { type = "output", generation = tab.Id, data = output, reset, revision });
             }
             if (!_terminalLastRunning.TryGetValue(tab.Id, out var wasRunning) || wasRunning != tab.Terminal.IsRunning)
             {

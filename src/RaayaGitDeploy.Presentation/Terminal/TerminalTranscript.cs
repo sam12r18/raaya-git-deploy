@@ -17,8 +17,6 @@ internal sealed class TerminalTranscript(int capacity)
     private int _state; // 0=text, 1=ESC, 2=CSI, 3=OSC/string, 4=string ESC
 
     public string Text => _text.ToString();
-    public string? CurrentLineAtEnd => _state == 0 && _cursor == _text.Length
-        ? _text.ToString(_lineStart, _text.Length - _lineStart) : null;
 
     public void Append(string chunk)
     {

@@ -75,6 +75,16 @@
           <SolidColorBrush x:Key="CommitBadgeNotPublishedStrokeBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
         </ResourceDictionary>
       </ResourceDictionary.ThemeDictionaries>
+      <Style x:Key="TerminalTabChrome" TargetType="Border">
+        <Setter Property="Background" Value="{ThemeResource WorkbenchSoftFillBrush}"/>
+        <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}"/>
+        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="CornerRadius" Value="6"/>
+      </Style>
+      <Style x:Key="TerminalTabChromeSelected" TargetType="Border" BasedOn="{StaticResource TerminalTabChrome}">
+        <Setter Property="BorderBrush" Value="{ThemeResource WorkbenchAccentBrush}"/>
+        <Setter Property="BorderThickness" Value="2"/>
+      </Style>
       <Style x:Key="ProjectCardOpenButtonStyle" TargetType="Button">
         <Setter Property="Background" Value="Transparent"/><Setter Property="BorderThickness" Value="0"/>
         <Setter Property="Padding" Value="0"/><Setter Property="HorizontalContentAlignment" Value="Stretch"/>
@@ -654,15 +664,19 @@
     </Grid.RowDefinitions>
     <Grid ColumnSpacing="10">
         <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto" MaxWidth="260"/>
             <ColumnDefinition Width="*"/>
-            <ColumnDefinition Width="Auto"/>
         </Grid.ColumnDefinitions>
         <StackPanel Spacing="4" VerticalAlignment="Center">
             <TextBlock Text="Terminal" Style="{ThemeResource TitleTextBlockStyle}"/>
             <TextBlock x:Name="TerminalDirectory" Text="Open a repository to start PowerShell" FontFamily="Consolas" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
         </StackPanel>
-        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-            <Button Content="Shell" Click="TestShell_Click"/><Button Content="Test output" Click="TestOutput_Click"/><Button x:Name="TerminalStartButton" Click="TerminalStart_Click" ToolTipService.ToolTip="Open another PowerShell tab without stopping existing sessions" AutomationProperties.Name="New PowerShell session">
+        <ScrollViewer Grid.Column="1" HorizontalScrollBarVisibility="Auto" HorizontalScrollMode="Enabled" VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled"><StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+            <Button Content="Shell" Click="TestShell_Click"/><Button Content="Test output" Click="TestOutput_Click"/>
+            <Button Content="New command" Click="TerminalNewCommand_Click" ToolTipService.ToolTip="Create and manage commands in Saved commands"/>
+            <ComboBox x:Name="TerminalSavedCommandsPicker" MinWidth="190" MaxWidth="250" PlaceholderText="Run saved command…" IsEnabled="False" IsTextSearchEnabled="False" SelectionChangedTrigger="Committed" DropDownOpened="TerminalCommandPickerOpened" DropDownClosed="TerminalCommandPickerClosed" SelectionChanged="TerminalCommandPickerSelectionChanged" AutomationProperties.Name="Run saved command immediately">
+              <ComboBox.ItemTemplate><DataTemplate><StackPanel Spacing="2" ToolTipService.ToolTip="{Binding CommandText}"><TextBlock Text="{Binding Name}" FontWeight="SemiBold"/><TextBlock Text="{Binding CommandText}" FontFamily="Consolas" FontSize="11" TextTrimming="CharacterEllipsis" MaxWidth="320"/></StackPanel></DataTemplate></ComboBox.ItemTemplate>
+            </ComboBox><Button x:Name="TerminalStartButton" Click="TerminalStart_Click" ToolTipService.ToolTip="Open another PowerShell tab without stopping existing sessions" AutomationProperties.Name="New PowerShell session">
                 <StackPanel Orientation="Horizontal" Spacing="5"><SymbolIcon Symbol="Add"/><TextBlock Text="New terminal"/></StackPanel>
             </Button>
             <Button x:Name="TerminalExternalButton" Click="TerminalExternal_Click" Content="External PowerShell" ToolTipService.ToolTip="Open a separate PowerShell window in this repository"/>
@@ -670,14 +684,10 @@
             <Button Click="TerminalPaste_Click" ToolTipService.ToolTip="Paste" AutomationProperties.Name="Paste into terminal"><SymbolIcon Symbol="Paste"/></Button>
             <Button Click="TerminalClear_Click" ToolTipService.ToolTip="Clear scrollback" AutomationProperties.Name="Clear terminal scrollback"><SymbolIcon Symbol="Clear"/></Button>
             <Button x:Name="TerminalStopButton" Click="TerminalStop_Click" ToolTipService.ToolTip="Stop the shell" AutomationProperties.Name="Stop shell"><SymbolIcon Symbol="Stop"/></Button>
-        </StackPanel>
+        </StackPanel></ScrollViewer>
     </Grid>
     <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Auto" HorizontalScrollMode="Enabled" VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled">
-      <StackPanel Orientation="Horizontal" Spacing="8">
-        <Button Content="New command" Click="TerminalNewCommand_Click" ToolTipService.ToolTip="Create and manage commands in Saved commands"/>
-        <Button x:Name="TerminalRunCommandButton" Content="Run command" Click="TerminalRunCommand_Click" IsEnabled="False" ToolTipService.ToolTip="Select a saved command for the active PowerShell tab"/>
-        <StackPanel x:Name="TerminalTabStrip" Orientation="Horizontal" Spacing="6"/>
-      </StackPanel>
+      <StackPanel x:Name="TerminalTabStrip" Orientation="Horizontal" Spacing="6"/>
     </ScrollViewer>
     <Border x:Name="TerminalShellPane" Grid.Row="2" BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" CornerRadius="10" Background="#101318">
         <WebView2 x:Name="TerminalWebView"/>
@@ -692,7 +702,7 @@
     </Grid>
     <Grid Grid.Row="3" ColumnSpacing="12">
         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-        <TextBlock x:Name="TerminalState" Text="Stopped" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
+        <StackPanel Spacing="2"><TextBlock x:Name="TerminalState" Text="Stopped" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/><TextBlock x:Name="TerminalCommandStatus" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/></StackPanel>
         <TextBlock Grid.Column="1" Text="PowerShell · Ctrl+C interrupt · Ctrl+V paste" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="11"/>
     </Grid>
 </Grid>
