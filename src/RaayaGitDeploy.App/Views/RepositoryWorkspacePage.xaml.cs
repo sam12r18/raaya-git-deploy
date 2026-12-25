@@ -1,3 +1,4 @@
+using Microsoft.Extensions.DependencyInjection;
 using System.ComponentModel;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -332,7 +333,9 @@ public sealed partial class RepositoryWorkspacePage : Page
             ServerName.Text = profile?.DisplayName ?? string.Empty;
             ServerHost.Text = profile?.Host ?? string.Empty;
             ServerUsername.Text = profile?.Username ?? string.Empty;
-            ServerKeyReference.Text = profile?.Transport == ServerTransportKind.Sftp ? profile.KeyReference : string.Empty;
+            ServerKeyReference.Text = profile is {Transport:ServerTransportKind.Sftp,AuthenticationMode:ServerAuthenticationMode.SshKey} ? profile.KeyReference : string.Empty;
+            ServerSshAuthentication.SelectedIndex=profile?.AuthenticationMode==ServerAuthenticationMode.SshPassword?1:0;
+            SshHostKeyPin.Text=profile?.SshHostKeySha256 is { } sshPin?"SHA256:"+sshPin:string.Empty;
             // Do not repopulate the PasswordBox with a stored secret.
             ServerPassword.Password = string.Empty;
             var transport = profile?.Transport ?? ServerTransportKind.Ftps;
@@ -349,6 +352,8 @@ public sealed partial class RepositoryWorkspacePage : Page
         if (_populatingServerEditor) return;
         _automaticallyVerifiedFtpsDraft = null;
         if (FtpsCertificatePin is not null) FtpsCertificatePin.Text = string.Empty;
+        if(SshHostKeyPin is not null)SshHostKeyPin.Text=string.Empty;
+        if(ServerPassword is not null)ServerPassword.Password=string.Empty;
         UpdateServerTransportFields(SelectedServerTransport, resetDefaultPort: true);
     }
 
@@ -358,6 +363,8 @@ public sealed partial class RepositoryWorkspacePage : Page
         // A pin entered for a previous host, port or account must never carry over.
         _automaticallyVerifiedFtpsDraft = null;
         if (FtpsCertificatePin is not null) FtpsCertificatePin.Text = string.Empty;
+        if(SshHostKeyPin is not null)SshHostKeyPin.Text=string.Empty;
+        if(ServerPassword is not null&&UsesSshPassword)ServerPassword.Password=string.Empty;
         UpdateSavedPasswordHint();
     }
 
@@ -369,39 +376,68 @@ public sealed partial class RepositoryWorkspacePage : Page
         return ServerProfilePolicy.HasSameConnection(profile, ServerHost.Text, port, ServerUsername.Text, SelectedServerTransport);
     }
 
+    private bool UsesSshPassword=>ServerTransport?.SelectedIndex==0&&ServerSshAuthentication?.SelectedIndex==1;
+    private bool UsesProtectedPassword=>SelectedServerTransport!=ServerTransportKind.Sftp||UsesSshPassword;
+    private static bool UsesProtectedPasswordFor(ServerProfile profile)=>
+        profile.Transport!=ServerTransportKind.Sftp||profile.AuthenticationMode==ServerAuthenticationMode.SshPassword;
+
     private bool CanReuseSavedPassword() =>
         _deployment.Servers.SelectedConnection is { } saved &&
-        MatchesSavedConnection(saved) && _ftpCredentials.HasSavedPassword(saved);
+        MatchesSavedConnection(saved) &&
+        saved.AuthenticationMode==(UsesSshPassword?ServerAuthenticationMode.SshPassword:ServerAuthenticationMode.ExternalCredentialReference)&&
+        _ftpCredentials.HasSavedPassword(saved);
+
+    private void ServerSshAuthentication_SelectionChanged(object sender,SelectionChangedEventArgs e)
+    {
+        if(_populatingServerEditor||ServerTransport is null)return;
+        if(ServerPassword is not null)ServerPassword.Password=string.Empty;
+        UpdateServerTransportFields(SelectedServerTransport,resetDefaultPort:false);
+    }
 
     private void UpdateSavedPasswordHint()
     {
         if (ServerTransport is null || ServerPassword is null || ServerCredentialHint is null ||
             ServerHost is null || ServerPort is null || ServerUsername is null) return;
-        if (SelectedServerTransport == ServerTransportKind.Sftp)
+        if(!UsesProtectedPassword)
         {
-            ServerCredentialHint.Text = "Enter the path to the SSH private key on this Windows computer.";
+            ServerCredentialHint.Text="Enter the path to the SSH private key on this Windows computer.";
             return;
         }
-
-        var saved = CanReuseSavedPassword();
-        ServerPassword.PlaceholderText = saved ? "Saved password — leave blank to keep" : "Enter FTP account password";
-        ServerCredentialHint.Text = saved
-            ? "Password saved securely for this Windows user and connection. The field stays empty by design; leave it blank to test, save or deploy with the saved password, or enter a replacement."
-            : "No saved password is available for this host, port, account and protocol. Enter the FTP account password.";
+        var saved=CanReuseSavedPassword();
+        var account=UsesSshPassword?"SSH":"FTP";
+        ServerPassword.PlaceholderText=saved?"Saved password — leave blank to keep":$"Enter {account} account password";
+        ServerCredentialHint.Text=saved
+            ?"Password saved securely for this Windows user and connection. Leave the field blank to retain it."
+            :$"No saved password is available for this host, port, account and authentication method. Enter the {account} password.";
     }
 
     private void UpdateServerTransportFields(ServerTransportKind transport, bool resetDefaultPort)
     {
-        if (ServerKeyReference is null || ServerPassword is null || ServerPort is null || ServerCredentialHint is null || PlainFtpWarning is null || FtpsCertificateFields is null) return;
-        var sftp = transport == ServerTransportKind.Sftp;
-        ServerKeyReference.Visibility = sftp ? Visibility.Visible : Visibility.Collapsed;
-        ServerPassword.Visibility = sftp ? Visibility.Collapsed : Visibility.Visible;
-        if (sftp) ServerPassword.Password = string.Empty;
-        FtpsCertificateFields.Visibility = transport == ServerTransportKind.Ftps ? Visibility.Visible : Visibility.Collapsed;
-        PlainFtpWarning.IsOpen = transport == ServerTransportKind.Ftp;
-        if (resetDefaultPort) ServerPort.Text = ServerProfilePolicy.DefaultPort(transport).ToString();
+        if (ServerKeyReference is null || ServerPassword is null || ServerPort is null || ServerCredentialHint is null ||
+            PlainFtpWarning is null || FtpsCertificateFields is null||ServerSshAuthentication is null||SshPasswordHostKeyFields is null) return;
+        var sftp=transport==ServerTransportKind.Sftp;
+        ServerSshAuthentication.Visibility=sftp?Visibility.Visible:Visibility.Collapsed;
+        ServerKeyReference.Visibility=sftp&&!UsesSshPassword?Visibility.Visible:Visibility.Collapsed;
+        ServerPassword.Visibility=UsesProtectedPassword?Visibility.Visible:Visibility.Collapsed;
+        SshPasswordHostKeyFields.Visibility=UsesSshPassword?Visibility.Visible:Visibility.Collapsed;
+        if(!UsesProtectedPassword)ServerPassword.Password=string.Empty;
+        ServerPassword.Header=UsesSshPassword?"SSH account password":"FTP / FTPS password";
+        FtpsCertificateFields.Visibility=transport==ServerTransportKind.Ftps?Visibility.Visible:Visibility.Collapsed;
+        PlainFtpWarning.IsOpen=transport==ServerTransportKind.Ftp;
+        if(resetDefaultPort)ServerPort.Text=ServerProfilePolicy.DefaultPort(transport).ToString();
         UpdateSavedPasswordHint();
         UpdateFtpsCertificateHint();
+    }
+
+    private async Task<bool> ConfirmNewSshPinAsync(ServerProfile draft)
+    {
+        if(draft.AuthenticationMode!=ServerAuthenticationMode.SshPassword)return true;
+        if(_deployment.Servers.SelectedConnection is {AuthenticationMode:ServerAuthenticationMode.SshPassword} saved&&MatchesSavedConnection(saved)&&
+            string.Equals(saved.SshHostKeySha256,draft.SshHostKeySha256,StringComparison.Ordinal))return true;
+        var confirm=new ContentDialog{XamlRoot=XamlRoot,Title="Confirm independently verified SSH host key",
+            Content=new TextBlock{Text=$"Host: {draft.Host}:{draft.Port}\nAccount: {draft.Username}\nSHA256:{draft.SshHostKeySha256}\n\nContinue only if this fingerprint was independently verified with the Linux administrator through a trusted channel. The password will never be sent if the presented key differs.",TextWrapping=TextWrapping.Wrap,IsTextSelectionEnabled=true},
+            PrimaryButtonText="I verified the host key",CloseButtonText="Cancel",DefaultButton=ContentDialogButton.Close};
+        return await confirm.ShowAsync()==ContentDialogResult.Primary;
     }
 
     private void FtpsCertificatePin_TextChanged(object sender, TextChangedEventArgs e) => UpdateFtpsCertificateHint();
@@ -527,13 +563,17 @@ public sealed partial class RepositoryWorkspacePage : Page
         }
         var selected = _deployment.Servers.SelectedConnection;
         var transport = SelectedServerTransport;
-        var reference = transport == ServerTransportKind.Sftp
-            ? ServerKeyReference.Text
-            : !string.IsNullOrEmpty(ServerPassword.Password)
-                ? DesktopFtpCredentialStore.NewReference()
-                : selected?.KeyReference ?? string.Empty;
-        if (transport != ServerTransportKind.Sftp && string.IsNullOrEmpty(ServerPassword.Password) && !CanReuseSavedPassword())
-            throw new InvalidOperationException("Enter the FTP account password to create a protected credential.");
+        var authentication=transport==ServerTransportKind.Sftp
+            ?(UsesSshPassword?ServerAuthenticationMode.SshPassword:ServerAuthenticationMode.SshKey)
+            :ServerAuthenticationMode.ExternalCredentialReference;
+        var reference=!UsesProtectedPassword?ServerKeyReference.Text:
+            !string.IsNullOrEmpty(ServerPassword.Password)
+                ?(UsesSshPassword?DesktopFtpCredentialStore.NewSshPasswordReference():DesktopFtpCredentialStore.NewReference())
+                :selected?.KeyReference??string.Empty;
+        if(UsesProtectedPassword&&string.IsNullOrEmpty(ServerPassword.Password)&&!CanReuseSavedPassword())
+            throw new InvalidOperationException("Enter the account password to create a protected credential.");
+        var sshPin=UsesSshPassword?ServerProfilePolicy.NormalizeSshHostKeySha256(SshHostKeyPin.Text):null;
+        if(UsesSshPassword&&sshPin is null)throw new InvalidOperationException("Enter the independently verified SSH SHA256 host key.");
         var fingerprint = transport == ServerTransportKind.Ftps
             ? ServerProfilePolicy.NormalizeFtpsCertificateSha256(FtpsCertificatePin.Text) : null;
         var automaticPin = fingerprint is not null &&
@@ -544,7 +584,7 @@ public sealed partial class RepositoryWorkspacePage : Page
         return ServerProfilePolicy.Create(selected?.Id ?? Guid.NewGuid().ToString("N"),
             ServerName.Text, ServerHost.Text, port, ServerUsername.Text, selected?.RemoteRoot ?? "/", reference, transport,
             selected?.PathMappings,
-            fingerprint, automaticPin);
+            fingerprint, automaticPin,authentication,sshPin);
     }
 
     private bool BeginServerOperation()
@@ -569,14 +609,33 @@ public sealed partial class RepositoryWorkspacePage : Page
     private async Task PersistServerDraftAsync(ServerProfile draft, string password, string successMessage)
     {
         var previousReference = _deployment.Servers.SelectedConnection?.KeyReference;
-        if (draft.Transport != ServerTransportKind.Sftp)
+        bool newCredential=false;
+        if(UsesProtectedPasswordFor(draft))
         {
-            if (!string.IsNullOrEmpty(password))
-                await _ftpCredentials.SaveAsync(draft, password, CancellationToken.None);
-            else
-                _ = await _ftpCredentials.ResolveAsync(draft, CancellationToken.None);
+            if(!string.IsNullOrEmpty(password))
+            {
+                await _ftpCredentials.SaveAsync(draft,password,CancellationToken.None);
+                newCredential=true;
+            }
+            else _=await _ftpCredentials.ResolveAsync(draft,CancellationToken.None);
         }
-        await _deployment.Servers.SaveAsync(draft, CancellationToken.None);
+        try { await _deployment.Servers.SaveAsync(draft,CancellationToken.None); }
+        catch
+        {
+            // A profile may have been written before a reload failed: never delete a
+            // credential unless the current persisted profile list proves it is unused.
+            if(newCredential)
+            {
+                try
+                {
+                    var store=((App)Application.Current).Services.GetRequiredService<IServerProfileStore>();
+                    if(!(await store.LoadAsync(CancellationToken.None)).Any(p=>p.KeyReference==draft.KeyReference))
+                        _ftpCredentials.Delete(draft.KeyReference);
+                }
+                catch { /* Retain the protected file rather than risk breaking a saved profile. */ }
+            }
+            throw;
+        }
         ClearBaselineInput();
         PopulateServerEditor(_deployment.Servers.SelectedConnection);
         ServerConnectionStatus.Text = successMessage;
@@ -596,7 +655,7 @@ public sealed partial class RepositoryWorkspacePage : Page
         {
             await RefreshSavedCertificateBeforeEditingAsync();
             var draft = ReadServerDraft();
-            if (!await ConfirmNewFtpsPinAsync(draft)) return;
+            if (!await ConfirmNewFtpsPinAsync(draft)||!await ConfirmNewSshPinAsync(draft)) return;
             if(_deployment.Servers.SelectedConnection is { } current &&
                 !ServerProfilePolicy.HasSameConnection(current,draft.Host,draft.Port,draft.Username,draft.Transport))
             {
@@ -610,7 +669,7 @@ public sealed partial class RepositoryWorkspacePage : Page
                 }
             }
             await PersistServerDraftAsync(draft, ServerPassword.Password,
-                draft.Transport == ServerTransportKind.Sftp
+                !UsesProtectedPasswordFor(draft)
                     ? "Profile saved. Test Connection verifies the account. Set the destination in Project settings."
                     : "Connection and protected password saved. You do not need to type the password again. Test Connection checks the account root; set project paths in Project settings.");
         }
@@ -655,14 +714,14 @@ public sealed partial class RepositoryWorkspacePage : Page
                 ServerConnectionStatus.Text = "Save target to deliberately reset the previous certificate before testing again.";
                 return;
             }
-            if (!await ConfirmNewFtpsPinAsync(draft)) return;
+            if (!await ConfirmNewFtpsPinAsync(draft)||!await ConfirmNewSshPinAsync(draft)) return;
             if (draft.Transport == ServerTransportKind.Ftp)
             {
                 var confirm = new ContentDialog { XamlRoot = XamlRoot, Title = "Test unencrypted FTP?", Content = "Plain FTP transmits the account password without TLS. Prefer FTPS when available.", PrimaryButtonText = "Test FTP", CloseButtonText = "Cancel", DefaultButton = ContentDialogButton.Close };
                 if (await confirm.ShowAsync() != ContentDialogResult.Primary) return;
             }
             var password = ServerPassword.Password;
-            if (draft.Transport != ServerTransportKind.Sftp && !string.IsNullOrEmpty(password))
+            if (UsesProtectedPasswordFor(draft) && !string.IsNullOrEmpty(password))
                 temporary = _ftpCredentials.UseTemporary(draft, password);
             ServerConnectionStatus.Text = $"Testing {draft.Transport} connection to {draft.Host}:{draft.Port}...";
             try

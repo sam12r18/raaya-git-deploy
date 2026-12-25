@@ -75,6 +75,49 @@ public sealed class SftpRemoteTransportTests
         Assert.False(wrong.Read);
     }
 
+    [Fact]
+    public async Task AsyncCredentialFactoryDoesNotConnectWhenResolutionFails()
+    {
+        var profile=ServerProfilePolicy.Create("p","Synthetic","example.test",22,"user","/","ssh-password:"+Guid.NewGuid().ToString("N"),ServerTransportKind.Sftp,
+            authentication:ServerAuthenticationMode.SshPassword,sshHostKeySha256:Convert.ToBase64String(new byte[32]));
+        Assert.Throws<InvalidOperationException>(()=>new SshNetSftpClientAdapter(profile));
+        await using var adapter=new SshNetSftpClientAdapter(profile,"Synthetic-only");
+        // Constructing the actual SSH.NET password adapter never opens a socket.
+        var calls=0;
+        var transport=new SftpRemoteTransport((_,_)=>{calls++;return ValueTask.FromException<ISftpClientAdapter>(new InvalidOperationException("Credential unavailable."));},new FixedHostKeyVerifier("trusted"));
+        await Assert.ThrowsAsync<InvalidOperationException>(()=>transport.TestConnectionAsync(profile,CancellationToken.None));
+        Assert.Equal(1,calls);
+    }
+
+    [Fact]
+    public async Task FolderBrowserUsesAsyncCredentialFactoryAndVerifiedConnectionWithoutMutation()
+    {
+        var client = new FakeSftpClient { PresentedHostKey = "trusted" };
+        var calls = 0;
+        var transport = new SftpRemoteTransport((_,_) =>
+        {
+            calls++;
+            return ValueTask.FromResult<ISftpClientAdapter>(client);
+        }, new FixedHostKeyVerifier("trusted"));
+        IRemoteFolderBrowser browser = new RemoteTransportRouter(
+            new Dictionary<ServerTransportKind,IRemoteTransport> { [ServerTransportKind.Sftp] = transport });
+
+        var folders = await browser.ListDirectoriesAsync(Profile(), "/srv/app", CancellationToken.None);
+
+        Assert.Equal(new[] { "public" }, folders);
+        Assert.Equal(1, calls);
+        Assert.True(client.ConnectionAccepted);
+        Assert.True(client.Disposed);
+        Assert.Equal("/srv/app", client.DirectoryListed);
+        Assert.Null(client.Uploaded);
+        Assert.Null(client.DeletedPath);
+        var wrong = new FakeSftpClient { PresentedHostKey = "changed" };
+        await Assert.ThrowsAsync<InvalidOperationException>(() => new SftpRemoteTransport(
+            (_,_) => ValueTask.FromResult<ISftpClientAdapter>(wrong), new FixedHostKeyVerifier("trusted"))
+            .ListDirectoriesAsync(Profile(), "/srv/app", CancellationToken.None));
+        Assert.Null(wrong.DirectoryListed);
+    }
+
     private static ServerProfile Profile() => new(
         "prod", "Production", "example.test", 22, "deploy", "/srv/app",
         ServerAuthenticationMode.SshKey, "keys/prod");
@@ -93,6 +136,7 @@ public sealed class SftpRemoteTransportTests
         public (string Local, string Remote)? Uploaded { get; private set; }
         public string? DeletedPath { get; private set; }
         public bool Read {get;private set;}
+        public string? DirectoryListed { get; private set; }
         public Task<RemoteBlobRead> ReadBlobAsync(string remotePath,long expectedSize,CancellationToken ct)
         {
             Assert.True(ConnectionAccepted);
@@ -113,6 +157,13 @@ public sealed class SftpRemoteTransportTests
 
         public Task<IReadOnlyList<string>> ListAsync(string remotePath, CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<string>>(Array.Empty<string>());
+
+        public Task<IReadOnlyList<string>> ListDirectoriesAsync(string remotePath,CancellationToken cancellationToken)
+        {
+            Assert.True(ConnectionAccepted);
+            DirectoryListed=remotePath;
+            return Task.FromResult<IReadOnlyList<string>>(new[] { "public", "..", "bad/path" });
+        }
 
         public Task UploadAsync(string localPath, string remotePath, CancellationToken cancellationToken)
         {

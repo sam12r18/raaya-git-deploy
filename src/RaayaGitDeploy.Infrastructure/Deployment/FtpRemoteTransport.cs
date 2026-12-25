@@ -25,6 +25,8 @@ public interface IFtpClientAdapter : IAsyncDisposable
         CancellationToken cancellationToken);
 
     Task<IReadOnlyList<string>> ListAsync(string remotePath, CancellationToken cancellationToken);
+    Task<IReadOnlyList<string>> ListDirectoriesAsync(string remotePath,CancellationToken cancellationToken) =>
+        throw new NotSupportedException("Typed folder listing is not available for this adapter.");
     Task UploadAsync(string localPath, string remotePath, CancellationToken cancellationToken);
     Task UploadWithProgressAsync(string localPath, string remotePath, IProgress<TransferByteProgress> progress, CancellationToken cancellationToken) =>
         UploadAsync(localPath, remotePath, cancellationToken);
@@ -36,7 +38,7 @@ public interface IFtpClientAdapter : IAsyncDisposable
 /// <summary>
 /// FTP/FTPS transport kept entirely at the Desktop/agent infrastructure boundary.
 /// </summary>
-public sealed class FtpRemoteTransport : IRemoteTransport, IRemoteBlobReader
+public sealed class FtpRemoteTransport : IRemoteTransport, IRemoteBlobReader, IRemoteFolderBrowser
 {
     private readonly Func<ServerProfile, IFtpClientAdapter> _clientFactory;
     private readonly IFtpCredentialResolver _credentialResolver;
@@ -102,6 +104,14 @@ public sealed class FtpRemoteTransport : IRemoteTransport, IRemoteBlobReader
     {
         await using var client = await ConnectForSavedProfileAsync(profile, cancellationToken).ConfigureAwait(false);
         return await client.ListAsync(remotePath, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<IReadOnlyList<string>> ListDirectoriesAsync(ServerProfile profile,string remotePath,CancellationToken cancellationToken)
+    {
+        remotePath=DeploymentPathMappings.RemoteDirectory(remotePath);
+        await using var client=await ConnectForSavedProfileAsync(profile,cancellationToken).ConfigureAwait(false);
+        return (await client.ListDirectoriesAsync(remotePath,cancellationToken).ConfigureAwait(false))
+            .Where(MappingFolderPaths.IsSafeChild).ToArray();
     }
 
     public async Task UploadAsync(

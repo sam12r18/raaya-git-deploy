@@ -42,7 +42,13 @@ public static class ServiceRegistration
         services.AddSingleton(_ => new DesktopFtpCredentialStore(Path.Combine(appData, "ftp-credentials")));
         services.AddSingleton<IRemoteTransport>(provider =>
         {
-            var sftp = new SftpRemoteTransport(profile => new SshNetSftpClientAdapter(profile), provider.GetRequiredService<IHostKeyVerifier>());
+            var credentials=provider.GetRequiredService<DesktopFtpCredentialStore>();
+            var sftp = new SftpRemoteTransport(async (profile,ct)=>
+            {
+                var password=profile.AuthenticationMode==ServerAuthenticationMode.SshPassword
+                    ?(await credentials.ResolveAsync(profile,ct).ConfigureAwait(false)).Password:null;
+                return new SshNetSftpClientAdapter(profile,password);
+            },provider.GetRequiredService<IHostKeyVerifier>());
             var ftp = new FtpRemoteTransport(profile => new FluentFtpClientAdapter(profile.FtpsCertificateSha256, profile.FtpsCertificateAutoPinned), provider.GetRequiredService<DesktopFtpCredentialStore>(), provider.GetRequiredService<IServerProfileStore>());
             return new RemoteTransportRouter(new Dictionary<ServerTransportKind, IRemoteTransport>
             {

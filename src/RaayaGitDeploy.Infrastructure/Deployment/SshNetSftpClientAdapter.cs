@@ -8,18 +8,30 @@ public sealed class SshNetSftpClientAdapter : ISftpClientAdapter
 {
     private readonly SftpClient _client;
 
-    public SshNetSftpClientAdapter(ServerProfile profile)
+    private readonly ServerProfile _profile;
+    private readonly PrivateKeyFile? _key;
+
+    public SshNetSftpClientAdapter(ServerProfile profile,string? password=null)
     {
         ArgumentNullException.ThrowIfNull(profile);
-        if (string.IsNullOrWhiteSpace(profile.KeyReference))
-            throw new InvalidOperationException("An SSH private-key path is required.");
-        if (!File.Exists(profile.KeyReference))
-            throw new FileNotFoundException("The configured SSH private key was not found.", profile.KeyReference);
-
-        var key = new PrivateKeyFile(profile.KeyReference);
-        var authentication = new PrivateKeyAuthenticationMethod(profile.Username, key);
-        var connection = new ConnectionInfo(profile.Host, profile.Port, profile.Username, authentication);
-        _client = new SftpClient(connection);
+        _profile=profile;
+        if(profile.Transport!=ServerTransportKind.Sftp)throw new InvalidOperationException("SFTP profile required.");
+        ServerProfilePolicy.ValidateAuthentication(profile.Transport,profile.AuthenticationMode,profile.KeyReference,profile.SshHostKeySha256);
+        AuthenticationMethod authentication;
+        if(profile.AuthenticationMode==ServerAuthenticationMode.SshPassword)
+        {
+            if(string.IsNullOrEmpty(password))throw new InvalidOperationException("Protected SSH password unavailable.");
+            authentication=new PasswordAuthenticationMethod(profile.Username,password);
+        }
+        else
+        {
+            if(string.IsNullOrWhiteSpace(profile.KeyReference))throw new InvalidOperationException("An SSH private-key path is required.");
+            if(!File.Exists(profile.KeyReference))throw new FileNotFoundException("The configured SSH private key was not found.",profile.KeyReference);
+            _key=new PrivateKeyFile(profile.KeyReference);
+            authentication=new PrivateKeyAuthenticationMethod(profile.Username,_key);
+        }
+        var connection=new ConnectionInfo(profile.Host,profile.Port,profile.Username,authentication);
+        _client=new SftpClient(connection);
     }
 
     public async Task ConnectAsync(Func<string, bool> verifyHostKey, CancellationToken cancellationToken)
@@ -29,7 +41,10 @@ public sealed class SshNetSftpClientAdapter : ISftpClientAdapter
         _client.HostKeyReceived += (_, args) =>
         {
             var fingerprint = Convert.ToHexString(args.FingerPrint);
-            accepted = verifyHostKey(fingerprint);
+            // The password must never be sent to a first-use/unverified host key.
+            // Short-circuit before the legacy known-hosts verifier can record an untrusted key.
+            accepted = (_profile.AuthenticationMode!=ServerAuthenticationMode.SshPassword||
+                ServerProfilePolicy.SshPasswordHostKeyMatches(_profile,args.FingerPrintSHA256)) && verifyHostKey(fingerprint);
             args.CanTrust = accepted;
         };
 
@@ -45,6 +60,11 @@ public sealed class SshNetSftpClientAdapter : ISftpClientAdapter
             cancellationToken).ConfigureAwait(false);
         return entries;
     }
+
+    public async Task<IReadOnlyList<string>> ListDirectoriesAsync(string remotePath,CancellationToken cancellationToken) =>
+        await Task.Run(()=>_client.ListDirectory(remotePath)
+            .Where(item=>item.IsDirectory&&!item.IsSymbolicLink&&MappingFolderPaths.IsSafeChild(item.Name))
+            .Select(item=>item.Name).ToArray(),cancellationToken).ConfigureAwait(false);
 
     public async Task UploadAsync(string localPath, string remotePath, CancellationToken cancellationToken)
     {
@@ -72,6 +92,7 @@ public sealed class SshNetSftpClientAdapter : ISftpClientAdapter
     public ValueTask DisposeAsync()
     {
         _client.Dispose();
+        _key?.Dispose();
         return ValueTask.CompletedTask;
     }
 }

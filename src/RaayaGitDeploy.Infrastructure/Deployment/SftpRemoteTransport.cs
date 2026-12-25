@@ -11,23 +11,32 @@ public interface ISftpClientAdapter : IAsyncDisposable
 {
     Task ConnectAsync(Func<string, bool> verifyHostKey, CancellationToken cancellationToken);
     Task<IReadOnlyList<string>> ListAsync(string remotePath, CancellationToken cancellationToken);
+    Task<IReadOnlyList<string>> ListDirectoriesAsync(string remotePath,CancellationToken cancellationToken) =>
+        throw new NotSupportedException("Typed folder listing is not available for this adapter.");
     Task UploadAsync(string localPath, string remotePath, CancellationToken cancellationToken);
     Task DeleteAsync(string remotePath, CancellationToken cancellationToken);
     Task<RemoteBlobRead> ReadBlobAsync(string remotePath,long expectedSize,CancellationToken ct)=>
         Task.FromResult(new RemoteBlobRead(RemoteBlobReadKind.Unknown,null));
 }
 
-public sealed class SftpRemoteTransport : IRemoteTransport, IRemoteBlobReader
+public sealed class SftpRemoteTransport : IRemoteTransport, IRemoteBlobReader, IRemoteFolderBrowser
 {
-    private readonly Func<ServerProfile, ISftpClientAdapter> _clientFactory;
+    private readonly Func<ServerProfile,CancellationToken,ValueTask<ISftpClientAdapter>> _clientFactory;
     private readonly IHostKeyVerifier _hostKeyVerifier;
 
     public SftpRemoteTransport(
         Func<ServerProfile, ISftpClientAdapter> clientFactory,
         IHostKeyVerifier hostKeyVerifier)
     {
-        _clientFactory = clientFactory ?? throw new ArgumentNullException(nameof(clientFactory));
+        ArgumentNullException.ThrowIfNull(clientFactory);
+        _clientFactory = (profile,_)=>ValueTask.FromResult(clientFactory(profile));
         _hostKeyVerifier = hostKeyVerifier ?? throw new ArgumentNullException(nameof(hostKeyVerifier));
+    }
+
+    public SftpRemoteTransport(Func<ServerProfile,CancellationToken,ValueTask<ISftpClientAdapter>> clientFactory,IHostKeyVerifier hostKeyVerifier)
+    {
+        _clientFactory=clientFactory??throw new ArgumentNullException(nameof(clientFactory));
+        _hostKeyVerifier=hostKeyVerifier??throw new ArgumentNullException(nameof(hostKeyVerifier));
     }
 
     public async Task TestConnectionAsync(ServerProfile profile, CancellationToken cancellationToken)
@@ -42,6 +51,14 @@ public sealed class SftpRemoteTransport : IRemoteTransport, IRemoteBlobReader
     {
         await using var client = await ConnectVerifiedAsync(profile, cancellationToken).ConfigureAwait(false);
         return await client.ListAsync(remotePath, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<IReadOnlyList<string>> ListDirectoriesAsync(ServerProfile profile,string remotePath,CancellationToken cancellationToken)
+    {
+        remotePath=DeploymentPathMappings.RemoteDirectory(remotePath);
+        await using var client=await ConnectVerifiedAsync(profile,cancellationToken).ConfigureAwait(false);
+        return (await client.ListDirectoriesAsync(remotePath,cancellationToken).ConfigureAwait(false))
+            .Where(MappingFolderPaths.IsSafeChild).ToArray();
     }
 
     public async Task UploadAsync(
@@ -77,7 +94,7 @@ public sealed class SftpRemoteTransport : IRemoteTransport, IRemoteBlobReader
         ArgumentNullException.ThrowIfNull(profile);
         cancellationToken.ThrowIfCancellationRequested();
 
-        var client = _clientFactory(profile)
+        var client = await _clientFactory(profile,cancellationToken).ConfigureAwait(false)
             ?? throw new InvalidOperationException("SFTP client factory returned no client.");
 
         try

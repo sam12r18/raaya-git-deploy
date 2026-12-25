@@ -78,6 +78,16 @@ public sealed class FluentFtpClientAdapter(string? verifiedCertificateSha256 = n
         return items.Select(item => item.FullName).ToArray();
     }
 
+    public async Task<IReadOnlyList<string>> ListDirectoriesAsync(string remotePath,CancellationToken cancellationToken)
+    {
+        var client=GetConnectedClient();
+        var items=await FtpListingFallback.GetAsync(
+            ()=>WithCertificateDiagnosticsAsync(()=>client.GetListing(remotePath,cancellationToken)),
+            ()=>WithCertificateDiagnosticsAsync(()=>client.GetListing(remotePath,FtpListOption.ForceList,cancellationToken))).ConfigureAwait(false);
+        return items.Where(item=>item.Type==FtpObjectType.Directory && string.IsNullOrEmpty(item.LinkTarget) && MappingFolderPaths.IsSafeChild(item.Name))
+            .Select(item=>item.Name).ToArray();
+    }
+
     public Task UploadAsync(string localPath, string remotePath, CancellationToken cancellationToken) =>
         UploadCoreAsync(localPath, remotePath, null, cancellationToken);
 

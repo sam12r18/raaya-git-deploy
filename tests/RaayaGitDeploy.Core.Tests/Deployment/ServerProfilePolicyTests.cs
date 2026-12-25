@@ -69,4 +69,27 @@ public sealed class ServerProfilePolicyTests
         Assert.False(ServerProfilePolicy.HasSameConnection(profile, "ftp.example.com", 21, "another-user", ServerTransportKind.Ftps));
         Assert.False(ServerProfilePolicy.HasSameConnection(profile, "ftp.example.com", 21, "user", ServerTransportKind.Ftp));
     }
+    [Fact]
+    public void SshPassword_RequiresOpaqueReferenceAndVerifiedHostKey()
+    {
+        var pin=Convert.ToBase64String(new byte[32]).TrimEnd('=');
+        var otherPin=Convert.ToBase64String(Enumerable.Repeat((byte)1,32).ToArray()).TrimEnd('=');
+        var reference="ssh-password:"+Guid.NewGuid().ToString("N");
+        ServerProfile Create(string refValue,string? pinValue,ServerTransportKind protocol=ServerTransportKind.Sftp)=>
+            ServerProfilePolicy.Create("p","Test","example.test",22,"account","/",refValue,protocol,
+                authentication:ServerAuthenticationMode.SshPassword,sshHostKeySha256:pinValue);
+        var profile=Create(reference,"SHA256:"+pin);
+        Assert.Equal(pin,profile.SshHostKeySha256);
+        Assert.Equal(ServerAuthenticationMode.SshPassword,profile.AuthenticationMode);
+        Assert.True(ServerProfilePolicy.SshPasswordHostKeyMatches(profile,pin));
+        Assert.False(ServerProfilePolicy.SshPasswordHostKeyMatches(profile,otherPin));
+        Assert.False(ServerProfilePolicy.SshPasswordHostKeyMatches(profile,"not-a-pin"));
+        Assert.Throws<ArgumentException>(()=>Create(reference,null));
+        Assert.Throws<ArgumentException>(()=>Create("plain-secret",pin));
+        Assert.Throws<ArgumentException>(()=>Create(reference,pin,ServerTransportKind.Ftps));
+        var key=ServerProfilePolicy.Create("p","Test","example.test",22,"account","/","private-key-path",ServerTransportKind.Sftp);
+        Assert.Equal(ServerAuthenticationMode.SshKey,key.AuthenticationMode);
+        Assert.False(ServerProfilePolicy.SshPasswordHostKeyMatches(key,pin));
+        Assert.Equal(ServerTargetIdentity.Fingerprint(key),ServerTargetIdentity.Fingerprint(profile));
+    }
 }

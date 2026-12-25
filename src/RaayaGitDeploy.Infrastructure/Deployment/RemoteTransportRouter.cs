@@ -6,7 +6,7 @@ namespace RaayaGitDeploy.Infrastructure.Deployment;
 /// Keeps transport selection at the Desktop/agent infrastructure boundary.
 /// Deployment planning and history remain transport-neutral.
 /// </summary>
-public sealed class RemoteTransportRouter : IRemoteTransport, IRemoteBlobReader
+public sealed class RemoteTransportRouter : IRemoteTransport, IRemoteBlobReader, IRemoteFolderBrowser
 {
     private readonly IReadOnlyDictionary<ServerTransportKind, IRemoteTransport> _transports;
 
@@ -21,6 +21,10 @@ public sealed class RemoteTransportRouter : IRemoteTransport, IRemoteBlobReader
 
     public Task<IReadOnlyList<string>> ListAsync(ServerProfile profile, string remotePath, CancellationToken cancellationToken) =>
         Resolve(profile).ListAsync(profile, remotePath, cancellationToken);
+
+    public Task<IReadOnlyList<string>> ListDirectoriesAsync(ServerProfile profile,string remoteDirectory,CancellationToken cancellationToken) =>
+        Resolve(profile) is IRemoteFolderBrowser browser ? browser.ListDirectoriesAsync(profile,remoteDirectory,cancellationToken)
+        : throw new NotSupportedException("This connection does not support verified folder browsing.");
 
     public Task UploadAsync(ServerProfile profile, string localPath, string remotePath, CancellationToken cancellationToken) =>
         Resolve(profile).UploadAsync(profile, localPath, remotePath, cancellationToken);

@@ -13,7 +13,8 @@ public enum ServerTransportKind
 public enum ServerAuthenticationMode
 {
     SshKey,
-    ExternalCredentialReference
+    ExternalCredentialReference,
+    SshPassword
 }
 
 public sealed record ServerProfile(
@@ -29,4 +30,5 @@ public sealed record ServerProfile(
     IReadOnlyList<DeploymentPathMapping>? PathMappings = null,
     string? FtpsCertificateSha256 = null,
     bool FtpsCertificateAutoPinned = false,
-    bool UsesProjectDestination = false);
+    bool UsesProjectDestination = false,
+    string? SshHostKeySha256 = null);

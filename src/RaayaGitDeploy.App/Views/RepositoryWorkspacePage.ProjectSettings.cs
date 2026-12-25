@@ -84,6 +84,7 @@ public sealed partial class RepositoryWorkspacePage
         ProjectSettingsTarget.IsEnabled=ProjectSettingsRemoteRoot.IsEnabled=ProjectSettingsPathMappings.IsEnabled=ProjectSettingsPreview.IsEnabled=ProjectSettingsExclusions.IsEnabled=
             ProjectSettingsDisplayName.IsEnabled=ProjectSettingsResetName.IsEnabled=!busy&&_settingsOriginal is not null;
         ProjectSettingsIconHost.IsEnabled=ProjectSettingsTestsHost.IsEnabled=!busy&&_settingsOriginal is not null;
+        ProjectSettingsBrowseRemoteRoot.IsEnabled=ProjectSettingsBrowseMapping.IsEnabled=!busy&&_settingsOriginal is not null&&ProjectSettingsTarget.SelectedItem is ProjectConnectionOption;
         ProjectSettingsManageTargets.IsEnabled=!busy;
         ProjectSettingsBack.IsEnabled=!busy;
         ProjectSettingsSave.IsEnabled=!busy&&_settingsOriginal is not null;
@@ -115,6 +116,7 @@ public sealed partial class RepositoryWorkspacePage
             ProjectSettingsPathMappings.Text=string.Empty;
         }
         UpdateSettingsTargetHint();
+        ProjectSettingsBrowseRemoteRoot.IsEnabled=ProjectSettingsBrowseMapping.IsEnabled=!_settingsBusy&&_settingsOriginal is not null&&ProjectSettingsTarget.SelectedItem is ProjectConnectionOption;
         MarkSettingsEdited();
     }
     private void ProjectSettingsDestination_Changed(object sender,TextChangedEventArgs e)

@@ -87,12 +87,7 @@ public sealed class JsonServerProfileStore : IServerProfileStore
             throw new InvalidDataException("A verified TLS certificate fingerprint is only valid for explicit FTPS.");
         if (profile.FtpsCertificateAutoPinned && ServerProfilePolicy.NormalizeFtpsCertificateSha256(profile.FtpsCertificateSha256) is null)
             throw new InvalidDataException("An automatic FTPS trust decision requires a certificate fingerprint.");
-        var expectedAuthentication = profile.Transport == ServerTransportKind.Sftp
-            ? ServerAuthenticationMode.SshKey
-            : ServerAuthenticationMode.ExternalCredentialReference;
-        if (profile.AuthenticationMode != expectedAuthentication)
-        {
-            throw new InvalidDataException($"{profile.Transport} profiles require {expectedAuthentication} authentication metadata.");
-        }
+        try { ServerProfilePolicy.ValidateAuthentication(profile.Transport,profile.AuthenticationMode,profile.KeyReference,profile.SshHostKeySha256); }
+        catch(ArgumentException ex) { throw new InvalidDataException("Invalid server authentication metadata.",ex); }
     }
 }
