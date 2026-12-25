@@ -1,6 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Data;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using RaayaGitDeploy.Core.Deployment;
@@ -33,9 +34,96 @@ public sealed partial class RepositoryWorkspacePage
     {
         try{
             var saved=await _projects.LoadAsync(CancellationToken.None);
-            ProjectsList.ItemsSource=saved;
+            var groups=saved.GroupBy(p=>p.GroupName??string.Empty,StringComparer.OrdinalIgnoreCase)
+                .OrderBy(g=>g.Key.Length==0).ThenBy(g=>g.Key,StringComparer.CurrentCultureIgnoreCase)
+                .Select(g=>new ProjectListGroup(g.Key.Length==0?"Ungrouped":g.Key,g.ToArray())).ToArray();
+            ((CollectionViewSource)ProjectsWorkspace.Resources["GroupedProjectsSource"]).Source=groups;
             ProjectsEmptyText.Visibility=saved.Count==0?Visibility.Visible:Visibility.Collapsed;
+            ManageProjectGroupsButton.IsEnabled=saved.Count>0&&!_projectGroupsOpen;
         }catch(Exception ex){ShowError(ex.Message);}
+    }
+
+    private bool _projectGroupsOpen;
+    public sealed record ProjectListGroup(string Name,DesktopProjectEntry[] Items)
+    {
+        public string CountLabel=>$"{Items.Length} project{(Items.Length==1?"":"s")}";
+    }
+    private sealed record ProjectGroupChoice(string Label,string? Name,bool IsNew=false)
+    {
+        public override string ToString()=>Label;
+    }
+
+    private async void ManageProjectGroups_Click(object sender,RoutedEventArgs args)
+    {
+        if(_projectGroupsOpen || _openingProjectCard || _projectInitializing || _projectSettingsOpen) return;
+        _projectGroupsOpen=true;
+        ManageProjectGroupsButton.IsEnabled=false;
+        try
+        {
+            var saved=await _projects.LoadAsync(CancellationToken.None);
+            if(saved.Count==0)return;
+            var root=new StackPanel{Spacing=8};
+            root.Children.Add(new TextBlock{Text="Select one or more projects, then choose the group to move them into. Only local organization changes.",TextWrapping=TextWrapping.Wrap});
+            var selectedCount=new TextBlock{Text="0 selected",FontWeight=Microsoft.UI.Text.FontWeights.SemiBold};
+            root.Children.Add(selectedCount);
+            var checks=new Dictionary<CheckBox,string>();
+            var checkPanel=new StackPanel{Spacing=4};
+            var list=new ScrollViewer{Content=checkPanel,MaxHeight=Math.Max(120,Math.Min(360,XamlRoot.Size.Height-375)),VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
+            root.Children.Add(list);
+            foreach(var project in saved)
+            {
+                var label=new StackPanel{Spacing=2};
+                label.Children.Add(new TextBlock{Text=project.Name,FontWeight=Microsoft.UI.Text.FontWeights.SemiBold,TextWrapping=TextWrapping.Wrap});
+                label.Children.Add(new TextBlock{Text=$"{project.GroupName??"Ungrouped"} · {project.RepositoryPath}",FontSize=12,TextWrapping=TextWrapping.Wrap});
+                var check=new CheckBox{Content=label,HorizontalAlignment=HorizontalAlignment.Stretch};
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(check,$"{project.Name}, {project.RepositoryPath}");
+                checkPanel.Children.Add(check);checks.Add(check,project.RepositoryPath);
+            }
+            var group=new ComboBox{Header="Move selected projects to",PlaceholderText="Choose a group",HorizontalAlignment=HorizontalAlignment.Stretch};
+            group.Items.Add(new ProjectGroupChoice("Remove from group",null));
+            foreach(var name in saved.Select(p=>p.GroupName).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(n=>n,StringComparer.CurrentCultureIgnoreCase))
+                group.Items.Add(new ProjectGroupChoice(name,name));
+            group.Items.Add(new ProjectGroupChoice("Create a new group…",null,true));
+            root.Children.Add(group);
+            var newName=new TextBox{Header="New group name",MaxLength=80,Visibility=Visibility.Collapsed};
+            root.Children.Add(newName);
+            var error=new InfoBar{Severity=InfoBarSeverity.Error,IsClosable=false,IsOpen=false};root.Children.Add(error);
+            var dialog=new ContentDialog{XamlRoot=XamlRoot,Title="Manage project groups",Content=root,PrimaryButtonText="Apply",CloseButtonText="Cancel",DefaultButton=ContentDialogButton.Close,IsPrimaryButtonEnabled=false};
+            void UpdateSelection()
+            {
+                var count=checks.Keys.Count(c=>c.IsChecked==true);
+                selectedCount.Text=$"{count} selected";
+                var choice=group.SelectedItem as ProjectGroupChoice;
+                newName.Visibility=choice?.IsNew==true?Visibility.Visible:Visibility.Collapsed;
+                dialog.IsPrimaryButtonEnabled=count>0&&choice is not null&&(!choice.IsNew||!string.IsNullOrWhiteSpace(newName.Text));
+                error.IsOpen=false;
+            }
+            foreach(var check in checks.Keys){check.Checked+=(_,_)=>UpdateSelection();check.Unchecked+=(_,_)=>UpdateSelection();}
+            group.SelectionChanged+=(_,_)=>UpdateSelection();newName.TextChanged+=(_,_)=>UpdateSelection();
+            dialog.PrimaryButtonClick+=async (_,eventArgs)=>
+            {
+                var deferral=eventArgs.GetDeferral();
+                try
+                {
+                    var choice=group.SelectedItem as ProjectGroupChoice??throw new InvalidOperationException("Choose a group.");
+                    var paths=checks.Where(pair=>pair.Key.IsChecked==true).Select(pair=>pair.Value).ToArray();
+                    var name=choice.IsNew?newName.Text:choice.Name;
+                    if(choice.IsNew&&string.IsNullOrWhiteSpace(name))throw new ArgumentException("Enter a group name.");
+                    await _projects.AssignGroupAsync(paths,name,CancellationToken.None);
+                }
+                catch(Exception ex){eventArgs.Cancel=true;error.Message=ex.Message;error.IsOpen=true;}
+                finally{deferral.Complete();}
+            };
+            if(await dialog.ShowAsync()==ContentDialogResult.Primary)
+            {
+                // Refresh the in-memory current entry, without reopening its repository.
+                var updated=await _projects.LoadAsync(CancellationToken.None);
+                if(_currentProject is { } current)
+                    _currentProject=updated.FirstOrDefault(e=>string.Equals(e.RepositoryPath,current.RepositoryPath,StringComparison.OrdinalIgnoreCase))??current;
+            }
+        }
+        catch(Exception ex){ShowError(ex.Message);}
+        finally{_projectGroupsOpen=false;await RefreshProjectsAsync();}
     }
 
     private async Task LoadProjectExclusionsAsync(string root)

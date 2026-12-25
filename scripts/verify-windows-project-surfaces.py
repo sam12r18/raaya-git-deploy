@@ -52,3 +52,7 @@ catalog=(root/"src/RaayaGitDeploy.Infrastructure/GitCli/JsonDesktopProjectCatalo
 assert "string? DisplayName=null" in catalog and "DisplayName = displayName is null ? existing.DisplayName" in catalog
 assert "public string Name => DisplayName ??" in catalog
 print("PASS: editable project label, preserved repository key, confirmed readback and header")
+
+# Keep the dedicated grouping guard in the existing desktop CI surface check.
+import runpy
+runpy.run_path(str(root/"scripts/verify-windows-project-groups.py"))

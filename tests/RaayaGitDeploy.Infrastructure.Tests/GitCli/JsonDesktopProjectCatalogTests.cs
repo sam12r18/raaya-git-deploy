@@ -239,6 +239,71 @@ public sealed class JsonDesktopProjectCatalogTests
     }
 
     [Fact]
+    public async Task AssignGroupPreservesExactProjectIdentitySettingsEvidenceAndOrderAcrossReloads()
+    {
+        var ct=TestContext.Current.CancellationToken;
+        var folder=Path.Combine(Path.GetTempPath(),Guid.NewGuid().ToString("N"));
+        var file=Path.Combine(folder,"projects.json");
+        var a=Path.Combine(folder,"api");var b=Path.Combine(folder,"other","api");var c=Path.Combine(folder,"client");
+        var target=ServerProfilePolicy.Create("prod","Prod","ftp.example.test",21,"user","/","private-reference",ServerTransportKind.Ftps);
+        var sha=new string('a',40);var icon=new string('a',64)+".png";
+        var rule=ProjectTestRule.Normalize(new ProjectTestRule("rule","Node tests",ProjectTestRunner.Node,".","tests",[".test.js"],null));
+        var evidence=new CommitPublicationResult(CommitPublicationState.Published,1,0,2,0,ServerTargetIdentity.Fingerprint(target),DateTimeOffset.UtcNow);
+        try{
+            var store=new JsonDesktopProjectCatalog(file);
+            await store.RememberAsync(a,ct);await store.RememberAsync(b,ct);await store.RememberAsync(c,ct);
+            await store.SaveProjectSettingsAsync(a,target,true,["docs"],icon,ct,[rule],"تک‌سی API");
+            await store.RecordBranchAsync(a,"main",1,2,ct);
+            await store.RecordPublicationAsync(a,sha,evidence,ct);
+            var before=await store.LoadAsync(ct);
+            await store.AssignGroupAsync([a,b,a+Path.DirectorySeparatorChar],"  Team A  ",ct);
+            var reopened=new JsonDesktopProjectCatalog(file);
+            var grouped=await reopened.LoadAsync(ct);
+            Assert.Equal(before.Select(p=>p.RepositoryPath),grouped.Select(p=>p.RepositoryPath));
+            foreach(var project in before)
+            {
+                var expected=project with{GroupName=project.RepositoryPath==c?null:"Team A"};
+                Assert.Equal(System.Text.Json.JsonSerializer.Serialize(expected),System.Text.Json.JsonSerializer.Serialize(grouped.Single(p=>p.RepositoryPath==project.RepositoryPath)));
+            }
+            await reopened.AssignGroupAsync([c],"team a",ct);
+            Assert.All(await reopened.LoadAsync(ct),p=>Assert.Equal("Team A",p.GroupName));
+            await reopened.AssignGroupAsync([b],"Other team",ct);
+            await reopened.AssignGroupAsync([a,c],null,ct);
+            var moved=await new JsonDesktopProjectCatalog(file).LoadAsync(ct);
+            Assert.Null(moved.Single(p=>p.RepositoryPath==a).GroupName);
+            Assert.Null(moved.Single(p=>p.RepositoryPath==c).GroupName);
+            Assert.Equal("Other team",moved.Single(p=>p.RepositoryPath==b).GroupName);
+            Assert.Equal(evidence,moved.Single(p=>p.RepositoryPath==a).PublicationFor(sha,target));
+            await reopened.SaveProjectSettingsAsync(b,null,false,[],null,ct,displayName:"Another title");
+            Assert.Equal("Other team",(await reopened.LoadAsync(ct)).Single(p=>p.RepositoryPath==b).GroupName);
+        }finally{if(Directory.Exists(folder))Directory.Delete(folder,true);}
+    }
+
+    [Fact]
+    public async Task LegacyCatalogAndInvalidGroupBatchAreHandledWithoutPartialWrites()
+    {
+        var ct=TestContext.Current.CancellationToken;
+        var folder=Path.Combine(Path.GetTempPath(),Guid.NewGuid().ToString("N"));var file=Path.Combine(folder,"projects.json");
+        var root=Path.Combine(folder,"repo");
+        try{
+            Directory.CreateDirectory(folder);
+            await File.WriteAllTextAsync(file,System.Text.Json.JsonSerializer.Serialize(new[]{new{repositoryPath=root}}),ct);
+            var store=new JsonDesktopProjectCatalog(file);
+            Assert.Null(Assert.Single(await store.LoadAsync(ct)).GroupName);
+            var original=await File.ReadAllTextAsync(file,ct);
+            await Assert.ThrowsAsync<InvalidOperationException>(()=>store.AssignGroupAsync([root,Path.Combine(folder,"missing")],"Team",ct));
+            await Assert.ThrowsAsync<ArgumentException>(()=>store.AssignGroupAsync([root],"one\ntwo",ct));
+            await Assert.ThrowsAsync<ArgumentException>(()=>store.AssignGroupAsync([],"Team",ct));
+            await Assert.ThrowsAsync<ArgumentException>(()=>store.AssignGroupAsync([root],"Ungrouped",ct));
+            Assert.Equal(original,await File.ReadAllTextAsync(file,ct));
+            await store.AssignGroupAsync([root],"تیم",ct);
+            Assert.Equal("تیم",Assert.Single(await store.LoadAsync(ct)).GroupName);
+            await store.AssignGroupAsync([root],"  ",ct);
+            Assert.Null(Assert.Single(await store.LoadAsync(ct)).GroupName);
+        }finally{if(Directory.Exists(folder))Directory.Delete(folder,true);}
+    }
+
+    [Fact]
     public async Task BindingCannotCreateAnUnopenedProject()
     {
         var ct=TestContext.Current.CancellationToken;

@@ -4,7 +4,7 @@ using RaayaGitDeploy.Core.Deployment;
 namespace RaayaGitDeploy.Infrastructure.GitCli;
 
 /// <summary>Local path and explicit destination binding only; never credentials.</summary>
-public sealed record DesktopProjectEntry(string RepositoryPath,string? TargetId=null,string? TargetFingerprint=null,bool PreviewBeforeUpload=false,string? TargetLabel=null,string? BranchName=null,int? Ahead=null,int? Behind=null,IReadOnlyList<DesktopCommitPublication>? Publications=null,IReadOnlyList<string>? ExcludedPaths=null,string? IconFile=null,IReadOnlyList<ProjectTestRule>? TestRules=null,IReadOnlyList<ProjectTestRunRecord>? TestRuns=null,string? DisplayName=null)
+public sealed record DesktopProjectEntry(string RepositoryPath,string? TargetId=null,string? TargetFingerprint=null,bool PreviewBeforeUpload=false,string? TargetLabel=null,string? BranchName=null,int? Ahead=null,int? Behind=null,IReadOnlyList<DesktopCommitPublication>? Publications=null,IReadOnlyList<string>? ExcludedPaths=null,string? IconFile=null,IReadOnlyList<ProjectTestRule>? TestRules=null,IReadOnlyList<ProjectTestRunRecord>? TestRuns=null,string? DisplayName=null,string? GroupName=null)
 {
     public IReadOnlyList<ProjectTestRule> ValidatedTestRules()=> (TestRules??[]).Select(ProjectTestRule.Normalize).ToArray();
     public ProjectTestRunRecord? LastTestRun(string head,IEnumerable<string> selected)
@@ -30,6 +30,17 @@ public sealed record DesktopProjectEntry(string RepositoryPath,string? TargetId=
             throw new ArgumentException("Project name must be a single line.");
         var trimmed=value.Trim();
         if(trimmed.Length>120) throw new ArgumentException("Project name must be 120 characters or fewer.");
+        return trimmed.Length==0?null:trimmed;
+    }
+    public static string? NormalizeGroupName(string? value)
+    {
+        if(value is null) return null;
+        if(value.Any(char.IsControl) || value.Contains('\u2028') || value.Contains('\u2029'))
+            throw new ArgumentException("Group name must be a single line.");
+        var trimmed=value.Trim();
+        if(trimmed.Length>80) throw new ArgumentException("Group name must be 80 characters or fewer.");
+        if(string.Equals(trimmed,"Ungrouped",StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("Ungrouped is reserved for projects without a group.");
         return trimmed.Length==0?null:trimmed;
     }
     public string Destination => TargetLabel ?? "No target bound";
@@ -66,6 +77,24 @@ public sealed class JsonDesktopProjectCatalog(string storagePath)
     }
 
     public Task RememberAsync(string path,CancellationToken ct)=>UpdateAsync(path,existing=>existing??new DesktopProjectEntry(Normalize(path)),ct);
+    /// <summary>Assign or remove one local group for existing projects in a single atomic write. The repository paths and ordering stay unchanged.</summary>
+    public async Task AssignGroupAsync(IEnumerable<string> repositoryPaths,string? groupName,CancellationToken ct)
+    {
+        var name=DesktopProjectEntry.NormalizeGroupName(groupName);
+        var requested=repositoryPaths.Select(Normalize).ToHashSet(OperatingSystem.IsWindows()?StringComparer.OrdinalIgnoreCase:StringComparer.Ordinal);
+        if(requested.Count==0) throw new ArgumentException("Select at least one saved project.");
+        await _gate.WaitAsync(ct).ConfigureAwait(false);
+        try{
+            var entries=await ReadAsync(ct).ConfigureAwait(false);
+            if(entries.Count(e=>requested.Contains(e.RepositoryPath))!=requested.Count)
+                throw new InvalidOperationException("A selected project is no longer saved. Refresh the list and try again.");
+            if(name is not null)
+                name=entries.Select(e=>e.GroupName).FirstOrDefault(existing=>string.Equals(existing,name,StringComparison.OrdinalIgnoreCase))??name;
+            var updated=entries.Select(e=>requested.Contains(e.RepositoryPath)?e with{GroupName=name}:e).ToArray();
+            await WriteAsync(updated,ct).ConfigureAwait(false);
+        }finally{_gate.Release();}
+    }
+
     public Task BindAsync(string path,ServerProfile profile,bool preview,CancellationToken ct,IReadOnlyList<string>? exclusions=null)
     {
         ArgumentNullException.ThrowIfNull(profile);
@@ -178,14 +207,18 @@ public sealed class JsonDesktopProjectCatalog(string storagePath)
             if(existing>=0)entries.RemoveAt(existing);
             entries.Insert(0,changed);
             if(entries.Count>500)throw new InvalidOperationException("Too many saved projects.");
-            Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
-            var temp=_path+"."+Guid.NewGuid().ToString("N")+".tmp";
-            try{
-                await using(var stream=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None))
-                    await JsonSerializer.SerializeAsync(stream,entries.ToArray(),Options,ct).ConfigureAwait(false);
-                ct.ThrowIfCancellationRequested();File.Move(temp,_path,true);
-            }finally{if(File.Exists(temp))File.Delete(temp);}
+            await WriteAsync(entries.ToArray(),ct).ConfigureAwait(false);
         }finally{_gate.Release();}
+    }
+    private async Task WriteAsync(DesktopProjectEntry[] entries,CancellationToken ct)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
+        var temp=_path+"."+Guid.NewGuid().ToString("N")+".tmp";
+        try{
+            await using(var stream=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None))
+                await JsonSerializer.SerializeAsync(stream,entries,Options,ct).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();File.Move(temp,_path,true);
+        }finally{if(File.Exists(temp))File.Delete(temp);}
     }
     private async Task<DesktopProjectEntry[]> ReadAsync(CancellationToken ct)
     {

@@ -307,15 +307,26 @@
   </ScrollViewer>
 </Grid>
 <Grid x:Name="ProjectsWorkspace" Visibility="Collapsed" RowSpacing="12">
+  <Grid.Resources><CollectionViewSource x:Key="GroupedProjectsSource" IsSourceGrouped="True" ItemsPath="Items"/></Grid.Resources>
   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
   <Grid ColumnSpacing="12"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
     <StackPanel Spacing="4"><TextBlock Text="My projects" Style="{ThemeResource TitleTextBlockStyle}"/><TextBlock Text="Choose a local repository. Each project remembers its own deployment destination." TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/></StackPanel>
-    <Button Grid.Column="1" Content="+ Add project" Click="OpenRepository_Click" Style="{StaticResource AccentButtonStyle}" VerticalAlignment="Center"/>
+    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+      <Button x:Name="ManageProjectGroupsButton" Content="Manage groups" Click="ManageProjectGroups_Click" IsEnabled="False"/>
+      <Button Content="+ Add project" Click="OpenRepository_Click" Style="{StaticResource AccentButtonStyle}"/>
+    </StackPanel>
   </Grid>
   <Border Grid.Row="1" Style="{StaticResource WorkbenchCardBorderStyle}">
     <Grid RowSpacing="6"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
       <TextBlock x:Name="ProjectsEmptyText" Text="No projects yet. Add a local Git repository." TextWrapping="Wrap"/>
-      <ListView Grid.Row="1" x:Name="ProjectsList" IsItemClickEnabled="False" SelectionMode="None">
+      <ListView Grid.Row="1" x:Name="ProjectsList" ItemsSource="{Binding Source={StaticResource GroupedProjectsSource}}" IsItemClickEnabled="False" SelectionMode="None">
+        <ListView.GroupStyle><GroupStyle><GroupStyle.HeaderTemplate><DataTemplate>
+          <Grid Margin="3,12,3,3" ColumnSpacing="10">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="14" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding Name}"/>
+            <TextBlock Grid.Column="1" Text="{Binding CountLabel}" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center"/>
+          </Grid>
+        </DataTemplate></GroupStyle.HeaderTemplate></GroupStyle></ListView.GroupStyle>
         <ListView.Resources>
           <SolidColorBrush x:Key="ListViewItemBackgroundPointerOver" Color="Transparent"/>
           <SolidColorBrush x:Key="ListViewItemBackgroundPressed" Color="Transparent"/>
@@ -332,7 +343,11 @@
                 AutomationProperties.Name="{Binding Name}" ToolTipService.ToolTip="{Binding RepositoryPath}">
                 <Grid ColumnSpacing="10">
                   <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="3*"/><ColumnDefinition Width="2*"/></Grid.ColumnDefinitions>
-                  <Border Width="32" Height="32" CornerRadius="7" Background="{ThemeResource WorkbenchSoftFillBrush}" VerticalAlignment="Center"><SymbolIcon Symbol="Folder"/></Border>
+                  <Border Width="38" Height="38" CornerRadius="7" Background="{ThemeResource WorkbenchSoftFillBrush}" VerticalAlignment="Center" Padding="4">
+                    <Grid DataContextChanged="ProjectListIcon_DataContextChanged" Loaded="ProjectListIcon_Loaded">
+                      <SymbolIcon Symbol="Folder"/><Image Stretch="Uniform" Visibility="Collapsed"/>
+                    </Grid>
+                  </Border>
                   <StackPanel Grid.Column="1" Spacing="2">
                     <TextBlock Text="{Binding Name}" FontSize="15" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
                     <TextBlock Text="{Binding RepositoryPath}" FontSize="12" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>

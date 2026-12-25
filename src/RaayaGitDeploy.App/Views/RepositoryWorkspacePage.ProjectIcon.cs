@@ -44,6 +44,35 @@ public sealed partial class RepositoryWorkspacePage
         catch (Exception) { /* missing/corrupt local icon: default remains visible */ }
     }
 
+    private async void ProjectListIcon_DataContextChanged(FrameworkElement sender,DataContextChangedEventArgs args)
+    {
+        if(sender is Grid grid) await RefreshProjectListIconAsync(grid,args.NewValue as DesktopProjectEntry);
+    }
+
+    private async void ProjectListIcon_Loaded(object sender,RoutedEventArgs args)
+    {
+        if(sender is Grid grid) await RefreshProjectListIconAsync(grid,grid.DataContext as DesktopProjectEntry);
+    }
+
+    private async Task RefreshProjectListIconAsync(Grid row,DesktopProjectEntry? project)
+    {
+        if(row.Children.Count!=2 || row.Children[0] is not SymbolIcon fallback || row.Children[1] is not Image icon) return;
+        // Clear recycled rows before asynchronous decode. Never display one project's icon on another.
+        fallback.Visibility=Visibility.Visible;
+        icon.Visibility=Visibility.Collapsed;
+        icon.Source=null;
+        try
+        {
+            if(project is null || _projectIcons.Resolve(project.IconFile) is not { } path) return;
+            var image=await ReadIconAsync(await StorageFile.GetFileFromPathAsync(path));
+            if(!ReferenceEquals(row.DataContext,project)) return;
+            icon.Source=image;
+            icon.Visibility=Visibility.Visible;
+            fallback.Visibility=Visibility.Collapsed;
+        }
+        catch(Exception) { /* missing/corrupt icon: keep the folder fallback */ }
+    }
+
     private static async Task<BitmapImage> ReadIconAsync(StorageFile file)
     {
         using var stream = await file.OpenAsync(FileAccessMode.Read);

@@ -12,3 +12,9 @@
 - General & destination now includes **Project name**. Enter a local label up to 120 characters (including Persian), select Save settings, or choose **Use folder name** to restore the previous default. Existing catalogs without a label still use the repository folder name.
 - The label appears in My projects, Project settings and the workspace header; the real repository path stays visible. Saving/reopening preserves the name independently from the canonical repository path, Git refs, destination, icon, tests, and publication history. Nothing is renamed on disk or uploaded.
 - Catalog readback verifies the name with the rest of the selected settings. Local tests cover old catalogs, renamed projects with identical folder names, restoring the default, invalid labels and preservation of destination/publication evidence.
+
+## My projects organization
+
+- Project cards display each locally saved custom icon, with the original folder fallback when no image is configured or a file cannot be decoded. Recycled cards verify the current project before applying an asynchronous image load.
+- **Manage groups** allows selecting one or more saved projects and assigning them to an existing group, creating a new named group, or removing them from a group. The list displays group names and project counts; ungrouped entries appear separately. Groups are local organizational labels, not new repositories or deployment destinations. Blank group removes the assignment; obsolete empty groups disappear.
+- Group updates use one atomic catalog write with canonical repository paths, retaining project name, icon, project-specific test rules, branch information, target identity, publication history and order. Invalid or missing selections leave the catalog unchanged. Older catalogs remain ungrouped by default.
