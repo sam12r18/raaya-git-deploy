@@ -43,7 +43,7 @@ public sealed class GitRepositoryService : IGitRepositoryService
         if (limit is < 1 or > 200) throw new ArgumentOutOfRangeException(nameof(limit), limit, "Commit history limit must be between 1 and 200.");
         var root = await RunRequiredAsync(repositoryPath, ["rev-parse", "--show-toplevel"], cancellationToken);
         var format = $"%H{CommitFieldSeparator}%s{CommitFieldSeparator}%an{CommitFieldSeparator}%aI{CommitFieldSeparator}%P{CommitFieldSeparator}{CommitRecordSeparator}";
-        var arguments = new[] { "log", "--topo-order", $"--max-count={limit}", $"--format={format}" };
+        var arguments = new[] { "log", "--date-order", $"--max-count={limit}", $"--format={format}" };
         var result = await _runner.RunAsync(root, arguments, cancellationToken);
         if (result.ExitCode != 0) throw new InvalidOperationException(BuildGitFailureMessage(arguments, result));
         return ParseCommitHistory(result.StandardOutput);
@@ -99,15 +99,35 @@ public sealed class GitRepositoryService : IGitRepositoryService
             .Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries);
         if(counts.Length!=2||!int.TryParse(counts[0],out var ahead)||!int.TryParse(counts[1],out var behind))
             throw new InvalidOperationException("Git returned an invalid ahead/behind count.");
-        var incoming=reference==remote&&behind>0
-            ?(await RunRequiredAsync(root,["rev-list","--topo-order",$"--max-count={visibleLimit}",remoteSha,"^"+localSha],cancellationToken).ConfigureAwait(false))
-                .Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries)
-            :Array.Empty<string>();
+        var incoming=new List<string>();
+        var knownLocal=new List<string>();
+        if(reference==remote)
+        {
+            // Use the same child-before-parent date order as the visible history.
+            // A limited remote-only walk is not itself proof that an omitted SHA is local.
+            var visible=(await RunRequiredAsync(root,["rev-list","--date-order",$"--max-count={visibleLimit}",remoteSha],cancellationToken).ConfigureAwait(false))
+                .Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries);
+            var remoteOnly=behind>0
+                ?(await RunRequiredAsync(root,["rev-list","--date-order",$"--max-count={visibleLimit}",remoteSha,"^"+localSha],cancellationToken).ConfigureAwait(false))
+                    .Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries).ToHashSet(StringComparer.OrdinalIgnoreCase)
+                :new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach(var sha in visible)
+            {
+                if(remoteOnly.Contains(sha)){incoming.Add(sha);continue;}
+                if(remoteOnly.Count==behind){knownLocal.Add(sha);continue;}
+                // The remote-only walk was truncated. Prove ambiguous visible rows
+                // against the exact saved local ref rather than inferring from date/order.
+                var relation=await _runner.RunAsync(root,["merge-base","--is-ancestor",sha,localSha],cancellationToken).ConfigureAwait(false);
+                if(relation.ExitCode==0)knownLocal.Add(sha);
+                else if(relation.ExitCode==1)incoming.Add(sha);
+                else throw new InvalidOperationException("Git could not classify a visible commit against its local branch.");
+            }
+        }
         if(await ResolveCommitAsync(root,local,cancellationToken).ConfigureAwait(false)!=localSha||
             await ResolveCommitAsync(root,remote,cancellationToken).ConfigureAwait(false)!=remoteSha||
             await GetContextAsync(root,cancellationToken).ConfigureAwait(false)!=context)
             throw new InvalidOperationException("Git refs changed while comparing the selected branch. Refresh and retry.");
-        return new(reference,local,remote,ahead,behind,incoming,RefHead:reference==remote?remoteSha:localSha);
+        return new(reference,local,remote,ahead,behind,incoming,RefHead:reference==remote?remoteSha:localSha,KnownLocalCommitShas:knownLocal);
     }
 
     public async Task<IReadOnlyList<GitCommitInfo>> GetRecentCommitsForRefAsync(
@@ -117,7 +137,7 @@ public sealed class GitRepositoryService : IGitRepositoryService
         var root = await RunRequiredAsync(repositoryPath, ["rev-parse", "--show-toplevel"], cancellationToken);
         var commit = await ResolveCommitAsync(root, reference, cancellationToken);
         var format = $"%H{CommitFieldSeparator}%s{CommitFieldSeparator}%an{CommitFieldSeparator}%aI{CommitFieldSeparator}%P{CommitFieldSeparator}{CommitRecordSeparator}";
-        var arguments = new[] { "log", "--topo-order", $"--max-count={limit}", $"--format={format}", commit, "--" };
+        var arguments = new[] { "log", "--date-order", $"--max-count={limit}", $"--format={format}", commit, "--" };
         var result = await _runner.RunAsync(root, arguments, cancellationToken);
         if (result.ExitCode != 0) throw new InvalidOperationException(BuildGitFailureMessage(arguments, result));
         return ParseCommitHistory(result.StandardOutput);

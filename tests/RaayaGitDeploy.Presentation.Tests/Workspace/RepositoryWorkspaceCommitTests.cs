@@ -171,6 +171,24 @@ public sealed class RepositoryWorkspaceCommitTests
         Assert.Equal(oldHead,vm.HeadSha);
     }
 
+    [Fact]
+    public async Task HistoryPresenceFollowsKnownLocalAncestryAndKeepsUnknownRemoteNeutral()
+    {
+        var service=new CommitGitService{Multiple=true};
+        var vm=new RepositoryWorkspaceViewModel(service);
+        var ct=TestContext.Current.CancellationToken;
+        await vm.OpenRepositoryAsync(@"I:\Projects\sample",ct);
+        Assert.All(vm.Commits,c=>Assert.Equal(CommitHistoryPresence.Local,c.HistoryPresence));
+        await vm.BrowseHistoryRefAsync("refs/remotes/origin/review",ct);
+        Assert.Equal(CommitHistoryPresence.Incoming,Assert.Single(vm.Commits,c=>c.IsIncoming).HistoryPresence);
+        Assert.Equal(CommitHistoryPresence.Local,Assert.Single(vm.Commits,c=>!c.IsIncoming).HistoryPresence);
+        service.UnknownRemoteComparison=true;
+        await vm.BrowseHistoryRefAsync("refs/remotes/origin/review",ct);
+        Assert.All(vm.Commits,c=>{Assert.False(c.IsIncoming);Assert.Equal(CommitHistoryPresence.Unknown,c.HistoryPresence);});
+        await vm.BrowseHistoryRefAsync("refs/heads/review",ct);
+        Assert.All(vm.Commits,c=>Assert.Equal(CommitHistoryPresence.Local,c.HistoryPresence));
+    }
+
     private sealed class CommitGitService : IGitRepositoryService
     {
         private readonly GitCommitInfo _commit = new(
@@ -183,6 +201,7 @@ public sealed class RepositoryWorkspaceCommitTests
         public Exception? CommitChangesException { get; set; }
         public Exception? BrowseException { get; set; }
         public bool Multiple { get; set; }
+        public bool UnknownRemoteComparison { get; set; }
         public string? LastDiffSha { get; private set; }
         private readonly GitCommitInfo _older = new(new string('b',40),"bbbbbbbb","Earlier commit","Developer",DateTimeOffset.Parse("2026-09-16T12:00:00+00:00"));
 
@@ -203,7 +222,7 @@ public sealed class RepositoryWorkspaceCommitTests
             return Task.FromResult<IReadOnlyList<GitCommitInfo>>(reference=="refs/remotes/origin/review"?[_older,_commit]:[_commit]);
         }
         public Task<GitHistoryRefStatus?> GetHistoryRefStatusAsync(string repositoryPath,string reference,int visibleLimit,CancellationToken cancellationToken)=>
-            Task.FromResult<GitHistoryRefStatus?>(reference=="refs/remotes/origin/review"
+            Task.FromResult<GitHistoryRefStatus?>(reference=="refs/remotes/origin/review"&&!UnknownRemoteComparison
                 ?new(reference,"refs/heads/review",reference,0,1,[_older.Sha],RefHead:_older.Sha):null);
 
         public Task<IReadOnlyList<GitChange>> GetCommitChangesAsync(string repositoryPath, string commitSha, CancellationToken cancellationToken)

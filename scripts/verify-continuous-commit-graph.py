@@ -16,3 +16,10 @@ canvas=grid.find(f"{ns}Canvas")
 assert canvas.get("VerticalAlignment")=="Stretch" and canvas.get("Margin")=="0", "Graph canvas must touch adjacent rows"
 assert canvas.get("Width")=="{Binding Graph.Width}", "Preserve fixed lane origin"
 print("PASS: commit graph row boundaries have no vertical gap")
+
+assert grid.get("DataContextChanged")=="CommitHistoryRow_DataContextChanged", "Recycled history rows must reset their presence band"
+assert any(e.get("Text")=="{Binding HistoryPresenceLabel}" for e in grid.iter()), "Local/incoming/unknown must remain understandable without color"
+for name in ("CommitHistoryLocalBandBrush","CommitHistoryIncomingBandBrush"):
+    brushes=[e for e in page.iter() if e.get("{http://schemas.microsoft.com/winfx/2006/xaml}Key")==name]
+    assert len(brushes)==4 and any(e.get("Color")=="Transparent" for e in brushes), "Provide theme-specific translucent bands and no high-contrast color dependence"
+print("PASS: history presence labels, theme bands and recycled rows")

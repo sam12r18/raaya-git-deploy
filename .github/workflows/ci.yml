@@ -31,6 +31,10 @@ jobs:
           cache: true
           cache-dependency-path: '**/*.csproj'
 
+      - name: Install pinned offline editor dependencies
+        working-directory: tools/monaco-editor
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
       - name: Restore
         run: dotnet restore RaayaGitDeploy.slnx
 
@@ -49,11 +53,13 @@ jobs:
           dotnet publish "$desktop/RaayaGitDeploy.App.csproj" -c Release -r win-x64 --no-restore -o $publish
           if ($LASTEXITCODE -ne 0) { throw "Desktop publish failed" }
           foreach ($folder in @($build.DirectoryName, $publish)) {
-            foreach ($file in @('RaayaGitDeploy.App.exe', 'WebView2Loader.dll', 'Assets/Terminal/index.html', 'Assets/Terminal/xterm.js', 'Assets/Terminal/addon-fit.js', 'Assets/Terminal/terminal.js', 'Assets/CodeEditor/index.html', 'Assets/CodeEditor/editor.js', 'Assets/CodeEditor/ace/ace.js', 'Assets/CodeEditor/ace/mode-php.js', 'Assets/CodeEditor/ace/LICENSE')) {
+            foreach ($file in @('RaayaGitDeploy.App.exe', 'WebView2Loader.dll', 'Assets/Terminal/index.html', 'Assets/Terminal/xterm.js', 'Assets/Terminal/addon-fit.js', 'Assets/Terminal/terminal.js', 'Assets/CodeEditor/index.html', 'Assets/CodeEditor/editor.js', 'Assets/CodeEditor/ace/ace.js', 'Assets/CodeEditor/ace/mode-php.js', 'Assets/CodeEditor/ace/LICENSE', 'Assets/CodeEditor/monaco.html', 'Assets/CodeEditor/monaco/manifest.json', 'Assets/CodeEditor/monaco/editor.js', 'Assets/CodeEditor/monaco/editor.css', 'Assets/CodeEditor/monaco/editor.worker.js', 'Assets/CodeEditor/monaco/ts.worker.js', 'Assets/CodeEditor/monaco/json.worker.js', 'Assets/CodeEditor/monaco/css.worker.js', 'Assets/CodeEditor/monaco/html.worker.js', 'Assets/CodeEditor/monaco/LICENSE', 'Assets/CodeEditor/monaco/ThirdPartyNotices.txt')) {
               if (-not (Test-Path (Join-Path $folder $file) -PathType Leaf)) {
                 throw "Missing $file in $folder"
               }
             }
+            python scripts/verify-monaco-bundle.py (Join-Path $folder 'Assets/CodeEditor/monaco')
+            if ($LASTEXITCODE -ne 0) { throw "Monaco bundle integrity failed" }
           }
 
       - name: Test Core
@@ -89,6 +95,10 @@ jobs:
         run: |
           python3 scripts/verify-android-certificate-network-policy.py
           python3 scripts/verify-windows-project-surfaces.py
+          python3 scripts/verify-file-copy-menu.py
+          python3 scripts/verify-continuous-commit-graph.py
+          python3 scripts/verify-offline-code-editor.py
+          python3 scripts/verify-monaco-code-editor.py
           node scripts/verify-terminal-rendered-refresh.mjs
 
       - name: Restore Android platform host

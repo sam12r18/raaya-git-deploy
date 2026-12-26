@@ -124,6 +124,71 @@ public sealed class GitRepositoryCommitHistoryTests
         finally { DeleteDirectory(root); }
     }
 
+    [Fact]
+    public async Task DateOrderedParallelLanesAndVisibleRemoteMembershipRemainExact()
+    {
+        var ct=TestContext.Current.CancellationToken;
+        var root=Path.Combine(Path.GetTempPath(),$"rgd-interleaved-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(root);
+        var runner=new GitProcessRunner();
+        async Task<string> Git(params string[] args)
+        {
+            var result=await runner.RunAsync(root,args,ct);
+            Assert.True(result.ExitCode==0,result.StandardError);
+            return result.StandardOutput.Trim();
+        }
+        try
+        {
+            await Git("init","-b","main");await Git("config","user.name","Test");await Git("config","user.email","test@example.invalid");
+            var tree=await Git("write-tree");
+            async Task<string> Commit(string subject,int minute,params string[] parents)
+            {
+                // Committer timestamps are deterministic and scoped to this temporary process.
+                var start=new System.Diagnostics.ProcessStartInfo("git"){WorkingDirectory=root,RedirectStandardOutput=true,RedirectStandardError=true,UseShellExecute=false};
+                foreach(var arg in new[]{"commit-tree",tree,"-m",subject}.Concat(parents.SelectMany(parent=>new[]{"-p",parent})))start.ArgumentList.Add(arg);
+                var date=$"2026-01-01T00:{minute:00}:00+00:00";
+                start.Environment["GIT_AUTHOR_DATE"]=date;start.Environment["GIT_COMMITTER_DATE"]=date;
+                using var process=System.Diagnostics.Process.Start(start)!;
+                var output=await process.StandardOutput.ReadToEndAsync(ct);var error=await process.StandardError.ReadToEndAsync(ct);
+                await process.WaitForExitAsync(ct);Assert.True(process.ExitCode==0,error);
+                return output.Trim();
+            }
+            var common=await Commit("base",0);
+            var a1=await Commit("local-old",10,common);
+            var b0=await Commit("remote-older",15,common);
+            var b1=await Commit("remote-old",20,b0);
+            var a2=await Commit("local-new",30,a1);
+            var b2=await Commit("remote-new",40,b1);
+            var merge=await Commit("merge",50,a2,b2);
+            await Git("update-ref","refs/heads/main",a2);
+            await Git("remote","add","origin",root);await Git("config","branch.main.remote","origin");await Git("config","branch.main.merge","refs/heads/main");
+            await Git("update-ref","refs/remotes/origin/main",merge);
+            var service=new GitRepositoryService(runner);
+            var commits=await service.GetRecentCommitsForRefAsync(root,"refs/remotes/origin/main",10,ct);
+            Assert.Equal(new[]{merge,b2,a2,b1,b0,a1,common},commits.Select(c=>c.Sha));
+            Assert.True(commits.Max(c=>c.Graph.LaneCount)>=2);
+            var index=commits.Select((c,i)=>(c.Sha,i)).ToDictionary(x=>x.Sha,x=>x.i);
+            foreach(var c in commits)
+                foreach(var parent in c.ParentShas)Assert.True(index[c.Sha]<index[parent]);
+            for(var i=0;i<commits.Count-1;i++)
+            {
+                var bottom=commits[i].Graph.Lines.Where(l=>l.ToY==1).Select(l=>(l.ToLane,l.ColorIndex)).Distinct().Order().ToArray();
+                var top=commits[i+1].Graph.Lines.Where(l=>l.FromY==0).Select(l=>(l.FromLane,l.ColorIndex)).Distinct().Order().ToArray();
+                Assert.Equal(bottom,top);
+            }
+            var limited=await service.GetHistoryRefStatusAsync(root,"refs/remotes/origin/main",3,ct);
+            Assert.NotNull(limited);Assert.Equal(4,limited.Behind);
+            Assert.Equal(new[]{merge,b2},limited.IncomingCommitShas);
+            Assert.Equal(new[]{a2},limited.KnownLocalCommitShas);
+            var full=await service.GetHistoryRefStatusAsync(root,"refs/remotes/origin/main",10,ct);
+            Assert.Equal(new[]{merge,b2,b1,b0},full!.IncomingCommitShas);
+            Assert.Equal(new[]{a2,a1,common},full.KnownLocalCommitShas);
+            // Browsing never checks out or changes the local branch.
+            Assert.Equal(a2,await Git("rev-parse","HEAD"));
+        }
+        finally{DeleteDirectory(root);}
+    }
+
     [Theory]
     [InlineData(0)]
     [InlineData(201)]

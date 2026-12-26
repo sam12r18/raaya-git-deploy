@@ -359,8 +359,20 @@ public partial class RepositoryWorkspaceViewModel : ObservableObject
             throw new InvalidOperationException("The selected ref changed while loading history. Browse it again.");
         ClearCommitSelection();Commits.Clear();
         var incoming=status?.IncomingCommitShas.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var knownLocal=status?.KnownLocalCommitShas?.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var localRef=reference=="HEAD"||reference.StartsWith("refs/heads/",StringComparison.Ordinal);
+        // Only local refs and commits proven against the corresponding local branch get a local band.
+        // Old service implementations may supply a complete incoming set without the local list.
+        var completeIncoming=status?.IsCompared==true&&status.Behind==incoming?.Count;
         foreach(var commit in commits)
-            Commits.Add(incoming?.Contains(commit.Sha)==true?commit with{IsIncoming=true}:commit);
+        {
+            var presence=localRef?CommitHistoryPresence.Local:
+                status?.IsCompared!=true?CommitHistoryPresence.Unknown:
+                incoming?.Contains(commit.Sha)==true?CommitHistoryPresence.Incoming:
+                knownLocal?.Contains(commit.Sha)==true||(knownLocal is null&&completeIncoming)?CommitHistoryPresence.Local:
+                CommitHistoryPresence.Unknown;
+            Commits.Add(commit with{IsIncoming=presence==CommitHistoryPresence.Incoming,HistoryPresence=presence});
+        }
         HistoryRef=reference;HistoryRefStatus=status;
     }
 

@@ -4,6 +4,8 @@
       <ResourceDictionary.ThemeDictionaries>
         <ResourceDictionary x:Key="Light">
           <SolidColorBrush x:Key="ProjectCardHoverBrush" Color="#E4E8EC"/>
+          <SolidColorBrush x:Key="CommitHistoryLocalBandBrush" Color="#16385C9A"/>
+          <SolidColorBrush x:Key="CommitHistoryIncomingBandBrush" Color="#24B87518"/>
           <SolidColorBrush x:Key="ChangedPathModifiedBrush" Color="#0757A6"/>
           <SolidColorBrush x:Key="ChangedPathAddedBrush" Color="#17652F"/>
           <SolidColorBrush x:Key="ChangedPathDeletedBrush" Color="#A62838"/>
@@ -22,6 +24,8 @@
         </ResourceDictionary>
         <ResourceDictionary x:Key="Dark">
           <SolidColorBrush x:Key="ProjectCardHoverBrush" Color="#344552"/>
+          <SolidColorBrush x:Key="CommitHistoryLocalBandBrush" Color="#224C7ABD"/>
+          <SolidColorBrush x:Key="CommitHistoryIncomingBandBrush" Color="#2EDDA457"/>
           <SolidColorBrush x:Key="ChangedPathModifiedBrush" Color="#8FCBFF"/>
           <SolidColorBrush x:Key="ChangedPathAddedBrush" Color="#85E7A8"/>
           <SolidColorBrush x:Key="ChangedPathDeletedBrush" Color="#FF9DA5"/>
@@ -40,6 +44,8 @@
         </ResourceDictionary>
         <ResourceDictionary x:Key="Default">
           <SolidColorBrush x:Key="ProjectCardHoverBrush" Color="#344552"/>
+          <SolidColorBrush x:Key="CommitHistoryLocalBandBrush" Color="#224C7ABD"/>
+          <SolidColorBrush x:Key="CommitHistoryIncomingBandBrush" Color="#2EDDA457"/>
           <SolidColorBrush x:Key="ChangedPathModifiedBrush" Color="#8FCBFF"/>
           <SolidColorBrush x:Key="ChangedPathAddedBrush" Color="#85E7A8"/>
           <SolidColorBrush x:Key="ChangedPathDeletedBrush" Color="#FF9DA5"/>
@@ -58,6 +64,8 @@
         </ResourceDictionary>
         <ResourceDictionary x:Key="HighContrast">
           <SolidColorBrush x:Key="ProjectCardHoverBrush" Color="{ThemeResource SystemColorWindowColor}"/>
+          <SolidColorBrush x:Key="CommitHistoryLocalBandBrush" Color="Transparent"/>
+          <SolidColorBrush x:Key="CommitHistoryIncomingBandBrush" Color="Transparent"/>
           <SolidColorBrush x:Key="ChangedPathModifiedBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
           <SolidColorBrush x:Key="ChangedPathAddedBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
           <SolidColorBrush x:Key="ChangedPathDeletedBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
@@ -75,6 +83,10 @@
           <SolidColorBrush x:Key="CommitBadgeNotPublishedStrokeBrush" Color="{ThemeResource SystemColorWindowTextColor}"/>
         </ResourceDictionary>
       </ResourceDictionary.ThemeDictionaries>
+      <!-- Translucent history presence colors leave native selection and pointer focus visible. -->
+      <Style x:Key="CommitHistoryLocalBandStyle" TargetType="Grid"><Setter Property="Background" Value="{ThemeResource CommitHistoryLocalBandBrush}"/></Style>
+      <Style x:Key="CommitHistoryIncomingBandStyle" TargetType="Grid"><Setter Property="Background" Value="{ThemeResource CommitHistoryIncomingBandBrush}"/></Style>
+      <Style x:Key="CommitHistoryUnknownBandStyle" TargetType="Grid"><Setter Property="Background" Value="Transparent"/></Style>
       <Style x:Key="TerminalTabChrome" TargetType="Border">
         <Setter Property="Background" Value="{ThemeResource WorkbenchSoftFillBrush}"/>
         <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}"/>
@@ -738,6 +750,11 @@
         <StackPanel Spacing="2" VerticalAlignment="Center">
           <TextBlock Text="Commits" FontWeight="SemiBold" FontSize="16"/>
           <TextBlock x:Name="HistoryCommitCount" Text="Select rows • Ctrl for multiple • Shift for range" TextTrimming="CharacterEllipsis" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+          <StackPanel Orientation="Horizontal" Spacing="6" ToolTipService.ToolTip="History bands describe Git ancestry, not host publication. Local includes local-only ahead commits. Incoming is not yet reachable from the corresponding local branch.">
+            <Border Background="{ThemeResource CommitHistoryLocalBandBrush}" Padding="4,1" CornerRadius="3"><TextBlock Text="Local" FontSize="11"/></Border>
+            <Border Background="{ThemeResource CommitHistoryIncomingBandBrush}" Padding="4,1" CornerRadius="3"><TextBlock Text="↓ Incoming" FontSize="11"/></Border>
+            <TextBlock Text="Unknown" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center"/>
+          </StackPanel>
         </StackPanel>
         <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
           <Button x:Name="QuickRunTestsButton" Content="Run tests…" Click="QuickRunTests_Click" ToolTipService.ToolTip="Review selected commit test files" IsEnabled="False"/><Button x:Name="QuickCheckHostButton" Content="Publication…" Click="CheckSelectedPublication_Click" ToolTipService.ToolTip="Check host or manage manual publication declarations for selected commits" IsEnabled="False"/>
@@ -783,7 +800,7 @@
         </ListView.Resources>
         <ListView.ItemContainerStyle><Style TargetType="ListViewItem"><Setter Property="HorizontalContentAlignment" Value="Stretch"/><Setter Property="VerticalContentAlignment" Value="Stretch"/><Setter Property="MinHeight" Value="30"/><Setter Property="Margin" Value="0"/><Setter Property="Padding" Value="0"/></Style></ListView.ItemContainerStyle>
         <ListView.ItemTemplate><DataTemplate>
-          <Grid Padding="6,0" ColumnSpacing="8" MinHeight="30">
+          <Grid Padding="6,0" ColumnSpacing="8" MinHeight="30" Loaded="CommitHistoryRow_Loaded" DataContextChanged="CommitHistoryRow_DataContextChanged" ActualThemeChanged="CommitHistoryRow_ActualThemeChanged">
             <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="100"/><ColumnDefinition Width="112"/><ColumnDefinition Width="70"/></Grid.ColumnDefinitions>
             <Canvas Width="{Binding Graph.Width}" VerticalAlignment="Stretch" Margin="0" IsHitTestVisible="False"
                     Loaded="CommitGraph_Loaded" SizeChanged="CommitGraph_SizeChanged" DataContextChanged="CommitGraph_DataContextChanged"
@@ -794,7 +811,7 @@
               <Button Grid.Column="1" Tag="CommitPublicationBadge" Content="Unknown" Style="{StaticResource CommitBadgeUnknownStyle}"
                       HorizontalAlignment="Left" VerticalAlignment="Center" Loaded="CommitPublicationBadge_Loaded"
                       DataContextChanged="CommitPublicationBadge_DataContextChanged" Click="CompareCommitPublication_Click"/>
-              <TextBlock Grid.Column="2" Text="{Binding IncomingLabel}" FontSize="11" FontWeight="SemiBold" Foreground="{ThemeResource ChangedPathModifiedBrush}" VerticalAlignment="Center"/>
+              <TextBlock Grid.Column="2" Text="{Binding HistoryPresenceLabel}" ToolTipService.ToolTip="{Binding HistoryPresenceTooltip}" FontSize="11" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center"/>
             </Grid>
             <TextBlock Grid.Column="2" Text="{Binding AuthorName}" FontSize="12" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding AuthorName}" VerticalAlignment="Center"/>
             <TextBlock Grid.Column="3" Text="{Binding AuthorDateDisplay}" FontSize="12" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding AuthorDateTooltip}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center"/>

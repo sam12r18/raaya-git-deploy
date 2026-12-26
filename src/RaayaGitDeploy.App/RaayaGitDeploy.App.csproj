@@ -13,6 +13,9 @@
     <RuntimeIdentifiers>win-x64</RuntimeIdentifiers>
     <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">win-x64</RuntimeIdentifier>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <EnableMonacoEditor Condition="'$(EnableMonacoEditor)' == ''">true</EnableMonacoEditor>
+    <MonacoTools>$(MSBuildProjectDirectory)\..\..\tools\monaco-editor</MonacoTools>
+    <MonacoOutput>$(MSBuildProjectDirectory)\obj\monaco-editor</MonacoOutput>
   </PropertyGroup>
 
   <ItemGroup>
@@ -34,6 +37,22 @@
     <ProjectReference Include="..\RaayaGitDeploy.Infrastructure\RaayaGitDeploy.Infrastructure.csproj" />
     <ProjectReference Include="..\RaayaGitDeploy.Presentation\RaayaGitDeploy.Presentation.csproj" />
   </ItemGroup>
+  <!-- Build-time only. If Node/npm or the registry is unavailable, the existing
+       offline Ace assets remain usable. CI separately requires the Monaco output. -->
+  <Target Name="BuildOfflineMonaco" Condition="'$(EnableMonacoEditor)' == 'true' And '$(DesignTimeBuild)' != 'true'">
+    <Exec Command="node ensure-build.mjs &quot;$(MonacoOutput)&quot;" WorkingDirectory="$(MonacoTools)"
+          Timeout="180000" IgnoreExitCode="true" IgnoreStandardErrorWarningFormat="true" ContinueOnError="WarnAndContinue" />
+    <Message Condition="!Exists('$(MonacoOutput)\manifest.json')" Importance="high" Text="Monaco editor unavailable; the offline Ace fallback will be used." />
+  </Target>
+  <Target Name="CopyMonacoToOutput" AfterTargets="Build" DependsOnTargets="BuildOfflineMonaco" Condition="'$(EnableMonacoEditor)' == 'true' And '$(DesignTimeBuild)' != 'true'">
+    <ItemGroup><MonacoOutputFile Include="$(MonacoOutput)\**\*" Condition="Exists('$(MonacoOutput)\manifest.json')" /></ItemGroup>
+    <Copy SourceFiles="@(MonacoOutputFile)" DestinationFiles="@(MonacoOutputFile->'$(TargetDir)Assets\CodeEditor\monaco\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" Condition="'@(MonacoOutputFile)' != ''" />
+  </Target>
+  <Target Name="CopyMonacoToPublish" AfterTargets="Publish" DependsOnTargets="BuildOfflineMonaco" Condition="'$(EnableMonacoEditor)' == 'true' And '$(DesignTimeBuild)' != 'true'">
+    <ItemGroup><MonacoPublishFile Include="$(MonacoOutput)\**\*" Condition="Exists('$(MonacoOutput)\manifest.json')" /></ItemGroup>
+    <Copy SourceFiles="@(MonacoPublishFile)" DestinationFiles="@(MonacoPublishFile->'$(PublishDir)Assets\CodeEditor\monaco\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" Condition="'@(MonacoPublishFile)' != ''" />
+  </Target>
+
   <Target Name="LocateTerminalWebView2Loader">
     <PropertyGroup>
       <TerminalWebView2Loader Condition="Exists('$(PkgMicrosoft_Web_WebView2)\runtimes\win-x64\native\WebView2Loader.dll')">$(PkgMicrosoft_Web_WebView2)\runtimes\win-x64\native\WebView2Loader.dll</TerminalWebView2Loader>

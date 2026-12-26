@@ -1,0 +1,13 @@
+{
+  "name": "raaya-offline-monaco-build",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "monaco-editor": "0.55.1",
+    "esbuild": "0.28.2"
+  },
+  "overrides": {
+    "dompurify": "3.5.2"
+  }
+}

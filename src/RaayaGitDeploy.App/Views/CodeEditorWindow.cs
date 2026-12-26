@@ -11,7 +11,10 @@ namespace RaayaGitDeploy.App.Views;
 public sealed class CodeEditorWindow : Window
 {
     private const string EditorHost="raaya-code-editor.invalid";
-    private const string EditorUrl="https://"+EditorHost+"/index.html";
+    private const string AceEditorUrl="https://"+EditorHost+"/index.html";
+    private const string MonacoEditorUrl="https://"+EditorHost+"/monaco.html";
+    private string _activeEditorUrl=AceEditorUrl;
+    private string _engineLabel="Ace fallback";
     private readonly string _path;
     private readonly string _snapshot;
     private readonly Func<Task> _verifyWorkingCopy;
@@ -63,7 +66,7 @@ public sealed class CodeEditorWindow : Window
     public Task ShowAsync(){Activate();return _closed.Task;}
 
     private void Notice(string text,bool error=false)
-    {_status.Message=text;_status.Severity=error?InfoBarSeverity.Error:InfoBarSeverity.Informational;}
+    {_status.Message=(_ready||!error?_engineLabel+" • ":"")+text;_status.Severity=error?InfoBarSeverity.Error:InfoBarSeverity.Informational;}
 
     private void Actions()
     {
@@ -90,13 +93,37 @@ public sealed class CodeEditorWindow : Window
             core.Settings.AreDevToolsEnabled=false;
             core.Settings.AreDefaultContextMenusEnabled=false;
             core.SetVirtualHostNameToFolderMapping(EditorHost,assets,CoreWebView2HostResourceAccessKind.Deny);
-            core.NavigationStarting+=(_,args)=>{if(!string.Equals(args.Uri,EditorUrl,StringComparison.Ordinal))args.Cancel=true;};
+            core.NavigationStarting+=(_,args)=>{if(_ready||!string.Equals(args.Uri,_activeEditorUrl,StringComparison.Ordinal))args.Cancel=true;};
             core.NewWindowRequested+=(_,args)=>args.Handled=true;
             core.DownloadStarting+=(_,args)=>args.Cancel=true;
-            var navigation=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            core.NavigationCompleted+=(_,args)=>navigation.TrySetResult(args.IsSuccess);
-            core.Navigate(EditorUrl);
-            if(!await navigation.Task.WaitAsync(TimeSpan.FromSeconds(15)))throw new InvalidOperationException("Offline editor failed to load.");
+            core.PermissionRequested+=(_,args)=>args.State=CoreWebView2PermissionState.Deny;
+            // Document requests include dedicated workers. Reject non-local
+            // resources at the native boundary as well as in the page CSP.
+            core.AddWebResourceRequestedFilter("*",CoreWebView2WebResourceContext.All,CoreWebView2WebResourceRequestSourceKinds.Document);
+            core.WebResourceRequested+=(_,args)=>
+            {
+                if(Uri.TryCreate(args.Request.Uri,UriKind.Absolute,out var resource) &&
+                    resource.Scheme==Uri.UriSchemeHttps && resource.IsDefaultPort &&
+                    string.Equals(resource.Host,EditorHost,StringComparison.OrdinalIgnoreCase))return;
+                args.Response=core.Environment.CreateWebResourceResponse(new Windows.Storage.Streams.InMemoryRandomAccessStream(),
+                    403,"Offline editor","Content-Length: 0");
+            };
+            // Select the engine before any working-copy or historical text enters the
+            // page. Failure may fall back to Ace here only; never swap a loaded buffer.
+            var monacoFiles=new[]{"manifest.json","editor.js","editor.css","editor.worker.js","json.worker.js","css.worker.js","html.worker.js","ts.worker.js"};
+            var monacoAvailable=File.Exists(Path.Combine(assets,"monaco.html")) &&
+                monacoFiles.All(file=>File.Exists(Path.Combine(assets,"monaco",file)));
+            if(monacoAvailable && await NavigateEditorAsync(core,MonacoEditorUrl))
+            {
+                _engineLabel="Monaco";
+            }
+            else
+            {
+                _engineLabel="Ace fallback (Monaco unavailable)";
+                if(!await NavigateEditorAsync(core,AceEditorUrl))
+                    throw new InvalidOperationException("Offline editor failed to load.");
+            }
+            Title=_engineLabel+" • "+_path;
             if(_localSnapshot)
             {
                 await _verifyWorkingCopy();
@@ -115,6 +142,32 @@ public sealed class CodeEditorWindow : Window
         finally{_busy=false;Actions();}
     }
 
+    private async Task<bool> NavigateEditorAsync(CoreWebView2 core,string url)
+    {
+        _activeEditorUrl=url;
+        var navigation=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        void Completed(CoreWebView2 sender,CoreWebView2NavigationCompletedEventArgs args)
+        {
+            if(string.Equals(core.Source,url,StringComparison.Ordinal))navigation.TrySetResult(args.IsSuccess);
+        }
+        core.NavigationCompleted+=Completed;
+        try
+        {
+            core.Navigate(url);
+            if(!await navigation.Task.WaitAsync(TimeSpan.FromSeconds(15)))return false;
+            // Module loading is asynchronous. Do not send text until the trusted
+            // page has installed the existing bounded bridge.
+            for(var i=0;i<30;i++)
+            {
+                if(await core.ExecuteScriptAsync("typeof raayaEditor === 'object' && typeof raayaEditor.load === 'function'")=="true")return true;
+                await Task.Delay(100);
+            }
+            return false;
+        }
+        catch(Exception ex) when(ex is TimeoutException or InvalidOperationException or System.Runtime.InteropServices.COMException){return false;}
+        finally{core.NavigationCompleted-=Completed;}
+    }
+
     private async Task LoadTextAsync(string text,bool readOnly)
     {
         // JSON arguments only. File content is data, never HTML or executable JavaScript.
@@ -129,7 +182,7 @@ public sealed class CodeEditorWindow : Window
     }
     private async void EditorMessageReceived(CoreWebView2 sender,CoreWebView2WebMessageReceivedEventArgs args)
     {
-        if(!string.Equals(args.Source,EditorUrl,StringComparison.Ordinal))return;
+        if(!string.Equals(args.Source,_activeEditorUrl,StringComparison.Ordinal))return;
         string message;
         try{message=args.TryGetWebMessageAsString();}
         catch{ return; } // Objects or malformed messages never authorize a native action.

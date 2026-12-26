@@ -10,6 +10,21 @@ namespace RaayaGitDeploy.App.Views;
 
 public sealed partial class RepositoryWorkspacePage
 {
+    private void CommitHistoryRow_Loaded(object sender,RoutedEventArgs args) { if(sender is Grid grid) ApplyCommitHistoryBand(grid); }
+    private void CommitHistoryRow_DataContextChanged(FrameworkElement sender,DataContextChangedEventArgs args) { if(sender is Grid grid) ApplyCommitHistoryBand(grid); }
+    private void CommitHistoryRow_ActualThemeChanged(FrameworkElement sender,object args) { if(sender is Grid grid) ApplyCommitHistoryBand(grid); }
+
+    private void ApplyCommitHistoryBand(Grid grid)
+    {
+        var key=grid.DataContext is GitCommitInfo commit ? commit.HistoryPresence switch
+        {
+            CommitHistoryPresence.Local => "CommitHistoryLocalBandStyle",
+            CommitHistoryPresence.Incoming => "CommitHistoryIncomingBandStyle",
+            _ => "CommitHistoryUnknownBandStyle"
+        } : "CommitHistoryUnknownBandStyle";
+        grid.Style=(Style)Resources[key];
+    }
+
     private void CommitGraph_Loaded(object sender,RoutedEventArgs args) { if(sender is Canvas canvas) DrawGraph(canvas); }
     private void CommitGraph_SizeChanged(object sender,SizeChangedEventArgs args) { if(sender is Canvas canvas) DrawGraph(canvas); }
     private void CommitGraph_DataContextChanged(FrameworkElement sender,DataContextChangedEventArgs args) { if(sender is Canvas canvas) DrawGraph(canvas); }

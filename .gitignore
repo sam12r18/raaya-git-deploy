@@ -41,3 +41,7 @@ worktrees/
 .DS_Store
 Thumbs.db
 .vscode/
+
+# Local Monaco build dependencies (generated assets are under obj/)
+/tools/monaco-editor/node_modules/
+/src/RaayaGitDeploy.App/Assets/CodeEditor/monaco/
