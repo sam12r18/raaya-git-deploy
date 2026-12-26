@@ -212,6 +212,7 @@ public sealed class RemoteProjectFileWorkspace
             "The staged bytes did not match." or
             "The staged ownership or permissions did not match." or
             "The host file changed during editing. Nothing was replaced." or
+            "Direct FTPS overwrite or readback could not be confirmed. The destination may be incomplete or damaged. Reopen and inspect the remote file before retrying; no automatic retry was attempted." or
             "Atomic replacement or readback could not be confirmed. Reopen the remote file before any further edit; no non-atomic fallback was attempted." or
             "Private staging cleanup could not be verified. Inspect the host before retrying; the app did not delete the destination." or
             "Test the saved SSH connection and establish verified host-key trust before using the editor." or
@@ -221,6 +222,7 @@ public sealed class RemoteProjectFileWorkspace
     }
     public string Root=>DeploymentPathMappings.RemoteDirectory(_expected.RemoteRoot);
     public bool CanAttemptAtomicSave=>_expected.Transport==ServerTransportKind.Sftp;
+    public bool CanAttemptSave=>_expected.Transport is ServerTransportKind.Sftp or ServerTransportKind.Ftps;
     public async Task<ServerProfile> RevalidateAsync(CancellationToken ct)
     {
         var current=await SafeProviderAsync(()=>_resolve(ct),ct).ConfigureAwait(false);
@@ -270,7 +272,7 @@ public sealed class RemoteProjectFileWorkspace
         if(original.SessionId!=_sessionId||review.Consumed||!review.FirstConfirmed||!finalConfirmed)
             throw new InvalidOperationException("Review and explicitly confirm the exact edited content before saving.");
         review.Consumed=true;
-        if(!CanAttemptAtomicSave)throw new NotSupportedException("This transport is read-only. Atomic file replacement is not verified.");
+        if(!CanAttemptSave)throw new NotSupportedException("This transport cannot save reviewed files.");
         var path=RemoteEditorPaths.RequireFile(_expected,original.Path);
         var profile=await RevalidateAsync(ct).ConfigureAwait(false);
         var content=original.Encode(edited);

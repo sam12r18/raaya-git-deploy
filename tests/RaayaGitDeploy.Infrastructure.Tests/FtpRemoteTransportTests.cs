@@ -89,6 +89,41 @@ public sealed class FtpRemoteTransportTests
         Assert.True(adapter.Disposed);
     }
 
+    [Theory]
+    [InlineData("success")]
+    [InlineData("stale")]
+    [InlineData("permission")]
+    [InlineData("interrupted")]
+    [InlineData("mismatch")]
+    [InlineData("unchanged")]
+    public async Task FtpsEditorSavesOnlyExactFreshBytesAndNeverRetries(string scenario)
+    {
+        var adapter=new RecordingFtpClientAdapter{EditorScenario=scenario};
+        var transport=CreateTransport(adapter);
+        var target=CreateProfile(ServerTransportKind.Ftps) with{UsesProjectDestination=true,FtpsCertificateSha256=new string('A',64)};
+        var ct=TestContext.Current.CancellationToken;
+        var original=System.Text.Encoding.UTF8.GetBytes("PASSWORD=old");
+        var replacement=scenario=="unchanged"?original:System.Text.Encoding.UTF8.GetBytes("PASSWORD=new");
+        var expected=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(original));
+        var revalidations=0;
+        Task Revalidate(CancellationToken _){revalidations++;return Task.CompletedTask;}
+        if(scenario is "success" or "unchanged")
+        {
+            var result=await transport.SaveEditorFileAsync(target,"/public_html/.env",expected,replacement,Revalidate,ct);
+            Assert.Equal(scenario=="success"?RemoteEditorSaveState.Verified:RemoteEditorSaveState.Unchanged,result);
+            Assert.Equal(replacement,adapter.EditorBytes);
+        }
+        else
+        {
+            var result=await Assert.ThrowsAsync<InvalidOperationException>(()=>transport.SaveEditorFileAsync(target,"/public_html/.env",expected,replacement,Revalidate,ct));
+            Assert.DoesNotContain("synthetic-secret",result.ToString());
+            if(scenario is "interrupted" or "mismatch")Assert.Contains("could not be confirmed",result.Message);
+        }
+        Assert.Equal(scenario is "success" or "interrupted" or "mismatch"?1:0,adapter.EditorWrites);
+        Assert.Null(adapter.Upload);
+        Assert.True(adapter.UseTls);
+    }
+
     private static FtpRemoteTransport CreateTransport(RecordingFtpClientAdapter adapter) =>
         new(_ => adapter, new RecordingCredentialResolver());
 
@@ -151,6 +186,25 @@ public sealed class FtpRemoteTransportTests
         public Task UploadAsync(string localPath, string remotePath, CancellationToken cancellationToken)
         {
             Upload = (localPath, remotePath);
+            return Task.CompletedTask;
+        }
+
+        public string? EditorScenario {get;init;}
+        public byte[] EditorBytes=System.Text.Encoding.UTF8.GetBytes("PASSWORD=old");
+        public int EditorWrites;
+        public Task<RemoteFilePreview> ReadEditorFileAsync(string path,CancellationToken ct)
+        {
+            Assert.Equal("/public_html/.env",path);
+            if(EditorScenario=="permission")return Task.FromResult(new RemoteFilePreview(RemoteFilePreviewKind.Unsupported));
+            if(EditorScenario=="stale")return Task.FromResult(new RemoteFilePreview(RemoteFilePreviewKind.Content,System.Text.Encoding.UTF8.GetBytes("externally changed")));
+            return Task.FromResult(new RemoteFilePreview(RemoteFilePreviewKind.Content,EditorBytes.ToArray()));
+        }
+        public Task OverwriteEditorFileAsync(string path,byte[] content,CancellationToken ct)
+        {
+            Assert.Equal("/public_html/.env",path);
+            EditorWrites++;
+            if(EditorScenario=="interrupted")throw new IOException("synthetic-secret");
+            if(EditorScenario!="mismatch")EditorBytes=content.ToArray();
             return Task.CompletedTask;
         }
 

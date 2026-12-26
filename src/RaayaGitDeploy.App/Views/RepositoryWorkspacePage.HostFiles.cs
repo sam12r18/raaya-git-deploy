@@ -42,7 +42,7 @@ public sealed partial class RepositoryWorkspacePage
                 var list=new ListView{ItemsSource=choices,DisplayMemberPath=nameof(HostFileChoice.Label),SelectionMode=ListViewSelectionMode.Single,Height=300};
                 var panel=new StackPanel{Spacing=8};
                 panel.Children.Add(new TextBlock{Text=$"{target.DisplayName} • {target.Transport}\n{directory}",TextWrapping=TextWrapping.Wrap,FontFamily=new FontFamily("Consolas")});
-                panel.Children.Add(new TextBlock{Text=host.CanAttemptAtomicSave?"SFTP: reviewed save with atomic-replacement/readback checks. No automatic local copy.":"FTPS: read-only host explorer. Atomic replacement is not verified for FTPS.",TextWrapping=TextWrapping.Wrap});
+                panel.Children.Add(new TextBlock{Text=host.CanAttemptAtomicSave?"SFTP: reviewed save with atomic-replacement/readback checks. No automatic local copy.":"FTPS: reviewed direct overwrite. Not atomic; interruption may damage the existing file.",TextWrapping=TextWrapping.Wrap});
                 panel.Children.Add(new TextBlock{Text=$"{choices.Length} of {entries.Count} verified item(s). Links and ambiguous entries are excluded.",TextWrapping=TextWrapping.Wrap});
                 panel.Children.Add(list);
                 var dialog=new ContentDialog{XamlRoot=XamlRoot,Title="Host files",Content=panel,PrimaryButtonText="Open",
@@ -70,15 +70,15 @@ public sealed partial class RepositoryWorkspacePage
     private async Task ShowHostEditorAsync(RemoteProjectFileWorkspace host,RemoteEditorDocument document,string root,ServerProfile target,IGitRepositoryService git)
     {
         var text=new TextBox{Text=document.Text,AcceptsReturn=true,TextWrapping=TextWrapping.NoWrap,FontFamily=new FontFamily("Consolas"),
-            Height=320,IsReadOnly=!host.CanAttemptAtomicSave,IsSpellCheckEnabled=false,IsTextPredictionEnabled=false};
+            Height=320,IsReadOnly=!host.CanAttemptSave,IsSpellCheckEnabled=false,IsTextPredictionEnabled=false};
         var panel=new StackPanel{Spacing=8};
         panel.Children.Add(new TextBlock{Text=$"{target.Host}:{target.Port}\n{document.Path}",TextWrapping=TextWrapping.Wrap,FontFamily=new FontFamily("Consolas")});
         panel.Children.Add(new TextBlock{Text=document.Sensitive?
-            "Sensitive • host-only. No local or Git copy. Two confirmations before a supported save; private mode 0600 and matching ownership required.":
+            (host.CanAttemptAtomicSave?"Sensitive • host-only. No local or Git copy. Two confirmations; private mode 0600 and matching ownership required.":"Sensitive • host-only. FTPS direct overwrite; two confirmations. Existing permissions are not changed by the app but cannot be independently guaranteed."):
             "Remote text snapshot • no automatic local copy. Review changes explicitly before saving.",TextWrapping=TextWrapping.Wrap});
         panel.Children.Add(text);
         var dialog=new ContentDialog{XamlRoot=XamlRoot,Title="Remote file",Content=panel,
-            PrimaryButtonText=host.CanAttemptAtomicSave?"Review save…":"",
+            PrimaryButtonText=host.CanAttemptSave?"Review save…":"",
             SecondaryButtonText=document.Sensitive?"":"Copy host version to local…",CloseButtonText="Close",DefaultButton=ContentDialogButton.Close};
         try{
             var choice=await dialog.ShowAsync();
@@ -86,7 +86,7 @@ public sealed partial class RepositoryWorkspacePage
             {
                 await ReviewHostCopyAsync(host,document.Path,root,git);return;
             }
-            if(choice!=ContentDialogResult.Primary||!host.CanAttemptAtomicSave)return;
+            if(choice!=ContentDialogResult.Primary||!host.CanAttemptSave)return;
             var edited=text.Text;
             var review=host.PrepareReview(document,edited);
             async Task<bool> Confirm(string title,string action,string intro)
@@ -104,8 +104,11 @@ public sealed partial class RepositoryWorkspacePage
             host.ConfirmFirstReview(review);
             if(!await Confirm("Confirm remote save","Save on host",
                 $"Host: {target.DisplayName} • {target.Host}:{target.Port}\nFile: {document.Path}\n"+
-                "The original bytes and metadata will be checked again just before an atomic SFTP replacement. This is not a server-side compare-and-swap; another server writer can still race. Unsupported replacement fails closed."+
-                (document.Sensitive?" A private same-folder staging file is used. Only continue if the folder is not publicly served; the app cannot verify web-server dotfile rules.":"")))return;
+                (host.CanAttemptAtomicSave?
+                    "The original bytes and metadata will be checked again just before an atomic SFTP replacement. This is not a server-side compare-and-swap; another server writer can still race. Unsupported replacement fails closed."+
+                    (document.Sensitive?" A private same-folder staging file is used. Only continue if the folder is not publicly served; the app cannot verify web-server dotfile rules.":""):
+                    "FTPS writes the reviewed bytes directly to this existing file, then verifies them by reading back. This is NOT atomic. A disconnect or interruption may leave the destination incomplete or damaged; another writer can race the last check. No automatic retry or rollback. The app does not intentionally delete or change permissions, but cannot verify that the server preserves ownership/permissions."+
+                    (document.Sensitive?" Only continue if this file is private and not publicly served. No temporary file or local/Git copy is created.":""))))return;
             // An uncertain replacement may still have changed the host. Keep historical evidence but mark affected checks stale.
             await _projects.MarkPublicationsStaleAsync(root,ServerTargetIdentity.Fingerprint(target),[document.Path],CancellationToken.None);
             _currentProject=(await _projects.LoadAsync(CancellationToken.None)).SingleOrDefault(p=>string.Equals(p.RepositoryPath,root,StringComparison.OrdinalIgnoreCase));

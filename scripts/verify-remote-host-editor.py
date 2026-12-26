@@ -15,8 +15,15 @@ assert "SecondaryButtonText=document.Sensitive?\"\":\"Copy host version to local
 assert "RemoteToLocalCopy" not in android
 assert "WindowManagerFlags.Secure" in android and "SaveEnabled=false" in android
 ftp=(src/"RaayaGitDeploy.Infrastructure/Deployment/FtpRemoteTransport.cs").read_text()
-assert "FTPS editor is read-only" in ftp
+assert "Direct FTPS overwrite or readback could not be confirmed" in ftp
+adapter=(src/"RaayaGitDeploy.Infrastructure/Deployment/FluentFtpClientAdapter.cs").read_text()
+direct=adapter.split("public async Task OverwriteEditorFileAsync",1)[1].split("public Task UploadAsync",1)[0]
+assert "client.OpenWrite(path,FtpDataType.Binary,-1L,ct)" in direct
+assert "RequireRegularEntryAsync" in direct and "WriteAsync" in direct
+assert "client.Upload" not in direct and "DeleteAsync" not in direct and "File." not in direct
+assert "IsReadOnly=!host.CanAttemptSave" in win and "edit.Enabled=host.CanAttemptSave" in android
+assert "NOT atomic" in win and "غیراتمی" in android
 ssh=(src/"RaayaGitDeploy.Infrastructure/Deployment/SftpProjectFileEditorConnection.cs").read_text()
 assert "RenameFile(stage,target,isPosix:true)" in ssh
 assert "UploadFile" not in ssh
-print("PASS: native host editor entrypoints, two exact-value gates, sensitive host-only and atomic-only SFTP")
+print("PASS: native host editor entrypoints, two exact-value gates, sensitive host-only and atomic SFTP and separately reviewed non-atomic FTPS")

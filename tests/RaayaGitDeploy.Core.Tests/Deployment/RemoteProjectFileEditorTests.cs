@@ -56,7 +56,7 @@ public sealed class RemoteProjectFileEditorTests
     }
 
     [Fact]
-    public async Task EditorScopeRejectsPlainFtpPathEscapesAndFtpsWrite()
+    public async Task EditorScopeRejectsPlainFtpPathEscapesAndRequiresBothFtpsReviews()
     {
         var ct=TestContext.Current.CancellationToken;var transport=new EditorTransport();
         var target=Target(ServerTransportKind.Ftps);
@@ -66,10 +66,14 @@ public sealed class RemoteProjectFileEditorTests
         await Assert.ThrowsAsync<ArgumentException>(()=>workspace.OpenAsync("/site/../other",ct));
         await Assert.ThrowsAsync<InvalidOperationException>(()=>workspace.OpenAsync("/site/.git/config",ct));
         var document=await workspace.OpenAsync("/site/.env",ct);
-        var review=workspace.PrepareReview(document,"PASSWORD=new");workspace.ConfirmFirstReview(review);
-        await Assert.ThrowsAsync<NotSupportedException>(()=>workspace.SaveReviewedAsync(review,"PASSWORD=new",true,ct));
-        Assert.Throws<InvalidOperationException>(()=>new RemoteProjectFileWorkspace(Target(ServerTransportKind.Ftp),transport,_=>Task.FromResult(target)));
+        var review=workspace.PrepareReview(document,"PASSWORD=new");
+        await Assert.ThrowsAsync<InvalidOperationException>(()=>workspace.SaveReviewedAsync(review,"PASSWORD=new",true,ct));
+        workspace.ConfirmFirstReview(review);
+        await Assert.ThrowsAsync<InvalidOperationException>(()=>workspace.SaveReviewedAsync(review,"PASSWORD=new",false,ct));
         Assert.Equal(0,transport.Saves);
+        Assert.Equal(RemoteEditorSaveState.Verified,await workspace.SaveReviewedAsync(review,"PASSWORD=new",true,ct));
+        Assert.Throws<InvalidOperationException>(()=>new RemoteProjectFileWorkspace(Target(ServerTransportKind.Ftp),transport,_=>Task.FromResult(target)));
+        Assert.Equal(1,transport.Saves);
     }
 
     [Fact]

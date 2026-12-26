@@ -2,9 +2,11 @@
 import socketserver, socket, sys, ssl
 CTX=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
 CTX.load_cert_chain(sys.argv[1],sys.argv[2])
-FILES={'/public_html/index.php':b'data','/public_html/second.php':b'evil'}
+FILES={'/public_html/index.php':b'data','/public_html/second.php':b'evil','/public_html/.env':b'PASSWORD=fixture-long'}
+WRITES=0
 class Handler(socketserver.StreamRequestHandler):
     def handle(self):
+        global WRITES
         ds=None
         def rep(line): self.wfile.write((line+'\r\n').encode()); self.wfile.flush()
         rep('220 Synthetic FTP ready')
@@ -33,16 +35,28 @@ class Handler(socketserver.StreamRequestHandler):
                     ds=socket.socket();ds.bind(('127.0.0.1',0));ds.listen(1);port=ds.getsockname()[1]
                     rep('229 Entering Extended Passive Mode (|||'+str(port)+'|)' if command=='EPSV' else '227 Entering Passive Mode (127,0,0,1,'+str(port//256)+','+str(port%256)+')')
                 elif command=='MLSD': rep('502 MLSD unsupported')
-                elif command in ('LIST','RETR'):
-                    if command=='RETR' and arg not in FILES: rep('550 Not found');continue
+                elif command in ('LIST','RETR','STOR'):
+                    if command in ('RETR','STOR') and arg not in FILES: rep('550 Not found');continue
                     rep('150 Opening data connection')
                     sock,_=ds.accept();sock=CTX.wrap_socket(sock,server_side=True)
                     with sock:
                         if command=='RETR': sock.sendall(FILES[arg])
+                        elif command=='STOR':
+                            assert arg=='/public_html/.env', arg
+                            WRITES+=1
+                            assert WRITES<=2, 'unexpected retry'
+                            chunks=[]
+                            while chunk:=sock.recv(32768): chunks.append(chunk)
+                            FILES[arg]=b''.join(chunks)
                         elif command=='MLSD': sock.sendall(b'type=file;size=4;modify=20261224120000; index.php\r\ntype=file;size=4;modify=20261224120000; second.php\r\n')
-                        else: sock.sendall(b'-rw-r--r-- 1 owner group 4 Dec 24 12:00 index.php\r\n-rw-r--r-- 1 owner group 4 Dec 24 12:00 second.php\r\n')
+                        elif arg.split()[-1:] == ['/']:
+                            sock.sendall(b'drwxr-xr-x 1 owner group 0 Dec 24 12:00 public_html\r\n')
+                        else:
+                            for file,content in FILES.items():
+                                sock.sendall(f'-rw------- 1 owner group {len(content)} Dec 24 12:00 {file.rsplit("/",1)[1]}\r\n'.encode())
                     ds.close();ds=None
                     rep('226 Transfer complete')
+                elif command in ('DELE','MKD','RNFR','RNTO','APPE'): raise AssertionError('unexpected mutation '+command)
                 elif command=='QUIT': rep('221 Bye');break
                 else: rep('502 Unsupported')
         finally:

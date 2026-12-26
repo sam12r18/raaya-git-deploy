@@ -112,6 +112,25 @@ public sealed class FluentFtpClientAdapter(string? verifiedCertificateSha256 = n
         }catch{if(result.Bytes is not null)CryptographicOperations.ZeroMemory(result.Bytes);throw;}
     }
 
+    public async Task OverwriteEditorFileAsync(string path,byte[] content,CancellationToken ct)
+    {
+        var client=GetConnectedClient();
+        if(client.Config.EncryptionMode!=FtpEncryptionMode.Explicit||!client.Config.DataConnectionEncryption||_verifiedCertificateSha256 is null)
+            throw new InvalidOperationException("A pinned encrypted FTPS connection is required.");
+        await RemoteEditorPaths.RequireRegularEntryAsync(path,EditorTypedListingAsync,ct).ConfigureAwait(false);
+        // FluentFTP 54.2.0 UploadStream/OverwriteInPlace has implicit resume on IOException.
+        // Use only one binary STOR instead, never delete/mkdir, retry or write a local temp file.
+        // CloseAsync handles the FTP final reply; the caller independently verifies the exact bytes.
+        var stream=await client.OpenWrite(path,FtpDataType.Binary,-1L,ct).ConfigureAwait(false);
+        await using(stream)
+        {
+            await stream.WriteAsync(content.AsMemory(),ct).ConfigureAwait(false);
+            await stream.FlushAsync(ct).ConfigureAwait(false);
+            if(stream is not FtpDataStream dataStream)throw new IOException("FTPS editor data stream unavailable.");
+            await dataStream.CloseAsync(ct).ConfigureAwait(false);
+        }
+    }
+
     public Task UploadAsync(string localPath, string remotePath, CancellationToken cancellationToken) =>
         UploadCoreAsync(localPath, remotePath, null, cancellationToken);
 

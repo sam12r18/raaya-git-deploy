@@ -73,18 +73,18 @@ public sealed partial class DirectProjectsActivity
         panel.AddView(Ltr($"{target.Host}:{target.Port}\n{document.Path}",12,false));
         panel.AddView(Text(host.CanAttemptAtomicSave?(document.Sensitive?
             "فایل حساس: فقط روی هاست. دو مرحله تأیید؛ ذخیره تنها با مجوز خصوصی 0600 و مالکیت یکسان.":"ویرایش روی هاست؛ هیچ فایل محلی یا کامیتی ایجاد نمی‌شود."):
-            "FTPS فقط خواندنی است؛ جایگزینی اتمی مطمئن تأیید نشده.",12,true));
+            "ذخیره مستقیم FTPS غیراتمی است؛ قطع ارتباط ممکن است فایل را ناقص کند. فایل حساس فقط روی هاست می‌ماند.",12,true));
         var edit=new EditText(this){Text=document.Text,TextSize=12,Typeface=global::Android.Graphics.Typeface.Monospace,
             InputType=InputTypes.ClassText|InputTypes.TextFlagMultiLine|InputTypes.TextFlagNoSuggestions,
             Gravity=GravityFlags.Left|GravityFlags.Top,TextDirection=TextDirection.Ltr,SaveEnabled=false};
-        edit.SetSingleLine(false);edit.SetHorizontallyScrolling(true);edit.Enabled=host.CanAttemptAtomicSave;
+        edit.SetSingleLine(false);edit.SetHorizontallyScrolling(true);edit.Enabled=host.CanAttemptSave;
         if(global::Android.OS.Build.VERSION.SdkInt>=global::Android.OS.BuildVersionCodes.O)
             edit.ImportantForAutofill=ImportantForAutofill.NoExcludeDescendants;
         panel.AddView(edit,new LinearLayout.LayoutParams(-1,Dp(320)));
         var result=new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
         using var registration=ct.Register(()=>result.TrySetCanceled(ct));
         var builder=DialogBuilder().SetTitle("فایل روی هاست").SetView(panel).SetNegativeButton("بستن",(_,_)=>result.TrySetResult(null));
-        if(host.CanAttemptAtomicSave)builder.SetPositiveButton("بازبینی ذخیره",(_,_)=>result.TrySetResult(edit.Text??""));
+        if(host.CanAttemptSave)builder.SetPositiveButton("بازبینی ذخیره",(_,_)=>result.TrySetResult(edit.Text??""));
         var dialog=builder.Create()!;
         dialog.DismissEvent+=(_,_)=>result.TrySetResult(null);
         if(document.Sensitive)dialog.Window?.AddFlags(WindowManagerFlags.Secure);
@@ -93,13 +93,15 @@ public sealed partial class DirectProjectsActivity
         string? edited;
         try{edited=await result.Task;}
         finally{edit.Text="";dialog.Dismiss();}
-        if(edited is null||!host.CanAttemptAtomicSave)return;
+        if(edited is null||!host.CanAttemptSave)return;
         var review=host.PrepareReview(document,edited);
         var actual=review.RevealInLocalUi();
         if(!await HostConfirmAsync("بازبینی تغییرات دقیق","مقادیر قبل و بعد فقط در همین صفحه نمایش داده می‌شوند.\n\n"+actual,"ادامه",ct,document.Sensitive))return;
         host.ConfirmFirstReview(review);
         if(!await HostConfirmAsync("تأیید نهایی ذخیره روی هاست",$"{target.DisplayName}\n{target.Host}:{target.Port}\n{document.Path}\n\n"+
-            actual+"\n\nفایل اصلی دوباره مقایسه می‌شود؛ جایگزینی اتمی SFTP در صورت پشتیبانی سرور انجام می‌شود. در صورت تغییر همزمان روی سرور، تضمین CAS وجود ندارد."+(document.Sensitive?" فایل موقت خصوصی در همان پوشه ساخته می‌شود؛ فقط در صورتی ادامه دهید که پوشه از وب عمومی قابل دسترسی نباشد.":""),"ذخیره روی هاست",ct,document.Sensitive))return;
+            actual+"\n\n"+(host.CanAttemptAtomicSave?
+            "فایل اصلی دوباره مقایسه می‌شود؛ جایگزینی اتمی SFTP در صورت پشتیبانی سرور انجام می‌شود. در صورت تغییر همزمان روی سرور، تضمین CAS وجود ندارد."+(document.Sensitive?" فایل موقت خصوصی در همان پوشه ساخته می‌شود؛ فقط در صورتی ادامه دهید که پوشه از وب عمومی قابل دسترسی نباشد.":""):
+            "در FTPS فایل اصلی دوباره مقایسه و مستقیماً بازنویسی و سپس بازخوانی می‌شود. ذخیره غیراتمی است؛ قطع ارتباط ممکن است فایل مقصد را ناقص یا خراب کند. تغییر همزمان ممکن است. تلاش مجدد یا بازگردانی خودکار نداریم. برنامه مجوزهای فایل را تغییر نمی‌دهد، اما حفظ مالکیت و مجوز توسط سرور قابل تضمین نیست."+(document.Sensitive?" فقط اگر فایل خصوصی است و از وب عمومی قابل دسترسی نیست ادامه دهید. هیچ فایل موقت یا کپی محلی یا گیت ایجاد نمی‌شود.":"")),"ذخیره روی هاست",ct,document.Sensitive))return;
         var outcome=await host.SaveReviewedAsync(review,edited,true,ct);
         Result(outcome==RemoteEditorSaveState.Verified?"فایل هاست ذخیره و بازخوانی شد؛ هیچ کپی محلی یا کامیتی ایجاد نشد. برای وضعیت انتشار دوباره بررسی کنید.":"تغییری برای ذخیره وجود نداشت.");
     }

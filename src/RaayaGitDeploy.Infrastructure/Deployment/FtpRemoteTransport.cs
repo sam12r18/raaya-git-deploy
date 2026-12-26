@@ -1,4 +1,5 @@
 using RaayaGitDeploy.Core.Deployment;
+using System.Security.Cryptography;
 
 namespace RaayaGitDeploy.Infrastructure.Deployment;
 
@@ -34,6 +35,8 @@ public interface IFtpClientAdapter : IAsyncDisposable
         throw new NotSupportedException("Verified editor listing unavailable.");
     Task<RemoteFilePreview> ReadEditorFileAsync(string path,CancellationToken ct)=>
         Task.FromResult(new RemoteFilePreview(RemoteFilePreviewKind.Unsupported));
+    Task OverwriteEditorFileAsync(string path,byte[] content,CancellationToken ct)=>
+        throw new NotSupportedException("A direct editor overwrite is not supported by this adapter.");
     Task<RemoteFilePreview> ReadFilePreviewAsync(string remotePath,CancellationToken ct) =>
         Task.FromResult(new RemoteFilePreview(RemoteFilePreviewKind.Unsupported));
     Task<RemoteBlobRead> ReadBlobAsync(string remotePath,long expectedSize,CancellationToken ct) =>
@@ -228,8 +231,47 @@ public sealed class FtpRemoteTransport : IRemoteTransport, IRemoteBlobReader, IR
         await using var client=await ConnectForSavedProfileAsync(profile,ct).ConfigureAwait(false);
         return await client.ReadEditorFileAsync(path,ct).ConfigureAwait(false);
     }
-    public Task<RemoteEditorSaveState> SaveEditorFileAsync(ServerProfile profile,string file,string expectedSha,byte[] bytes,Func<CancellationToken,Task> revalidate,CancellationToken ct)=>
-        throw new NotSupportedException("FTPS editor is read-only: safe atomic replacement is not verified for this server protocol.");
+    public async Task<RemoteEditorSaveState> SaveEditorFileAsync(ServerProfile profile,string file,string expectedSha,byte[] bytes,Func<CancellationToken,Task> revalidate,CancellationToken ct)
+    {
+        file=RemoteEditorPaths.RequireFile(profile,file);
+        if(profile.Transport!=ServerTransportKind.Ftps)throw new InvalidOperationException("Unencrypted FTP is not allowed in the remote editor.");
+        if(bytes.Length>BoundedFilePreview.Limit)throw new InvalidOperationException("The remote regular file is unavailable or too large.");
+        var wanted=Convert.ToHexString(SHA256.HashData(bytes));
+        var writeStarted=false;
+        try
+        {
+            await using var client=await ConnectForSavedProfileAsync(profile,ct).ConfigureAwait(false);
+            async Task<string> SnapshotAsync()
+            {
+                var preview=await client.ReadEditorFileAsync(file,ct).ConfigureAwait(false);
+                try
+                {
+                    if(preview.Kind!=RemoteFilePreviewKind.Content||preview.Bytes is null||preview.Bytes.Length>BoundedFilePreview.Limit)
+                        throw new InvalidOperationException("The current remote bytes could not be verified.");
+                    return Convert.ToHexString(SHA256.HashData(preview.Bytes));
+                }
+                finally{if(preview.Bytes is not null)CryptographicOperations.ZeroMemory(preview.Bytes);}
+            }
+            await revalidate(ct).ConfigureAwait(false);
+            if(await SnapshotAsync().ConfigureAwait(false)!=expectedSha)
+                throw new InvalidOperationException("The host file has changed since it was opened. Reopen and compare; nothing was saved.");
+            if(wanted==expectedSha)return RemoteEditorSaveState.Unchanged;
+            await revalidate(ct).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            // The final STOR is in-place and non-atomic. Never delete, create a directory, or retry.
+            writeStarted=true;
+            await client.OverwriteEditorFileAsync(file,bytes,ct).ConfigureAwait(false);
+            if(await SnapshotAsync().ConfigureAwait(false)!=wanted)
+                throw new InvalidOperationException("Remote bytes did not match.");
+            await revalidate(ct).ConfigureAwait(false);
+            return RemoteEditorSaveState.Verified;
+        }
+        catch(Exception) when(writeStarted)
+        {
+            // Cancellation/disconnect/readback failure may have changed the target; never claim unchanged.
+            throw new InvalidOperationException("Direct FTPS overwrite or readback could not be confirmed. The destination may be incomplete or damaged. Reopen and inspect the remote file before retrying; no automatic retry was attempted.");
+        }
+    }
 
     public async Task<RemoteFilePreview> ReadFilePreviewAsync(ServerProfile profile,string path,CancellationToken ct)
     {
