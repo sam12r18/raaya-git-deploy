@@ -1496,15 +1496,54 @@ public sealed partial class DirectProjectsActivity:Activity
         }
         AddButton(_bottom,"+ افزودن اتصال هاست",()=>{_editingHost=null;Show("host-editor");},true);
     }
+    private void ChooseHostConnection(IReadOnlyList<ServerProfile> hosts,ServerProfile? selected,Action<ServerProfile> onSelected)
+    {
+        var dialog=new Dialog(this);var shell=Column();shell.Background=Bordered(Card,18);shell.ClipToOutline=true;
+        PickerHeader(shell,dialog,"انتخاب هاست","اتصال مشترک مورد استفاده این پروژه");
+        var list=Column();list.SetPadding(Dp(12),Dp(4),Dp(12),Dp(8));
+        var scroll=new ScrollView(this){FillViewport=false};scroll.AddView(list);shell.AddView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+        foreach(var host in hosts)
+        {
+            var active=host.Id==selected?.Id;var row=Box(list);row.Background=Bordered(active?Surface:Card,12,active?Accent:Line);
+            var identity=Row();row.AddView(identity);
+            var labels=Column();labels.AddView(Heading(host.DisplayName,14));
+            var details=Ltr(DirectHostFormPresentation.ConnectionSummary(host),12,true);details.Gravity=GravityFlags.Right;labels.AddView(details,new LinearLayout.LayoutParams(-1,-2));
+            identity.AddView(labels,new LinearLayout.LayoutParams(0,-2,1));
+            identity.AddView(Tag(active?"انتخاب‌شده":"انتخاب",active?Accent:Muted,Surface));
+            row.Clickable=true;row.Focusable=true;row.ContentDescription=host.DisplayName+"، "+DirectHostFormPresentation.ConnectionSummary(host)+"، "+(active?"انتخاب‌شده":"انتخاب هاست");
+            row.Click+=(_,_)=>{if(_busy)return;onSelected(host);dialog.Dismiss();};
+        }
+        var footer=Column();footer.SetPadding(Dp(12),0,Dp(12),Dp(10));shell.AddView(footer);AddButton(footer,"انصراف",dialog.Dismiss);
+        ShowPicker(dialog,shell,false,Math.Clamp(165+hosts.Count*95,260,540));
+    }
     private void HostSettings()
     {
         var project=_project!;var card=Box(_body);card.AddView(Heading("اتصال مشترک هاست",15));
-        var hosts=_servers.ToArray();var choices=new[]{"انتخاب اتصال..."}.Concat(hosts.Select(h=>$"{h.DisplayName} · {h.Transport} · {h.Host}:{h.Port}")).ToArray();
-        var selector=new Spinner(this);
-        selector.Adapter=new ArrayAdapter<string>(this,global::Android.Resource.Layout.SimpleSpinnerDropDownItem,choices);
-        var selected=Array.FindIndex(hosts,h=>h.Id==project.ProfileId)+1;selector.SetSelection(selected);card.AddView(selector);
-        AddButton(card,"مدیریت اتصال‌های هاست",()=>OpenHosts("settings"));
-        var prior=hosts.FirstOrDefault(h=>h.Id==project.ProfileId);
+        var hosts=_servers.Where(h=>!h.UsesProjectDestination).ToArray();
+        var chosen=DirectHostFormPresentation.FindSelectedHost(hosts,project.ProfileId);
+        var prior=chosen;
+        var currentBox=Box(card);currentBox.Background=Bordered(Surface,12);
+        var selectedTitle=Heading("هاست انتخاب نشده",14);currentBox.AddView(selectedTitle);
+        var selectedDetails=Ltr("",12,true);selectedDetails.Gravity=GravityFlags.Right;currentBox.AddView(selectedDetails,new LinearLayout.LayoutParams(-1,-2));
+        var selectedState=Text("",11,true);currentBox.AddView(selectedState);
+        Button? saveButton=null;Button? savedTest=null;Button? selectButton=null;
+        void UpdateSelection()
+        {
+            selectedTitle.Text=chosen?.DisplayName??(hosts.Length==0?"هیچ اتصال هاستی ثبت نشده":"هاست انتخاب نشده");
+            selectedDetails.Text=chosen is null?"":DirectHostFormPresentation.ConnectionSummary(chosen);
+            selectedDetails.Visibility=chosen is null?ViewStates.Gone:ViewStates.Visible;
+            selectedState.Text=chosen is null?(hosts.Length==0?"ابتدا یک اتصال هاست اضافه کنید.":"از فهرست اتصال‌های ذخیره‌شده، هاست پروژه را انتخاب کنید."):chosen.Id!=project.ProfileId?"هاست جدید انتخاب شد؛ مسیرهای انتشار را بررسی و ذخیره کنید.":"اتصال فعلی پروژه";
+            if(selectButton is not null)selectButton.Text=chosen is null?"انتخاب هاست":"تغییر هاست";
+            if(saveButton is not null)saveButton.Enabled=chosen is not null;
+            if(savedTest is not null)savedTest.Visibility=chosen?.Id==project.ProfileId?ViewStates.Visible:ViewStates.Gone;
+        }
+        if(hosts.Length>0)
+        {
+            selectButton=Button("انتخاب هاست",()=>ChooseHostConnection(hosts,chosen,host=>{chosen=host;UpdateSelection();}));
+            var selectLayout=new LinearLayout.LayoutParams(-1,Dp(46));selectLayout.SetMargins(0,Dp(3),0,Dp(3));card.AddView(selectButton,selectLayout);
+            AddButton(card,"مدیریت اتصال‌های هاست",()=>OpenHosts("settings"));
+        }
+        else AddButton(card,"+ افزودن اتصال هاست",()=>{_hostsReturnPage="settings";_editingHost=null;Show("host-editor");});
         var mappingCard=Box(_body);mappingCard.AddView(Heading("مسیرهای انتشار این پروژه",15));
         if(project.Destination is null&&prior is not null)
             mappingCard.AddView(Text("مسیرهای قبلی فقط به عنوان پیش‌نویس نمایش داده شده‌اند. قبل از انتشار، آنها را برای همین پروژه بررسی و ذخیره کنید.",12,true));
@@ -1517,11 +1556,13 @@ public sealed partial class DirectProjectsActivity:Activity
         mappings.Hint="app => /core/app\npublic => /public_html";
         mappingCard.AddView(Text("نگاشت‌ها فقط برای همین پروژه ذخیره می‌شوند. اگر خالی باشند، ریشه مقصد اعمال می‌شود؛ برای نگاشت صریح کل مخزن از . استفاده کنید.",11,true));
         AddButton(mappingCard,"+ افزودن مسیر",()=>AddMappingDialog(mappings,root));
-        if(project.ResolveTarget(hosts) is { } savedTarget)AddButton(mappingCard,"تست مقصد ذخیره‌شده",()=>_=RunAsync("در حال تست مقصد",ct=>TestSavedHostAsync(savedTarget,ct),false));
-        AddButton(_bottom,"تأیید و ذخیره مقصد پروژه",()=>_=RunAsync("ذخیره مقصد پروژه",async ct=>{
-            var index=selector.SelectedItemPosition-1;
-            if(index<0||index>=hosts.Length)throw new InvalidOperationException("ابتدا اتصال مشترک هاست را انتخاب کنید.");
-            var chosen=hosts[index];
+        if(project.ResolveTarget(hosts) is { } savedTarget)
+        {
+            savedTest=Button("تست مقصد ذخیره‌شده",()=>_=RunAsync("در حال تست مقصد",ct=>TestSavedHostAsync(savedTarget,ct),false));
+            var testLayout=new LinearLayout.LayoutParams(-1,Dp(46));testLayout.SetMargins(0,Dp(3),0,Dp(3));mappingCard.AddView(savedTest,testLayout);
+        }
+        saveButton=Button("تأیید و ذخیره مقصد پروژه",()=>_=RunAsync("ذخیره مقصد پروژه",async ct=>{
+            if(chosen is null)throw new InvalidOperationException("ابتدا اتصال مشترک هاست را انتخاب کنید.");
             var latest=(await _profiles.LoadAsync(ct)).SingleOrDefault(h=>h.Id==chosen.Id);
             if(latest is null||latest.KeyReference!=chosen.KeyReference||!ServerProfilePolicy.HasSameConnection(latest,chosen.Host,chosen.Port,chosen.Username,chosen.Transport))
                 throw new InvalidOperationException("اتصال هاست تغییر کرده؛ تنظیمات را دوباره باز کنید.");
@@ -1532,6 +1573,7 @@ public sealed partial class DirectProjectsActivity:Activity
             if(_settingsReturnPage=="home"){_page="home";_project=null;}else{_page="project";if(_project is not null&&RestoreHistory(_project))RestoreFiles(_project);}
             Result("مقصد همین پروژه ذخیره شد؛ اتصال و مسیر پروژه‌های دیگر تغییر نکرد.");
         }),true);
+        var saveLayout=new LinearLayout.LayoutParams(-1,Dp(46));saveLayout.SetMargins(0,Dp(3),0,Dp(3));_bottom.AddView(saveButton,saveLayout);UpdateSelection();
     }
 
     private void HostConnectionEditor()

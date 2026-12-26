@@ -5,6 +5,16 @@ namespace RaayaGitDeploy.Android.Core.Direct;
 /// <summary>UI validation only; the canonical path mapping and deployment policies remain authoritative.</summary>
 public static class DirectHostFormPresentation
 {
+    /// <summary>Do not silently select a different connection when a project has no matching saved host.</summary>
+    public static ServerProfile? FindSelectedHost(IReadOnlyList<ServerProfile> hosts, string? id)
+    {
+        if (string.IsNullOrWhiteSpace(id)) return null;
+        var matches=hosts.Where(h=>!h.UsesProjectDestination && h.Id==id).Take(2).ToArray();
+        return matches.Length==1?matches[0]:null;
+    }
+
+    public static string ConnectionSummary(ServerProfile host) => $"{host.Transport.ToString().ToUpperInvariant()} · {host.Host}:{host.Port} · {host.Username}";
+
     public static bool CanPaste(string? text) =>
         !string.IsNullOrWhiteSpace(text) && text.Length <= 8192 && !text.Any(char.IsControl);
 
