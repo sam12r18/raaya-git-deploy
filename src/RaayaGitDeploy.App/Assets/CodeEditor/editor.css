@@ -40,3 +40,8 @@ body[data-theme=dark] .ace_search .ace_search_field{background:var(--surface);co
 body[data-theme=dark] .ace_search .ace_searchbtn,body[data-theme=dark] .ace_search .ace_button{background:var(--toolbar);color:var(--ink);border-color:var(--line)}
 body[data-theme=dark] .ace_search .ace_searchbtn:hover,body[data-theme=dark] .ace_search .ace_button:hover,body[data-theme=dark] .ace_search .ace_button.checked{background:var(--hover);color:var(--ink)}
 body[data-theme=dark] .ace_search .ace_search_counter{color:var(--muted)}
+
+/* Native IDE surface supplies Explorer, tabs, menus and app theme. */
+body.ide-mode #workbench{border:0;border-radius:0}
+body.ide-mode #toolbar{display:none}
+body.ide-mode #statusbar{padding:3px 8px}

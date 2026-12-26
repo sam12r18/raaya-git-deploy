@@ -7,10 +7,12 @@ assert "default-src 'none'" in html and "connect-src 'none'" in html and "worker
 assert "script-src 'self'" in html and 'unsafe-eval' not in html and 'https://' not in html
 assert 'monaco/editor.js' in html and 'monaco/editor.css' in html
 window=(a/'Views/CodeEditorWindow.cs').read_text()
-assert 'args.Source,_activeEditorUrl' in window and 'args.Uri,_activeEditorUrl' in window
+assert 'IsWebMessageEnabled=false' in window and 'args.Uri,_activeEditorUrl' in window
 assert 'NavigateEditorAsync(core,MonacoEditorUrl)' in window and 'NavigateEditorAsync(core,AceEditorUrl)' in window
-assert window.index('NavigateEditorAsync(core,MonacoEditorUrl)') < window.index('LoadTextAsync(doc.Text,false)')
-assert 'Ace fallback (Monaco unavailable)' in window and 'message=="save"' in window
+assert window.index('NavigateEditorAsync(core,MonacoEditorUrl)') < window.index('LoadTextAsync(_snapshot,true)')
+assert 'Ace fallback (Monaco unavailable)' in window and 'LocalCodeDocument.Open' not in window
+ide=(a/'Views/CodeWorkspaceWindow.cs').read_text()
+assert 'message=="save:"+active' in ide and 'args.Source!=_url' in ide
 assert 'CoreWebView2WebResourceRequestSourceKinds.Document' in window and 'CreateWebResourceResponse' in window
 tools=root/'tools/monaco-editor'
 lock=json.loads((tools/'package-lock.json').read_text())

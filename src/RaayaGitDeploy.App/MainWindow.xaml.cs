@@ -31,6 +31,18 @@ public sealed partial class MainWindow : Window
             if (closing) { args.Cancel = true; return; }
             args.Cancel = true;
             closing = true;
+            // Do not tear down the main application while the project IDE has
+            // unsaved buffers or is still completing an explicit operation.
+            try
+            {
+                if (!await page.TryCloseCodeWorkspaceAsync()) { closing = false; return; }
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine(ex.GetType().Name);
+                closing = false;
+                return;
+            }
             try { await page.DisposeTerminalWorkspaceAsync().WaitAsync(TimeSpan.FromSeconds(15)); }
             catch (TimeoutException)
             {

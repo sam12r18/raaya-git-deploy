@@ -218,41 +218,8 @@ public sealed partial class RepositoryWorkspacePage
     private async Task OpenProjectFileInEditorAsync(ProjectFileRow row)
     {
         if(_openingProjectFileEditor||HistorySelectionBusy||_projectBrowser is not { } browser||row.IsFolder)return;
-        _openingProjectFileEditor=true;
-        try
-        {
-            var root=RequiredRepository();
-            var context=ViewModel.GetHistoryContext();
-            if(!string.Equals(browser.Root,Path.GetFullPath(root),StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException("The selected repository changed.");
-            if(row.IsSensitive||ProjectFileBrowser.IsSensitivePath(row.RelativePath))
-            {
-                var confirm=new ContentDialog{XamlRoot=XamlRoot,Title="Open sensitive file?",
-                    Content="This file may contain private data or credentials. Open it in the offline built-in editor only if intended.",
-                    PrimaryButtonText="Open locally",CloseButtonText="Cancel",DefaultButton=ContentDialogButton.Close};
-                if(await confirm.ShowAsync()!=ContentDialogResult.Primary)return;
-            }
-            var runner=((App)Application.Current).Services.GetRequiredService<IGitProcessRunner>();
-            async Task VerifyWorkingCopy()
-            {
-                if(!ReferenceEquals(browser,_projectBrowser)||ViewModel.GetHistoryContext()!=context)
-                    throw new InvalidOperationException("The selected project or branch changed. Reopen the file.");
-                _=ProjectFileBrowser.ValidateFile(root,row.RelativePath);
-                var head=await runner.RunAsync(root,["rev-parse","HEAD"],CancellationToken.None);
-                var branch=await runner.RunAsync(root,["branch","--show-current"],CancellationToken.None);
-                if(head.ExitCode!=0||branch.ExitCode!=0||head.StandardOutput.Trim()!=context.HeadSha||branch.StandardOutput.Trim()!=context.BranchName)
-                    throw new InvalidOperationException("The checked-out branch or HEAD changed. Reopen the file.");
-                if(!ReferenceEquals(browser,_projectBrowser)||ViewModel.GetHistoryContext()!=context)
-                    throw new InvalidOperationException("The selected project changed.");
-            }
-            await VerifyWorkingCopy();
-            var editor=new CodeEditorWindow(row.RelativePath,string.Empty,"LOCAL WORKING COPY • "+root+"\n"+row.RelativePath,root,VerifyWorkingCopy,localSnapshot:true);
-            await editor.ShowAsync();
-            if(editor.WasSaved&&ReferenceEquals(browser,_projectBrowser))
-            { browser.RefreshFileMetadata(row.RelativePath);RefreshProjectFilesSurface(); }
-        }
-        catch(Exception ex){ShowError(ex.Message);}
-        finally{_openingProjectFileEditor=false;}
+        if(!string.Equals(browser.Root,Path.GetFullPath(RequiredRepository()),StringComparison.OrdinalIgnoreCase))return;
+        await OpenCodeWorkspaceAsync(row.RelativePath);
     }
 
     private void ProjectFilesFormatBadge_Loaded(object sender,RoutedEventArgs e)

@@ -71,7 +71,8 @@ commit_history = workspace.split('<Grid x:Name="CommitsWorkspace"', 1)[1].split(
 assert 'SelectedCommitDiffText' not in commit_history, "Diff belongs in a dedicated modal, not an inline pane"
 assert 'x:Name="HistoryQueueFlyout"' in commit_history and '<Expander' not in commit_history
 assert 'x:Name="HistoryRefPicker"' in commit_history and 'Width="200"' in commit_history
-assert 'Click="HistoryViewDiff_Click"' in commit_history
+assert 'Click="HistoryViewDiff_Click"' not in commit_history and 'Click="HistoryViewFile_Click"' not in commit_history
+assert 'KeyDown="CommitFilesList_KeyDown"' in commit_history
 assert 'SelectionMode="Extended"' in commit_history
 assert commit_history.count('MinHeight" Value="30"') >= 2
 assert 'x:Name="HistoryFileCount"' in commit_history and 'x:Name="HistoryCommitCount"' in commit_history

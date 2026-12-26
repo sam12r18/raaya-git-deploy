@@ -616,6 +616,7 @@
       <Button x:Name="ProjectFilesUploadButton" Content="Upload selected…" IsEnabled="False" Click="ProjectFilesUpload_Click" Style="{StaticResource AccentButtonStyle}"/>
       <Button x:Name="ProjectFilesAddButton" Content="Add selected to Deploy" IsEnabled="False" Click="ProjectFilesAdd_Click"/>
       <Button x:Name="ProjectFilesCancelSelectionButton" Content="Cancel selection" Visibility="Collapsed" Click="ProjectFilesCancelSelection_Click"/>
+      <Button Content="Code workspace" Click="CodeWorkspace_Click" ToolTipService.ToolTip="Open project IDE with Explorer and file tabs"/>
       <Button Content="Refresh files" Click="ProjectFilesRefresh_Click"/>
       <Button Content="Clear selection" Click="ProjectFilesClear_Click"/>
     </StackPanel>
@@ -831,14 +832,8 @@
         </Grid>
         <TextBlock x:Name="HistoryCommitPathsTitle" Text="Select a commit" FontSize="12" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
       </StackPanel>
-      <Grid Grid.Row="1" ColumnSpacing="6" RowSpacing="5">
-        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-        <Button Grid.ColumnSpan="2" HorizontalAlignment="Stretch" Content="Upload files…" Click="DirectCommitFilesUpload_Click" Style="{StaticResource AccentButtonStyle}" ToolTipService.ToolTip="Upload selected files from current HEAD"/>
-        <Button Grid.Row="1" x:Name="HistoryViewDiffButton" IsEnabled="False" HorizontalAlignment="Stretch" Content="View diff" Click="HistoryViewDiff_Click" ToolTipService.ToolTip="Open read-only commit diff for one file"/>
-        <Button Grid.Row="1" Grid.Column="1" x:Name="HistoryViewFileButton" IsEnabled="False" HorizontalAlignment="Stretch" Content="View full file" Click="HistoryViewFile_Click" ToolTipService.ToolTip="Read the exact committed file (previous version for a deletion)"/>
-      </Grid>
-      <ListView Grid.Row="2" x:Name="CommitFilesList" ScrollViewer.VerticalScrollMode="Enabled" ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.HorizontalScrollMode="Disabled" ScrollViewer.IsVerticalScrollChainingEnabled="False" ScrollViewer.IsHorizontalScrollChainingEnabled="False" SelectionMode="Extended" SelectionChanged="CommitFilesList_SelectionChanged" DoubleTapped="PathTree_DoubleTapped" RightTapped="PathTree_RightTapped">
+      <Button Grid.Row="1" HorizontalAlignment="Stretch" Content="Upload files…" Click="DirectCommitFilesUpload_Click" Style="{StaticResource AccentButtonStyle}" ToolTipService.ToolTip="Upload selected files from current HEAD. Right-click a file to inspect or edit."/>
+      <ListView Grid.Row="2" x:Name="CommitFilesList" ScrollViewer.VerticalScrollMode="Enabled" ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.HorizontalScrollMode="Disabled" ScrollViewer.IsVerticalScrollChainingEnabled="False" ScrollViewer.IsHorizontalScrollChainingEnabled="False" SelectionMode="Extended" SelectionChanged="CommitFilesList_SelectionChanged" KeyDown="CommitFilesList_KeyDown" DoubleTapped="PathTree_DoubleTapped" RightTapped="PathTree_RightTapped">
         <ListView.ItemContainerStyle><Style TargetType="ListViewItem"><Setter Property="HorizontalContentAlignment" Value="Stretch"/><Setter Property="MinHeight" Value="30"/><Setter Property="Padding" Value="0"/></Style></ListView.ItemContainerStyle>
         <ListView.ItemTemplate><DataTemplate>
           <Grid Padding="4,3" ColumnSpacing="4">

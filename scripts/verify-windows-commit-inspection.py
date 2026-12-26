@@ -6,9 +6,10 @@ views=root/"src/RaayaGitDeploy.App/Views"
 xname="{http://schemas.microsoft.com/winfx/2006/xaml}Name"
 page=ET.parse(views/"RepositoryWorkspacePage.xaml").getroot()
 detail=next(e for e in page.iter() if e.get(xname)=="CommitDetailPane")
-button=next((e for e in detail.iter() if e.get("Click")=="HistoryViewFile_Click"),None)
-assert button is not None, "Changed paths must expose a full-file inspector"
-assert button.get("IsEnabled")=="False", "Full file requires a single valid selected path"
+assert not any(e.get("Click") in ("HistoryViewDiff_Click","HistoryViewFile_Click") for e in detail.iter()), "Inspection belongs in row context menu"
+menu=(views/"RepositoryWorkspacePage.DirectUpload.cs").read_text()
+assert 'Text = "View diff"' in menu and 'Text="View full file (local editor)"' in menu and 'Text="View committed snapshot"' in menu
+assert 'await OpenCodeWorkspaceAsync(row.Path)' in menu and 'ReferenceEquals(list.ItemsSource,menuRows)' in menu
 view=(views/"RepositoryWorkspacePage.HistorySelection.cs").read_text()
 assert "ContentDialogMaxWidth" in view, "WinUI's default dialog template width must be overridden"
 assert "Wrap long lines" in view and "TextWrapping.Wrap" in view and "IsTextSelectionEnabled = true" in view

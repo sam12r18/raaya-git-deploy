@@ -79,6 +79,16 @@ public sealed partial class RepositoryWorkspacePage
             var diff = new MenuFlyoutItem { Text = "View diff" };
             diff.Click += async (_, _) => await OpenHistoryDiffAsync(row);
             flyout.Items.Add(diff);
+            var menuRows=list.ItemsSource;
+            var full=new MenuFlyoutItem{Text="View full file (local editor)"};
+            full.Click+=async (_,_)=>{
+                if(!HistorySelectionBusy&&ReferenceEquals(list.ItemsSource,menuRows)&&
+                    ViewModel.HistorySelectionMatches(CommitsList.SelectedItems.OfType<GitCommitInfo>()))
+                    await OpenCodeWorkspaceAsync(row.Path);
+            };
+            var snapshot=new MenuFlyoutItem{Text="View committed snapshot"};
+            snapshot.Click+=async (_,_)=>{if(ReferenceEquals(list.ItemsSource,menuRows))await OpenHistoryDiffAsync(row,fullFile:true);};
+            flyout.Items.Add(full);flyout.Items.Add(snapshot);
         }
         if (!row.IsFolder)
         {

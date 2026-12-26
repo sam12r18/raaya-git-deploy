@@ -59,7 +59,6 @@ public sealed partial class RepositoryWorkspacePage
         HistoryPullButton.IsEnabled = open && selectable;
         HistoryPullButton.Content = isCurrent ? "Git Pull" : (isRemote ? "Track / switch & pull" : "Switch & pull");
         if(HistoryBranchesList is not null)HistoryBranchesList.IsEnabled=open;
-        RefreshHistoryInspectionButtons();
         QueueHistoryBranchRefresh();
     }
 
@@ -185,7 +184,6 @@ public sealed partial class RepositoryWorkspacePage
         ToolTipService.SetToolTip(HistoryCommitPathsTitle, string.Join("\n", loaded.Select(commit => $"{commit.ShortSha} • {commit.Subject}")));
         var count = ChangedPathTree.SelectFiles<GitChange>(CommitFilesList.SelectedItems.OfType<ChangedPathRow>()).Count;
         HistoryFileCount.Text = $"{count} selected";
-        RefreshHistoryInspectionButtons();
         RefreshQuickProjectSurface();
     }
 
@@ -222,34 +220,14 @@ public sealed partial class RepositoryWorkspacePage
 
     private void CommitFilesList_SelectionChanged(object sender, SelectionChangedEventArgs e) => UpdateHistoryCounts();
 
-    private ChangedPathRow? GetSingleHistoryInspectionRow() =>
-        CommitFilesList.SelectedItems.Count == 1 &&
-        CommitFilesList.SelectedItems[0] is ChangedPathRow { IsFolder: false } row ? row : null;
-
-    private void RefreshHistoryInspectionButtons()
+    private async void CommitFilesList_KeyDown(object sender, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs e)
     {
-        if (HistoryViewDiffButton is null || HistoryViewFileButton is null || CommitFilesList is null || CommitsList is null) return;
-        var enabled = !_historyDiffOpen && !HistorySelectionBusy &&
-            GetSingleHistoryInspectionRow() is { } row &&
-            row.Files.OfType<GitChange>().SingleOrDefault() is { } file &&
-            ViewModel.CommitChanges.Contains(file) &&
-            ViewModel.HistorySelectionMatches(CommitsList.SelectedItems.OfType<GitCommitInfo>());
-        HistoryViewDiffButton.IsEnabled = enabled;
-        HistoryViewFileButton.IsEnabled = enabled;
-    }
-
-    private async void HistoryViewDiff_Click(object sender, RoutedEventArgs e)
-    {
-        if (GetSingleHistoryInspectionRow() is not { } row)
-        { ShowError("Select exactly one changed file to view its diff."); return; }
-        await OpenHistoryDiffAsync(row);
-    }
-
-    private async void HistoryViewFile_Click(object sender, RoutedEventArgs e)
-    {
-        if (GetSingleHistoryInspectionRow() is not { } row)
-        { ShowError("Select exactly one changed file to view its full content."); return; }
-        await OpenHistoryDiffAsync(row, fullFile: true);
+        if(e.Key!=Windows.System.VirtualKey.Enter||CommitFilesList.SelectedItems.Count!=1||
+           CommitFilesList.SelectedItems[0] is not ChangedPathRow {IsFolder:false} row)return;
+        e.Handled=true;
+        var control=Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(Windows.System.VirtualKey.Control)
+            .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+        if(control)await OpenCodeWorkspaceAsync(row.Path);else await OpenHistoryDiffAsync(row);
     }
 
     private async Task OpenHistoryDiffAsync(ChangedPathRow row, bool fullFile = false)
@@ -284,7 +262,7 @@ public sealed partial class RepositoryWorkspacePage
                     XamlRoot = XamlRoot,
                     Title = "This path changed in multiple commits",
                     Content = picker,
-                    PrimaryButtonText = fullFile ? "View full file" : "View diff",
+                    PrimaryButtonText = fullFile ? "View committed snapshot" : "View diff",
                     CloseButtonText = "Cancel",
                     IsPrimaryButtonEnabled = false
                 };
@@ -313,25 +291,9 @@ public sealed partial class RepositoryWorkspacePage
                         preview.UnavailableReason ?? "Text preview unavailable.","Read-only • no text preview");
                 else
                 {
-                    var context=ViewModel.GetHistoryContext();
-                    // A deleted revision is historical only; it must not resurrect/overwrite a file.
-                    var editableRoot=file.Kind==GitChangeKind.Deleted?null:context.RootPath;
-                    var runner=((App)Application.Current).Services.GetRequiredService<RaayaGitDeploy.Infrastructure.GitCli.IGitProcessRunner>();
-                    async Task VerifyWorkingCopy()
-                    {
-                        if(!IsCurrent()||ViewModel.GetHistoryContext()!=context)
-                            throw new InvalidOperationException("The selected repository or commit context changed.");
-                        var head=await runner.RunAsync(context.RootPath,["rev-parse","HEAD"],CancellationToken.None);
-                        var branch=await runner.RunAsync(context.RootPath,["branch","--show-current"],CancellationToken.None);
-                        if(head.ExitCode!=0||branch.ExitCode!=0||head.StandardOutput.Trim()!=context.HeadSha||branch.StandardOutput.Trim()!=context.BranchName)
-                            throw new InvalidOperationException("The checked-out branch or HEAD changed. Reopen the working copy.");
-                        var index=await runner.RunAsync(context.RootPath,["--literal-pathspecs","ls-files","--stage","-z","--",file.Path],CancellationToken.None);
-                        var entries=index.StandardOutput.Split('\0',StringSplitOptions.RemoveEmptyEntries);
-                        if(index.ExitCode!=0||entries.Length!=1||!entries[0].EndsWith(" 0\t"+file.Path,StringComparison.Ordinal)||
-                            !(entries[0].StartsWith("100644 ",StringComparison.Ordinal)||entries[0].StartsWith("100755 ",StringComparison.Ordinal)))
-                            throw new InvalidOperationException("The current path is not a single tracked regular file. Open it separately from Project files.");
-                    }
-                    var editor=new CodeEditorWindow(file.Path,preview.Text,metadata,editableRoot,VerifyWorkingCopy);
+                    // Historical inspection is strictly read-only; the current local
+                    // working copy is available from the separate code workspace action.
+                    var editor=new CodeEditorWindow(file.Path,preview.Text,metadata);
                     await editor.ShowAsync();
                 }
             }

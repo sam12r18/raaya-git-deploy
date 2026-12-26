@@ -16,11 +16,15 @@ for name in set(re.findall(r":'([a-z]+)'",js.split('const modes=')[1].split(';')
 for name in ['ace.js','theme-chrome.js','theme-tomorrow_night.js','ext-searchbox.js','mode-text.js']:
     assert (a/'ace'/name).is_file()
 history=(r/'src/RaayaGitDeploy.App/Views/RepositoryWorkspacePage.HistorySelection.cs').read_text()
-assert 'new CodeEditorWindow' in history and 'ls-files","--stage","-z"' in history
+assert 'new CodeEditorWindow(file.Path,preview.Text,metadata)' in history
+workspace=(r/'src/RaayaGitDeploy.App/Views/RepositoryWorkspacePage.CodeWorkspace.cs').read_text()
+assert 'ls-files","--stage","-z"' in workspace and 'GetHistoryContext()!=context' in workspace
 window=(r/'src/RaayaGitDeploy.App/Views/CodeEditorWindow.cs').read_text()
-assert 'JsonSerializer.Serialize(text)' in window and 'LoadTextAsync(doc.Text,false)' in window and 'WindowClosing' in window
-assert 'IsWebMessageEnabled=true' in window and 'NavigationStarting' in window
-assert 'args.Source,_activeEditorUrl' in window and 'message=="save"' in window and 'AreHostObjectsAllowed=false' in window
+assert 'JsonSerializer.Serialize(text)' in window and 'LoadTextAsync(_snapshot,true)' in window
+assert 'IsWebMessageEnabled=false' in window and 'NavigationStarting' in window and 'LocalCodeDocument.Open' not in window
+ide=(r/'src/RaayaGitDeploy.App/Views/CodeWorkspaceWindow.cs').read_text()
+assert 'IsWebMessageEnabled=true' in ide and 'NavigationStarting' in ide and 'WindowClosing' in ide
+assert 'args.Source!=_url' in ide and 'message=="save:"+active' in ide and 'AreHostObjectsAllowed=false' in ide
 source=(r/'src/RaayaGitDeploy.Presentation/Workspace/LocalCodeDocument.cs').read_text()
 assert 'ValidateFile' in source and 'SequenceEqual(_baseline)' in source and 'File.Replace' in source
 assert 'Assets\\CodeEditor\\**\\*' in (r/'src/RaayaGitDeploy.App/RaayaGitDeploy.App.csproj').read_text()
