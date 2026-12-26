@@ -35,7 +35,9 @@ public sealed partial class MainWindow : Window
             // unsaved buffers or is still completing an explicit operation.
             try
             {
+                var session = page.CaptureDesktopSession();
                 if (!await page.TryCloseCodeWorkspaceAsync()) { closing = false; return; }
+                page.SaveDesktopSession(session);
             }
             catch (Exception ex)
             {

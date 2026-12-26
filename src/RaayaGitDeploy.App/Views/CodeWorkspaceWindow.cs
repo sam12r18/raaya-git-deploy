@@ -141,14 +141,15 @@ public sealed class CodeWorkspaceWindow : Window
         catch(Exception ex) when(ex is TimeoutException or InvalidOperationException or System.Runtime.InteropServices.COMException){return false;}
         finally{core.NavigationCompleted-=Done;}
     }
-    public async Task OpenAsync(string path)
+    public async Task OpenAsync(string path,bool restoring=false)
     {
-        Activate();if(!await _initialized.Task||_busy||_closing)return;
+        if(!restoring)Activate();if(!await _initialized.Task||_busy||_closing)return;
         _busy=true;try
         {
             if(_session.FindPath(path) is {} existing){await SelectCoreAsync(existing.Id);return;}
             if(ProjectFileBrowser.IsSensitivePath(path))
             {
+                if(restoring)return;
                 var confirm=new ContentDialog{XamlRoot=_layout.XamlRoot,Title="Open sensitive file?",Content="This file may contain private data or credentials. Open offline only if intended.",PrimaryButtonText="Open locally",CloseButtonText="Cancel",DefaultButton=ContentDialogButton.Close};
                 if(await confirm.ShowAsync()!=ContentDialogResult.Primary)return;
             }
@@ -161,6 +162,25 @@ public sealed class CodeWorkspaceWindow : Window
         catch(Exception ex){Notice(ex.Message);}
         finally{_busy=false;}
     }
+    internal (string[] Files,string? Active) CaptureSession()
+    {
+        var files=_session.Documents.Where(doc=>!ProjectFileBrowser.IsSensitivePath(doc.Path)).Select(doc=>doc.Path).ToArray();
+        var active=_session.Documents.FirstOrDefault(doc=>doc.Id==_active)?.Path;
+        return (files,files.Contains(active,StringComparer.OrdinalIgnoreCase)?active:null);
+    }
+
+    internal async Task RestoreTabsAsync(string[] files,string? active)
+    {
+        var skipped=0;
+        foreach(var path in files.Take(LocalEditorWorkspace.MaximumDocuments))
+        {
+            await OpenAsync(path,restoring:true);
+            if(_session.FindPath(path) is null)skipped++;
+        }
+        if(active is not null&&_session.FindPath(active) is {} selected)await SelectAsync(selected.Id);
+        if(skipped>0)Notice($"Restored available local tabs. {skipped} file(s) could not be reopened.");
+    }
+
     private async Task SelectCoreAsync(string id){_session.Get(id);await CheckAsync("selectDocument("+J(id)+")");_active=id;await RefreshDirtyAsync();}
     private async Task SelectAsync(string id){if(_busy||_closing)return;_busy=true;try{await SelectCoreAsync(id);}catch(Exception ex){Notice(ex.Message);}finally{_busy=false;}}
     private void RefreshTabs()

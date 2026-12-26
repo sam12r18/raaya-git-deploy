@@ -72,7 +72,10 @@ public sealed partial class RepositoryWorkspacePage : Page
         try {
             await _openCoordinator.RestoreLastRepositoryAsync(CancellationToken.None);
             if(ViewModel.RepositoryPath is not null && ViewModel.ErrorMessage is null)
+            {
                 await RememberCurrentProjectAsync(openWorkspace:false);
+                await ResumeDesktopSessionAsync();
+            }
             else await RefreshProjectsAsync();
         }
         catch (Exception exception) { ShowError(exception.Message); }

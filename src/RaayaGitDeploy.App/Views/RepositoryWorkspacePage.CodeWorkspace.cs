@@ -22,7 +22,7 @@ public sealed partial class RepositoryWorkspacePage
 
     private async void CodeWorkspace_Click(object sender,RoutedEventArgs e)=>await OpenCodeWorkspaceAsync(null);
 
-    private async Task OpenCodeWorkspaceAsync(string? path)
+    private async Task OpenCodeWorkspaceAsync(string? path, RaayaGitDeploy.Infrastructure.Settings.DesktopSession? resume=null)
     {
         if(_openingCodeWorkspace||HistorySelectionBusy)return;
         _openingCodeWorkspace=true;
@@ -58,6 +58,7 @@ public sealed partial class RepositoryWorkspacePage
                 if(ViewModel.GetHistoryContext()!=context)throw new InvalidOperationException("The selected project or branch changed.");
             }
             await Verify(path);
+            if(resume is not null&&!resume.Matches(context.RootPath,context.BranchName,context.HeadSha))return;
             var created=new CodeWorkspaceWindow(context.RootPath,Verify,ActualTheme);
             _codeWorkspace=created;_codeWorkspaceContext=context;
             void ThemeChanged(FrameworkElement sender,object args)=>created.ApplyTheme(ActualTheme);
@@ -68,6 +69,7 @@ public sealed partial class RepositoryWorkspacePage
             };
             created.Closed+=(_,_)=>{ActualThemeChanged-=ThemeChanged;if(ReferenceEquals(_codeWorkspace,created)){_codeWorkspace=null;_codeWorkspaceContext=null;}};
             created.Activate();if(path is not null)await created.OpenAsync(path);
+            else if(resume is not null)await created.RestoreTabsAsync(resume.Files,resume.ActiveFile);
         }
         catch(Exception ex){ShowError(ex.Message);}
         finally{_openingCodeWorkspace=false;}

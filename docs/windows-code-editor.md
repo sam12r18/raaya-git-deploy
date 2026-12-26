@@ -59,3 +59,7 @@ python scripts/verify-code-workspace.py
 ```
 
 Native WinUI build and actual Windows workspace UI acceptance remain separate from this renderer fixture.
+
+## Resume the last desktop session
+
+The desktop loads its last remembered repository at startup and returns to a safe saved section (Projects, Commits, Project Files or History). A small metadata-only JSON file in the application profile records the exact repository/branch/HEAD and up to 12 non-sensitive local tracked file paths and the active tab. It is not created in Git. Available tabs are reopened only for the same verified revision; missing, untracked or unsafe files are skipped; current local file contents are read on reopen. No unsaved source buffers, passwords, remote file state, terminal commands or deployment actions are restored. Application exit saves metadata only after the existing explicit dirty-tab close decision.
