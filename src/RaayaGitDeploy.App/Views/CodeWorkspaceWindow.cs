@@ -8,7 +8,7 @@ using RaayaGitDeploy.Presentation.Workspace;
 namespace RaayaGitDeploy.App.Views;
 
 /// <summary>Project-bound nonmodal IDE. Only native open tabs have permission to save.</summary>
-public sealed class CodeWorkspaceWindow : Window
+public sealed partial class CodeWorkspaceWindow : Window
 {
     private const string EditorHost="raaya-code-editor.invalid";
     private const string AceUrl="https://"+EditorHost+"/index.html";
@@ -32,9 +32,11 @@ public sealed class CodeWorkspaceWindow : Window
     public event Action<string>? FileSaved;
     public string Root=>_session.Root;
 
-    public CodeWorkspaceWindow(string root,Func<string?,Task> verify,ElementTheme theme)
+    public CodeWorkspaceWindow(string root,Func<string?,Task> verify,ElementTheme theme,
+        Func<XamlRoot,IReadOnlyList<LocalEditorWorkspace.Document>,Action<string>,Task<string>> commit,
+        Func<XamlRoot,IReadOnlyList<LocalEditorWorkspace.Document>,bool,Action<string>,Task<string>> publish,Action stopPublish)
     {
-        _session=new(root);_browser=new(root);_verify=verify;
+        _session=new(root);_browser=new(root);_verify=verify;_commit=commit;_publish=publish;_stopPublish=stopPublish;
         Title="Code workspace • "+Path.GetFileName(root);
         _layout.RequestedTheme=theme;_layout.RowSpacing=2;
         if(DisplayArea.GetFromWindowId(AppWindow.Id,DisplayAreaFallback.Primary) is {} display)
@@ -47,6 +49,10 @@ public sealed class CodeWorkspaceWindow : Window
         AddMenu("Edit",("Undo",()=>ToolAsync("undo")),("Redo",()=>ToolAsync("redo")),("Find",()=>ToolAsync("find")),("Replace",()=>ToolAsync("replace")));
         AddMenu("View",("Outline",()=>ToolAsync("outline")),("Word wrap",()=>ToolAsync("wrap")),("Minimap",()=>ToolAsync("minimap")),("Zoom in",()=>ToolAsync("zoomIn")),("Zoom out",()=>ToolAsync("zoomOut")),("Reset zoom",()=>ToolAsync("zoomReset")),("Command palette",()=>ToolAsync("palette")));
         AddMenu("Go",("Go to line",()=>ToolAsync("gotoLine")),("Fold all",()=>ToolAsync("fold")),("Unfold all",()=>ToolAsync("unfold")));
+        AddMenu("Git",("Commit saved files…",()=>RunProjectActionAsync(false,false)));
+        AddMenu("Publish",("Publish saved local files…",()=>RunProjectActionAsync(true,false)),
+            ("Publish last editor commit…",()=>RunProjectActionAsync(true,true)),
+            ("Stop after current transfer",()=>{_stopPublish();return Task.CompletedTask;}));
         _layout.Children.Add(_menu);
         var body=new Grid{ColumnSpacing=4};body.ColumnDefinitions.Add(new(){Width=new GridLength(255)});body.ColumnDefinitions.Add(new(){Width=new GridLength(1,GridUnitType.Star)});
         var side=new Grid{Padding=new Thickness(5),RowSpacing=4};side.RowDefinitions.Add(new(){Height=GridLength.Auto});side.RowDefinitions.Add(new(){Height=new GridLength(1,GridUnitType.Star)});

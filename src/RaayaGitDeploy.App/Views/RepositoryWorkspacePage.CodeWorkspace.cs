@@ -59,7 +59,17 @@ public sealed partial class RepositoryWorkspacePage
             }
             await Verify(path);
             if(resume is not null&&!resume.Matches(context.RootPath,context.BranchName,context.HeadSha))return;
-            var created=new CodeWorkspaceWindow(context.RootPath,Verify,ActualTheme);
+            EditorCommitOutcome? lastCommit=null;
+            async Task<string> Commit(Microsoft.UI.Xaml.XamlRoot xamlRoot,IReadOnlyList<LocalEditorWorkspace.Document> documents,Action<string> progress)
+            {
+                var outcome=await CommitFromCodeWorkspaceAsync(context,xamlRoot,documents,progress);
+                if(outcome is null)return "Commit canceled; no files committed.";
+                context=outcome.Context;_codeWorkspaceContext=context;lastCommit=outcome;
+                return $"Commit {context.HeadSha[..8]} created ({outcome.Paths.Count} file(s)). No push or upload.";
+            }
+            Task<string> Publish(Microsoft.UI.Xaml.XamlRoot xamlRoot,IReadOnlyList<LocalEditorWorkspace.Document> documents,bool commit,Action<string> progress)=>
+                PublishFromCodeWorkspaceAsync(context,xamlRoot,documents,commit?lastCommit:null,commit,progress);
+            var created=new CodeWorkspaceWindow(context.RootPath,Verify,ActualTheme,Commit,Publish,StopCodeWorkspacePublish);
             _codeWorkspace=created;_codeWorkspaceContext=context;
             void ThemeChanged(FrameworkElement sender,object args)=>created.ApplyTheme(ActualTheme);
             ActualThemeChanged+=ThemeChanged;

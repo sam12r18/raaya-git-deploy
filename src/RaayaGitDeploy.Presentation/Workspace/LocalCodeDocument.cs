@@ -39,6 +39,11 @@ public sealed class LocalCodeDocument
             throw new InvalidOperationException("Mixed or unsupported line endings; use the external editor.");
         return new(root,relative,bytes,normalized,bom,crlf);
     }
+    public void VerifyUnchanged()
+    {
+        if(!Read(ProjectFileBrowser.ValidateFile(_root,_relative)).AsSpan().SequenceEqual(_baseline))
+            throw new InvalidOperationException("File changed on disk. Reopen the working copy before continuing.");
+    }
     public void Save(string newText)
     {
         ValidateText(newText);

@@ -2,7 +2,7 @@ using RaayaGitDeploy.Core.Git;
 
 namespace RaayaGitDeploy.Infrastructure.GitCli;
 
-public sealed class GitMutationService : IGitMutationService
+public sealed partial class GitMutationService : IGitMutationService
 {
     private readonly IGitProcessRunner _runner;
 

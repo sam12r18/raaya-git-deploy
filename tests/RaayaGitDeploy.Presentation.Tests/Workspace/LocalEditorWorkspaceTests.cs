@@ -20,7 +20,9 @@ public sealed class LocalEditorWorkspaceTests
             workspace.Get(one.Id).File.Save("changed one");
             Assert.Equal("changed one",File.ReadAllText(Path.Combine(root,"src","index.js")));
             Assert.Equal("two",File.ReadAllText(Path.Combine(root,"other","index.js")));
+            workspace.Get(two.Id).File.VerifyUnchanged();
             File.WriteAllText(Path.Combine(root,"other","index.js"),"external");
+            Assert.Throws<InvalidOperationException>(()=>workspace.Get(two.Id).File.VerifyUnchanged());
             Assert.Throws<InvalidOperationException>(()=>workspace.Get(two.Id).File.Save("overwrite"));
             Assert.Equal("external",File.ReadAllText(Path.Combine(root,"other","index.js")));
             workspace.Close(one.Id);Assert.Throws<InvalidOperationException>(()=>workspace.Get(one.Id));
