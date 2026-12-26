@@ -115,6 +115,70 @@ public sealed class DesktopCommitPublicationTests
     }
 
     [Fact]
+    public async Task EffectiveProjectDestinationVerificationPersistsAcrossCatalogReopenAndBranchRefresh()
+    {
+        var ct=TestContext.Current.CancellationToken;
+        var folder=Path.Combine(Path.GetTempPath(),$"rgd-scoped-check-{Guid.NewGuid():N}");
+        var root=Path.Combine(folder,"repo");Directory.CreateDirectory(root);
+        var runner=new GitProcessRunner();
+        async Task<string> Git(params string[] args)
+        {
+            var result=await runner.RunAsync(root,args,ct);
+            Assert.True(result.ExitCode==0,result.StandardError);return result.StandardOutput.Trim();
+        }
+        try
+        {
+            await Git("init","-b","main");await Git("config","user.name","Test");await Git("config","user.email","test@example.invalid");
+            await File.WriteAllBytesAsync(Path.Combine(root,"x.bin"),[1,2],ct);
+            await Git("add",".");await Git("commit","-m","fixture");
+            var sha=await Git("rev-parse","HEAD");
+            var raw=ServerProfilePolicy.Create("target","Test","example.invalid",21,"user","/legacy","ref",ServerTransportKind.Ftp);
+            var target=DesktopProjectEntry.WithProjectDestination(raw,"/project",[new(".","/project")]);
+            var file=Path.Combine(folder,"projects.json");
+            var catalog=new JsonDesktopProjectCatalog(file);
+            await catalog.RememberAsync(root,ct);await catalog.BindAsync(root,target,false,ct);
+            var remote=new FakeReader(new Dictionary<string,RemoteBlobRead>{["/project/x.bin"]=new(RemoteBlobReadKind.Content,[1,2])});
+            var service=new DesktopCommitPublicationService(new GitRepositoryService(runner),remote);
+            var checks=await service.VerifySelectedAsync(root,[sha],target,catalog,ct);
+            Assert.Equal(CommitPublicationState.Published,Assert.Single(checks).Result.State);
+            // Real Fetch/Pull against a temporary LOCAL bare repository, never a network host.
+            var origin=Path.Combine(folder,"origin.git");
+            var peer=Path.Combine(folder,"peer");
+            async Task GitAt(string directory,params string[] args)
+            {
+                var result=await runner.RunAsync(directory,args,ct);
+                Assert.True(result.ExitCode==0,result.StandardError);
+            }
+            await GitAt(folder,"init","--bare","-b","main",origin);
+            await Git("remote","add","origin",origin);await Git("push","-u","origin","main");
+            await GitAt(folder,"clone",origin,peer);
+            await GitAt(peer,"config","user.name","Test");await GitAt(peer,"config","user.email","test@example.invalid");
+            await GitAt(peer,"config","commit.gpgsign","false");
+            await File.WriteAllTextAsync(Path.Combine(peer,"new.txt"),"next local fixture",ct);
+            await GitAt(peer,"add",".");await GitAt(peer,"commit","-m","next");await GitAt(peer,"push","origin","main");
+            await Git("fetch","origin");
+            var reopened=new JsonDesktopProjectCatalog(file);
+            await reopened.RememberAsync(root,ct);
+            await reopened.RecordBranchAsync(root,"main",0,1,ct);
+            var saved=Assert.Single(await reopened.LoadAsync(ct));
+            var reloadedTarget=Assert.IsType<ServerProfile>(saved.ResolveTarget([raw]));
+            Assert.Equal(CommitPublicationState.Published,saved.PublicationFor(sha,reloadedTarget)?.State);
+            await Git("pull","--ff-only");
+            Assert.NotEqual(sha,await Git("rev-parse","HEAD"));
+            await reopened.RecordBranchAsync(root,"main",0,0,ct);
+            saved=Assert.Single(await new JsonDesktopProjectCatalog(file).LoadAsync(ct));
+            Assert.Equal(CommitPublicationState.Published,saved.PublicationFor(sha,reloadedTarget)?.State);
+            await Assert.ThrowsAsync<InvalidOperationException>(()=>service.VerifySelectedAsync(root,[sha],raw,reopened,ct));
+            Assert.All(remote.Paths,p=>Assert.Equal("/project/x.bin",p));
+        }
+        finally
+        {
+            foreach(var file in Directory.EnumerateFiles(folder,"*",SearchOption.AllDirectories))File.SetAttributes(file,FileAttributes.Normal);
+            Directory.Delete(folder,true);
+        }
+    }
+
+    [Fact]
     public async Task UnboundOrChangedDestinationCannotTriggerPostUploadRead()
     {
         var ct=TestContext.Current.CancellationToken;

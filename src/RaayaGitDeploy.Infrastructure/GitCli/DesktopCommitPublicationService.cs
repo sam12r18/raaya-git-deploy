@@ -194,7 +194,7 @@ public sealed class DesktopCommitPublicationService(IGitRepositoryService git,IR
         var project=(await catalog.LoadAsync(ct).ConfigureAwait(false)).SingleOrDefault(p=>string.Equals(p.RepositoryPath,root,
             OperatingSystem.IsWindows()?StringComparison.OrdinalIgnoreCase:StringComparison.Ordinal));
         var fingerprint=ServerTargetIdentity.Fingerprint(profile);
-        if(project?.ResolveTarget([profile]) is null)
+        if(project is null||!project.MatchesEffectiveTarget(profile))
             throw new InvalidOperationException("The saved project destination changed before verification.");
         var exclusions=project!.ExclusionRules();
         var checkedContext=await git.GetContextAsync(root,ct).ConfigureAwait(false);
@@ -214,12 +214,12 @@ public sealed class DesktopCommitPublicationService(IGitRepositoryService git,IR
         }
         var current=(await catalog.LoadAsync(ct).ConfigureAwait(false)).SingleOrDefault(p=>string.Equals(p.RepositoryPath,root,
             OperatingSystem.IsWindows()?StringComparison.OrdinalIgnoreCase:StringComparison.Ordinal));
-        if(current?.ResolveTarget([profile]) is null||!current.ExclusionRules().SequenceEqual(exclusions,StringComparer.OrdinalIgnoreCase))
+        if(current is null||!current.MatchesEffectiveTarget(profile)||!current.ExclusionRules().SequenceEqual(exclusions,StringComparer.OrdinalIgnoreCase))
             throw new InvalidOperationException("The saved project destination changed during verification.");
         if(await git.GetContextAsync(root,ct).ConfigureAwait(false)!=checkedContext||
             results.Any(r=>r.Result.ComparedHead is not null&&r.Result.ComparedHead!=checkedContext.HeadSha))
             throw new InvalidOperationException("The checked-out HEAD changed during publication verification.");
-        await catalog.RecordPublicationsAsync(root,results,ct,expectedExclusions:exclusions).ConfigureAwait(false);
+        await catalog.RecordPublicationsAsync(root,results,ct,expectedExclusions:exclusions,expectedTargetId:profile.Id).ConfigureAwait(false);
         return results;
     }
 

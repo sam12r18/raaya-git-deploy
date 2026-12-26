@@ -4,7 +4,7 @@ using RaayaGitDeploy.Core.Deployment;
 namespace RaayaGitDeploy.Infrastructure.GitCli;
 
 /// <summary>Local path and explicit destination binding only; never credentials.</summary>
-public sealed record DesktopProjectEntry(string RepositoryPath,string? TargetId=null,string? TargetFingerprint=null,bool PreviewBeforeUpload=false,string? TargetLabel=null,string? BranchName=null,int? Ahead=null,int? Behind=null,IReadOnlyList<DesktopCommitPublication>? Publications=null,IReadOnlyList<string>? ExcludedPaths=null,string? IconFile=null,IReadOnlyList<ProjectTestRule>? TestRules=null,IReadOnlyList<ProjectTestRunRecord>? TestRuns=null,string? DisplayName=null,string? GroupName=null,string? ProjectRemoteRoot=null,IReadOnlyList<DeploymentPathMapping>? ProjectPathMappings=null)
+public sealed record DesktopProjectEntry(string RepositoryPath,string? TargetId=null,string? TargetFingerprint=null,bool PreviewBeforeUpload=false,string? TargetLabel=null,string? BranchName=null,int? Ahead=null,int? Behind=null,IReadOnlyList<DesktopCommitPublication>? Publications=null,IReadOnlyList<string>? ExcludedPaths=null,string? IconFile=null,IReadOnlyList<ProjectTestRule>? TestRules=null,IReadOnlyList<ProjectTestRunRecord>? TestRuns=null,string? DisplayName=null,string? GroupName=null,string? ProjectRemoteRoot=null,IReadOnlyList<DeploymentPathMapping>? ProjectPathMappings=null,IReadOnlyList<DesktopManualPublication>? ManualPublications=null)
 {
     public IReadOnlyList<ProjectTestRule> ValidatedTestRules()=> (TestRules??[]).Select(ProjectTestRule.Normalize).ToArray();
     public ProjectTestRunRecord? LastTestRun(string head,IEnumerable<string> selected)
@@ -16,12 +16,22 @@ public sealed record DesktopProjectEntry(string RepositoryPath,string? TargetId=
     public IReadOnlyList<string> ExclusionRules()=>ProjectPathExclusions.Normalize(ExcludedPaths);
     public CommitPublicationResult? PublicationFor(string commit,ServerProfile profile)
     {
-        var result=Publications?.FirstOrDefault(p=>string.Equals(p.CommitSha,commit,StringComparison.OrdinalIgnoreCase)&&p.Result.TargetFingerprint==ServerTargetIdentity.Fingerprint(profile))?.Result;
+        var result=Publications?.FirstOrDefault(p=>string.Equals(p.CommitSha,commit,StringComparison.OrdinalIgnoreCase)&&p.Result.TargetFingerprint==ServerTargetIdentity.Fingerprint(profile) &&
+            (p.TargetId==profile.Id || (p.TargetId is null && (TargetId is null || TargetId==profile.Id))))?.Result;
         // Pre-checkout-aware red/partial evidence can be a false negative. Keep its record,
         // but show Unknown until the user repeats the corrected, read-only host comparison.
         return result?.ComparedHead is null&&(result?.State is CommitPublicationState.NotPublished or CommitPublicationState.Partial)
             ?null:result;
     }
+    // The verification service receives an effective project-scoped profile, not a raw connection.
+    // Validate its exact destination; do not reconstruct a different path from a raw profile.
+    public bool MatchesEffectiveTarget(ServerProfile profile) =>
+        TargetId==profile.Id && TargetFingerprint==ServerTargetIdentity.Fingerprint(profile);
+
+    public DesktopManualPublication? ManualPublicationFor(string commit,ServerProfile profile) =>
+        ManualPublications?.FirstOrDefault(p=>string.Equals(p.CommitSha,commit,StringComparison.OrdinalIgnoreCase) &&
+            p.TargetId==profile.Id && p.TargetFingerprint==ServerTargetIdentity.Fingerprint(profile));
+
     public string Name => DisplayName ?? Path.GetFileName(Path.TrimEndingDirectorySeparator(RepositoryPath));
     public static string? NormalizeDisplayName(string? value)
     {
@@ -87,7 +97,10 @@ public sealed record DesktopProjectEntry(string RepositoryPath,string? TargetId=
     }
 }
 
-public sealed record DesktopCommitPublication(string CommitSha,CommitPublicationResult Result);
+public sealed record DesktopCommitPublication(string CommitSha,CommitPublicationResult Result,string? TargetId=null);
+
+/// <summary>Local operator declaration, not observed host evidence. Never used to advance a baseline.</summary>
+public sealed record DesktopManualPublication(string CommitSha,string TargetId,string TargetFingerprint,DateTimeOffset DeclaredAt);
 
 public sealed class JsonDesktopProjectCatalog(string storagePath)
 {
@@ -138,7 +151,7 @@ public sealed class JsonDesktopProjectCatalog(string storagePath)
             if(existing is null)throw new InvalidOperationException("Open the project before binding a server.");
             var rules=exclusions is null?existing.ExclusionRules():ProjectPathExclusions.Normalize(exclusions);
             var same=existing.ExclusionRules().SequenceEqual(rules,StringComparer.OrdinalIgnoreCase);
-            return existing with{ExcludedPaths=rules,Publications=same?existing.Publications:[],TargetId=profile.Id,TargetFingerprint=ServerTargetIdentity.Fingerprint(profile),
+            return existing with{ExcludedPaths=rules,Publications=same?BindLegacyPublicationIds(existing):[],TargetId=profile.Id,TargetFingerprint=ServerTargetIdentity.Fingerprint(profile),
                 TargetLabel=$"{profile.DisplayName} • {profile.Transport} {profile.Host}:{profile.Port}",ProjectRemoteRoot=profile.RemoteRoot,ProjectPathMappings=DeploymentPathMappings.Normalize(profile.PathMappings,profile.RemoteRoot),PreviewBeforeUpload=preview};
         },ct);
     }
@@ -154,7 +167,7 @@ public sealed class JsonDesktopProjectCatalog(string storagePath)
             if (existing is null) throw new InvalidOperationException("Open the project first.");
             var rules = ProjectPathExclusions.Normalize(exclusions);
             var changed = existing with { DisplayName = displayName is null ? existing.DisplayName : normalizedName, IconFile = iconFile, PreviewBeforeUpload = preview, ExcludedPaths = rules, TestRules=normalizedRules??existing.TestRules,
-                Publications = existing.ExclusionRules().SequenceEqual(rules, StringComparer.OrdinalIgnoreCase) ? existing.Publications : [] };
+                Publications = existing.ExclusionRules().SequenceEqual(rules, StringComparer.OrdinalIgnoreCase) ? BindLegacyPublicationIds(existing) : [] };
             return profile is null ? changed : changed with { TargetId = profile.Id, TargetFingerprint = ServerTargetIdentity.Fingerprint(profile),
                 TargetLabel = $"{profile.DisplayName} • {profile.Transport} {profile.Host}:{profile.Port}", ProjectRemoteRoot=profile.RemoteRoot,ProjectPathMappings=DeploymentPathMappings.Normalize(profile.PathMappings,profile.RemoteRoot) };
         }, ct);
@@ -183,29 +196,57 @@ public sealed class JsonDesktopProjectCatalog(string storagePath)
         UpdateAsync(path,existing=>(existing??throw new InvalidOperationException("Open the project first.")) with
         {BranchName=branch,Ahead=ahead,Behind=behind},ct);
 
+    // Older evidence had only a destination fingerprint. Associate it with the
+    // currently bound ID before any rebind, but never guess an unrelated historical ID.
+    private static IReadOnlyList<DesktopCommitPublication>? BindLegacyPublicationIds(DesktopProjectEntry existing) =>
+        existing.Publications?.Select(p=>p.TargetId is null&&existing.TargetId is not null&&p.Result.TargetFingerprint==existing.TargetFingerprint
+            ?p with{TargetId=existing.TargetId}:p).ToArray();
+
     public Task RecordPublicationAsync(string path,string commit,CommitPublicationResult result,CancellationToken ct) =>
         RecordPublicationsAsync(path,[new(commit,result)],ct);
 
-    public Task RecordPublicationsAsync(string path,IReadOnlyList<DesktopCommitPublication> results,CancellationToken ct,IReadOnlyList<string>? expectedExclusions=null) =>
+    public Task RecordPublicationsAsync(string path,IReadOnlyList<DesktopCommitPublication> results,CancellationToken ct,IReadOnlyList<string>? expectedExclusions=null,string? expectedTargetId=null) =>
         UpdateAsync(path,existing=>{
-            if(existing is null||results.Any(p=>p.Result.TargetFingerprint!=existing.TargetFingerprint)||
+            if(existing is null||existing.TargetId is null||(expectedTargetId is not null&&existing.TargetId!=expectedTargetId)||
+                results.Any(p=>p.Result.TargetFingerprint!=existing.TargetFingerprint||(p.TargetId is not null&&p.TargetId!=existing.TargetId))||
                 (expectedExclusions is not null&&!existing.ExclusionRules().SequenceEqual(expectedExclusions,StringComparer.OrdinalIgnoreCase)))
                 throw new InvalidOperationException("The saved project destination changed during comparison.");
             if(results.Any(p=>p.CommitSha.Length is not (40 or 64)||!p.CommitSha.All(Uri.IsHexDigit)))
                 throw new ArgumentException("Expected an exact commit SHA.");
-            var previous=existing.Publications??[];
-            var keys=results.Select(p=>(p.CommitSha.ToUpperInvariant(),p.Result.TargetFingerprint)).ToHashSet();
+            var previous=BindLegacyPublicationIds(existing)??[];
+            var incoming=results.Select(p=>p with {TargetId=existing.TargetId}).ToArray();
+            var keys=incoming.Select(p=>(p.CommitSha.ToUpperInvariant(),p.Result.TargetFingerprint,p.TargetId)).ToHashSet();
             // An inconclusive recheck cannot erase previously verified state.
-            var merged=results.Select(p=>{
+            var merged=incoming.Select(p=>{
                 if(p.Result.State!=CommitPublicationState.Unknown)return p;
                 var old=previous.FirstOrDefault(e=>string.Equals(e.CommitSha,p.CommitSha,StringComparison.OrdinalIgnoreCase)
-                    &&e.Result.TargetFingerprint==p.Result.TargetFingerprint&&e.Result.State!=CommitPublicationState.Unknown);
+                    &&e.Result.TargetFingerprint==p.Result.TargetFingerprint&&e.TargetId==p.TargetId&&e.Result.State!=CommitPublicationState.Unknown);
                 return old is null?p:old with{Result=old.Result with{InvalidatedAt=p.Result.CheckedAt}};
             });
             return existing with{Publications=merged
-                .Concat(previous.Where(p=>!keys.Contains((p.CommitSha.ToUpperInvariant(),p.Result.TargetFingerprint))))
+                .Concat(previous.Where(p=>!keys.Contains((p.CommitSha.ToUpperInvariant(),p.Result.TargetFingerprint,p.TargetId))))
                 .ToArray()};
         },ct);
+
+    public Task SetManualPublicationsAsync(string path,ServerProfile profile,IReadOnlyList<string> commits,bool published,CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(profile);
+        var selected=commits.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        if(selected.Length is 0 or >100 || selected.Any(sha=>sha.Length is not (40 or 64)||!sha.All(Uri.IsHexDigit)))
+            throw new ArgumentException("Select one to 100 exact commit SHAs.");
+        var fingerprint=ServerTargetIdentity.Fingerprint(profile);
+        var keys=selected.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var now=DateTimeOffset.UtcNow;
+        return UpdateAsync(path,existing=>{
+            if(existing is null||!existing.MatchesEffectiveTarget(profile))
+                throw new InvalidOperationException("The saved project destination changed. No declaration was recorded.");
+            var other=(existing.ManualPublications??[]).Where(p=>p.TargetId!=profile.Id||p.TargetFingerprint!=fingerprint||!keys.Contains(p.CommitSha));
+            var declarations=published
+                ?selected.Select(sha=>new DesktopManualPublication(sha,profile.Id,fingerprint,now)).Concat(other).ToArray()
+                :other.ToArray();
+            return existing with{ManualPublications=declarations};
+        },ct);
+    }
 
     // Mark affected evidence before a transfer: even a failed transfer may have
     // partially overwritten a file. Legacy records without path evidence are

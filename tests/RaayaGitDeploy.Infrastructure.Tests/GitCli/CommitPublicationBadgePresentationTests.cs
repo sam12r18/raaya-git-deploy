@@ -11,6 +11,21 @@ public sealed class CommitPublicationBadgePresentationTests
         CommitPublicationState.Published, 1, 0, 0, 0, "fixture-target", DateTimeOffset.UtcNow, ComparedHead: OldHead);
 
     [Fact]
+    public void ManualDeclarationIsDistinctAndLaterObservedEvidenceWins()
+    {
+        var now=DateTimeOffset.UtcNow;
+        var manual=new DesktopManualPublication(OldHead,"profile","fixture-target",now);
+        var badge=CommitPublicationBadgePresentation.Create(null,NewHead,manual);
+        Assert.Equal("Published · manual",badge.Label);
+        Assert.Equal(CommitPublicationState.Published,badge.StyleState);
+        var old=Published() with{State=CommitPublicationState.NotPublished,CheckedAt=now.AddMinutes(-1)};
+        Assert.Equal("Published · manual",CommitPublicationBadgePresentation.Create(old,NewHead,manual).Label);
+        var later=old with{CheckedAt=now.AddMinutes(1),ComparedHead=NewHead};
+        Assert.Equal("Not published · checked",CommitPublicationBadgePresentation.Create(later,NewHead,manual).Label);
+        Assert.Equal("Published · manual",CommitPublicationBadgePresentation.Create(later with{State=CommitPublicationState.Unknown},NewHead,manual).Label);
+    }
+
+    [Fact]
     public void FreshAndHistoricalExactMatchesStayPublished()
     {
         var fresh = CommitPublicationBadgePresentation.Create(Published(), OldHead);

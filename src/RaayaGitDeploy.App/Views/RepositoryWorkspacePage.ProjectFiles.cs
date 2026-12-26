@@ -364,6 +364,8 @@ public sealed partial class RepositoryWorkspacePage
         var add = new MenuFlyoutItem { Text = "Add selected to Deploy" };
         add.Click += (source, eventArgs) => { if (SelectForTransfer()) ProjectFilesAdd_Click(source, eventArgs); };
         menu.Items.Add(add);
+        AddFileCopyItems(menu, row.Name, row.RelativePath,
+            () => !HistorySelectionBusy && ReferenceEquals(browser, _projectBrowser));
         menu.ShowAt(ProjectFilesList, new Microsoft.UI.Xaml.Controls.Primitives.FlyoutShowOptions { Position = args.GetPosition(ProjectFilesList) });
         args.Handled = true;
     }

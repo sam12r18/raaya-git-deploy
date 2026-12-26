@@ -5,6 +5,54 @@ namespace RaayaGitDeploy.Infrastructure.Tests.GitCli;
 
 public sealed class JsonDesktopProjectCatalogTests
 {
+    [Fact]
+    public async Task ManualDeclarationsAreSeparateAndPersistOnlyForExactProjectCommitAndDestination()
+    {
+        var ct=TestContext.Current.CancellationToken;
+        var folder=Path.Combine(Path.GetTempPath(),Guid.NewGuid().ToString("N"));
+        var file=Path.Combine(folder,"projects.json");
+        var first=Path.Combine(folder,"a");var second=Path.Combine(folder,"b");
+        var sha=new string('a',40);var otherSha=new string('b',40);
+        var raw=ServerProfilePolicy.Create("connection","Test","example.invalid",21,"user","/","ref",ServerTransportKind.Ftp);
+        var target=DesktopProjectEntry.WithProjectDestination(raw,"/a",[new(".","/a")]);
+        var other=DesktopProjectEntry.WithProjectDestination(raw,"/b",[new(".","/b")]);
+        try
+        {
+            var store=new JsonDesktopProjectCatalog(file);
+            await store.RememberAsync(first,ct);await store.RememberAsync(second,ct);
+            await store.BindAsync(first,target,false,ct);await store.BindAsync(second,target,false,ct);
+            var verified=new CommitPublicationResult(CommitPublicationState.Published,1,0,0,0,ServerTargetIdentity.Fingerprint(target),DateTimeOffset.UtcNow,ComparedHead:sha);
+            await store.RecordPublicationAsync(first,sha,verified,ct);
+            await store.SetManualPublicationsAsync(first,target,[sha,sha],true,ct);
+            await store.RecordBranchAsync(first,"main",2,3,ct);
+            var reopened=new JsonDesktopProjectCatalog(file);
+            var entries=await reopened.LoadAsync(ct);
+            var a=entries.Single(p=>p.RepositoryPath==first);var b=entries.Single(p=>p.RepositoryPath==second);
+            Assert.NotNull(a.ManualPublicationFor(sha,target));
+            Assert.Equal(verified,a.PublicationFor(sha,target));
+            Assert.Null(a.ManualPublicationFor(otherSha,target));
+            Assert.Null(a.ManualPublicationFor(sha,other));
+            var samePathDifferentId=target with{Id="different-id"};
+            Assert.Null(a.ManualPublicationFor(sha,samePathDifferentId));
+            Assert.Null(a.PublicationFor(sha,samePathDifferentId));
+            Assert.Null(b.ManualPublicationFor(sha,target));
+            await reopened.BindAsync(first,samePathDifferentId,false,ct);
+            a=(await reopened.LoadAsync(ct)).Single(p=>p.RepositoryPath==first);
+            Assert.Null(a.ManualPublicationFor(sha,samePathDifferentId));
+            Assert.Null(a.PublicationFor(sha,samePathDifferentId));
+            await reopened.BindAsync(first,target,false,ct);
+            a=(await reopened.LoadAsync(ct)).Single(p=>p.RepositoryPath==first);
+            Assert.NotNull(a.ManualPublicationFor(sha,target));
+            Assert.Equal(verified,a.PublicationFor(sha,target));
+            await Assert.ThrowsAsync<InvalidOperationException>(()=>reopened.SetManualPublicationsAsync(first,other,[sha],true,ct));
+            await reopened.SetManualPublicationsAsync(first,target,[sha],false,ct);
+            a=(await reopened.LoadAsync(ct)).Single(p=>p.RepositoryPath==first);
+            Assert.Null(a.ManualPublicationFor(sha,target));
+            Assert.Equal(verified,a.PublicationFor(sha,target));
+        }
+        finally{if(Directory.Exists(folder))Directory.Delete(folder,true);}
+    }
+
     [Theory]
     [InlineData(ServerTransportKind.Ftp, ServerAuthenticationMode.ExternalCredentialReference)]
     [InlineData(ServerTransportKind.Ftps, ServerAuthenticationMode.ExternalCredentialReference)]

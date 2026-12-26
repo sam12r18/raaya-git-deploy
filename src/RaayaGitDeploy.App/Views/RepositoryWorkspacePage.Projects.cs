@@ -263,7 +263,7 @@ public sealed partial class RepositoryWorkspacePage
             : $"Browsing {ViewModel.HistoryRef} • incoming status unknown • {ViewModel.LocalChangeCount} checked-out local path(s)";
         var selected=CommitsList.SelectedItems.OfType<GitCommitInfo>().ToArray();
         QuickUploadButton.IsEnabled=target is not null&&ViewModel.RepositoryPath is not null&&!HistorySelectionBusy&&selected.Length>0&&ViewModel.HistorySelectionMatches(selected);
-        if(QuickCheckHostButton is not null)QuickCheckHostButton.IsEnabled=QuickUploadButton.IsEnabled;
+        if(QuickCheckHostButton is not null)QuickCheckHostButton.IsEnabled=target is not null&&ViewModel.RepositoryPath is not null&&!HistorySelectionBusy&&selected.Length>0;
         RefreshPublicationBadges();
         UpdateProjectTestSurface(selected);
     }

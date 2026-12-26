@@ -5,8 +5,11 @@ namespace RaayaGitDeploy.App.Views;
 /// <summary>Presentation only: last known evidence keeps its published color even if it needs rechecking.</summary>
 public sealed record CommitPublicationBadgePresentation(string Label, CommitPublicationState StyleState, bool IsStale)
 {
-    public static CommitPublicationBadgePresentation Create(CommitPublicationResult? result, string? headSha)
+    public static CommitPublicationBadgePresentation Create(CommitPublicationResult? result, string? headSha, DesktopManualPublication? manual=null)
     {
+        // A later conclusive observation wins. Manual declarations never replace stored host evidence.
+        if(manual is not null && (result is null || result.State==CommitPublicationState.Unknown || manual.DeclaredAt>=result.CheckedAt))
+            return new("Published · manual", CommitPublicationState.Published, false);
         var state = result?.State ?? CommitPublicationState.Unknown;
         // Exact historical matches are immutable evidence. Newer/checkout matches,
         // negatives and partial matches depend on the compared HEAD.

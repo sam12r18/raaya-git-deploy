@@ -36,23 +36,82 @@ public sealed partial class RepositoryWorkspacePage
         var target=QuickTarget();
         var result=target is not null&&button.DataContext is GitCommitInfo commit
             ?_currentProject?.PublicationFor(commit.Sha,target):null;
-        var badge = CommitPublicationBadgePresentation.Create(result, ViewModel.HeadSha);
+        var manual=target is not null&&button.DataContext is GitCommitInfo selected
+            ?_currentProject?.ManualPublicationFor(selected.Sha,target):null;
+        var badge = CommitPublicationBadgePresentation.Create(result, ViewModel.HeadSha,manual);
         var stale = badge.IsStale;
         button.Content = badge.Label;
         ApplyPublicationBadgeStyle(button, badge.StyleState);
         button.IsEnabled=target is not null&&!HistorySelectionBusy&&!_deployClickInProgress;
-        ToolTipService.SetToolTip(button,result is null?"Compare committed paths and clean checked-out versions with the saved host (read-only)."
-            :$"Last check: {result.CheckedAt.ToLocalTime():g}. Matched {result.Matched}, different {result.Different}, skipped {result.Skipped} ({result.PolicyExcluded} project exclusions), uncertain {result.Uncertain}, newer HEAD {result.Superseded}, checkout bytes {result.CheckoutMatches}. {result.Detail} {(stale?"Previous evidence only; files or checked-out HEAD may have changed.":"Last verified host snapshot; not a live check.")} Click to recheck.");
+        var hostDetail=result is null?"No saved host comparison for this destination."
+            :$"Last host check: {result.CheckedAt.ToLocalTime():g}. {result.State}. Matched {result.Matched}, different {result.Different}, skipped {result.Skipped} ({result.PolicyExcluded} project exclusions), uncertain {result.Uncertain}, newer HEAD {result.Superseded}, checkout bytes {result.CheckoutMatches}. {result.Detail} {(stale?"Previous evidence only; files or checked-out HEAD may have changed.":"Historical host snapshot; not a live check.")}";
+        var manualDetail=manual is null?"":$"Operator declared published {manual.DeclaredAt.ToLocalTime():g}. This is not a host verification. ";
+        ToolTipService.SetToolTip(button,manualDetail+hostDetail+" Click for publication actions.");
     }
 
-    private async void CompareCommitPublication_Click(object sender,RoutedEventArgs args)
+    private void CompareCommitPublication_Click(object sender,RoutedEventArgs args)
     {
-        if(sender is Button {DataContext:GitCommitInfo commit})
-            await CheckPublicationsAsync([commit]);
+        if(sender is Button {DataContext:GitCommitInfo commit} button)
+            OpenPublicationActions(button,[commit]);
     }
 
-    private async void CheckSelectedPublication_Click(object sender,RoutedEventArgs args) =>
-        await CheckPublicationsAsync(CommitsList.SelectedItems.OfType<GitCommitInfo>().ToArray());
+    private void CheckSelectedPublication_Click(object sender,RoutedEventArgs args)
+    {
+        if(sender is FrameworkElement anchor)
+            OpenPublicationActions(anchor,CommitsList.SelectedItems.OfType<GitCommitInfo>().ToArray());
+    }
+
+    private void OpenPublicationActions(FrameworkElement anchor,IReadOnlyList<GitCommitInfo> commits)
+    {
+        if(commits.Count==0||HistorySelectionBusy||_deployClickInProgress||QuickTarget() is not {} target)return;
+        var menu=new MenuFlyout();
+        var check=new MenuFlyoutItem{Text="Check host…"};
+        check.Click+=async (_,_)=>await CheckPublicationsAsync(commits);
+        menu.Items.Add(check);
+        var mark=new MenuFlyoutItem{Text="Mark published manually…"};
+        mark.Click+=async (_,_)=>await ChangeManualPublicationsAsync(commits,published:true);
+        menu.Items.Add(mark);
+        var remove=new MenuFlyoutItem{Text="Remove manual declaration…",IsEnabled=commits.Any(c=>_currentProject?.ManualPublicationFor(c.Sha,target) is not null)};
+        remove.Click+=async (_,_)=>await ChangeManualPublicationsAsync(commits,published:false);
+        menu.Items.Add(remove);
+        menu.ShowAt(anchor);
+    }
+
+    private async Task ChangeManualPublicationsAsync(IReadOnlyList<GitCommitInfo> commits,bool published)
+    {
+        if(commits.Count>100){ShowError("Select at most 100 commits for a manual declaration.");return;}
+        if(commits.Count==0||HistorySelectionBusy||_deployClickInProgress||
+            QuickTarget() is not {} target||ViewModel.RepositoryPath is not {} root||commits.Any(c=>!ViewModel.Commits.Contains(c)))return;
+        var fingerprint=ServerTargetIdentity.Fingerprint(target);
+        var reference=ViewModel.HistoryRef;
+        var ids=commits.Select(c=>c.Sha).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        try
+        {
+            var dialog=new ContentDialog
+            {
+                XamlRoot=XamlRoot,Title=published?"Mark published manually?":"Remove manual declaration?",
+                Content=new ScrollViewer{MaxHeight=380,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Content=new TextBlock{Text=(published?"Declare these commits published without checking the host. This is a local historical statement, not a verified transfer or a live check.":"Remove only the manual declaration. Any existing host comparison remains unchanged.")+
+                    $"\n\nDestination: {target.DisplayName} • {target.Transport} • {target.Host}:{target.Port} • {target.RemoteRoot}\n"+
+                    string.Join("\n",commits.Select(c=>$"{c.ShortSha} • {c.Subject}")),TextWrapping=TextWrapping.Wrap}},
+                PrimaryButtonText=published?"Mark published":"Remove declaration",CloseButtonText="Cancel",DefaultButton=ContentDialogButton.Close
+            };
+            if(await dialog.ShowAsync()!=ContentDialogResult.Primary)return;
+            if(HistorySelectionBusy||_deployClickInProgress||!string.Equals(root,ViewModel.RepositoryPath,StringComparison.OrdinalIgnoreCase)||
+                ViewModel.HistoryRef!=reference||QuickTarget() is not {} saved||saved.Id!=target.Id||
+                ServerTargetIdentity.Fingerprint(saved)!=fingerprint||commits.Any(c=>!ViewModel.Commits.Contains(c)))
+                throw new InvalidOperationException("The project, commit selection or destination changed. Nothing was recorded.");
+            if(!TryBeginGitMutation("Saving local publication declaration…"))return;
+            try
+            {
+                await _projects.SetManualPublicationsAsync(root,saved,ids,published,CancellationToken.None);
+                _currentProject=(await _projects.LoadAsync(CancellationToken.None)).Single(p=>string.Equals(p.RepositoryPath,root,StringComparison.OrdinalIgnoreCase));
+                RefreshPublicationBadges();
+                ShowQuickNotice(published?$"Manually marked {ids.Length} commit(s) published. No host check or upload.":$"Removed manual declaration for {ids.Length} commit(s). Host evidence unchanged.",false);
+            }
+            finally{EndGitMutation();}
+        }
+        catch(Exception ex){ShowError(ex.Message);}
+    }
 
     private async Task CheckPublicationsAsync(IReadOnlyList<GitCommitInfo> commits)
     {

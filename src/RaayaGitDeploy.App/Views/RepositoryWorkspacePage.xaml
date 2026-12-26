@@ -740,7 +740,7 @@
           <TextBlock x:Name="HistoryCommitCount" Text="Select rows • Ctrl for multiple • Shift for range" TextTrimming="CharacterEllipsis" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
         </StackPanel>
         <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
-          <Button x:Name="QuickRunTestsButton" Content="Run tests…" Click="QuickRunTests_Click" ToolTipService.ToolTip="Review selected commit test files" IsEnabled="False"/><Button x:Name="QuickCheckHostButton" Content="Check host…" Click="CheckSelectedPublication_Click" ToolTipService.ToolTip="Compare selected commits with the saved host (read-only)" IsEnabled="False"/>
+          <Button x:Name="QuickRunTestsButton" Content="Run tests…" Click="QuickRunTests_Click" ToolTipService.ToolTip="Review selected commit test files" IsEnabled="False"/><Button x:Name="QuickCheckHostButton" Content="Publication…" Click="CheckSelectedPublication_Click" ToolTipService.ToolTip="Check host or manage manual publication declarations for selected commits" IsEnabled="False"/>
           <Button x:Name="QuickUploadButton" Content="Upload commits…" Click="DirectCommitsUpload_Click" Style="{StaticResource AccentButtonStyle}" ToolTipService.ToolTip="Upload selected commit paths from the current checked-out HEAD to the saved destination"/>
         </StackPanel>
       </Grid>

@@ -80,8 +80,39 @@ public sealed partial class RepositoryWorkspacePage
             diff.Click += async (_, _) => await OpenHistoryDiffAsync(row);
             flyout.Items.Add(diff);
         }
+        if (!row.IsFolder)
+        {
+            var menuRows = list.ItemsSource;
+            AddFileCopyItems(flyout, row.Name, row.Path,
+                () => !HistorySelectionBusy && ReferenceEquals(list.ItemsSource, menuRows));
+        }
         flyout.ShowAt(list, new Microsoft.UI.Xaml.Controls.Primitives.FlyoutShowOptions { Position = args.GetPosition(list) });
         args.Handled = true;
+    }
+
+    private void AddFileCopyItems(MenuFlyout menu, string name, string relativePath, Func<bool> isCurrent)
+    {
+        // Capture the clicked row, never the first selection or a path inferred
+        // from the latest working tree. Deleted/renamed history paths are valid text.
+        menu.Items.Add(new MenuFlyoutSeparator());
+        void Add(string label, string value)
+        {
+            var item = new MenuFlyoutItem { Text = label };
+            item.Click += (_, _) =>
+            {
+                if (!isCurrent()) return;
+                try
+                {
+                    var data = new Windows.ApplicationModel.DataTransfer.DataPackage();
+                    data.SetText(value);
+                    Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(data);
+                }
+                catch (Exception) { ShowError("Could not copy the path to the clipboard."); }
+            };
+            menu.Items.Add(item);
+        }
+        Add("Copy file name", name);
+        Add("Copy file path", relativePath);
     }
 
     private async void DirectReviewUpload_Click(object sender, RoutedEventArgs args)
