@@ -617,6 +617,7 @@
       <Button x:Name="ProjectFilesAddButton" Content="Add selected to Deploy" IsEnabled="False" Click="ProjectFilesAdd_Click"/>
       <Button x:Name="ProjectFilesCancelSelectionButton" Content="Cancel selection" Visibility="Collapsed" Click="ProjectFilesCancelSelection_Click"/>
       <Button Content="Code workspace" Click="CodeWorkspace_Click" ToolTipService.ToolTip="Open project IDE with Explorer and file tabs"/>
+      <Button Content="Host files…" Click="HostFiles_Click" ToolTipService.ToolTip="Browse the verified project host destination, read and review supported edits"/>
       <Button Content="Refresh files" Click="ProjectFilesRefresh_Click"/>
       <Button Content="Clear selection" Click="ProjectFilesClear_Click"/>
     </StackPanel>

@@ -118,6 +118,39 @@ public sealed class SftpRemoteTransportTests
         Assert.Null(wrong.DirectoryListed);
     }
 
+    [Fact]
+    public async Task HostEditorKeyAuthenticationNeverEnrollsDuringAnEditorConnection()
+    {
+        var ct=TestContext.Current.CancellationToken;
+        var profile=Profile() with{UsesProjectDestination=true};
+        var verifier=new EditorVerifier();
+        var client=new FakeSftpClient{PresentedHostKey="trusted"};
+        var calls=0;
+        var transport=new SftpRemoteTransport(_=>{calls++;return client;},verifier);
+        await Assert.ThrowsAsync<InvalidOperationException>(()=>transport.ListEditorEntriesAsync(profile,"/srv/app",ct));
+        Assert.Equal(0,calls);
+        verifier.Known=true;
+        verifier.StillMatches=false; // the previously known key changed before connection
+        await Assert.ThrowsAsync<InvalidOperationException>(()=>transport.ListEditorEntriesAsync(profile,"/srv/app",ct));
+        Assert.Equal(1,verifier.StrictChecks);
+        Assert.Equal(0,verifier.EnrollCalls);
+        Assert.Null(client.DirectoryListed);
+        verifier.StillMatches=true;
+        var entries=await transport.ListEditorEntriesAsync(profile,"/srv/app",ct);
+        Assert.Equal("index.php",Assert.Single(entries).Name);
+        Assert.Equal(2,verifier.StrictChecks);
+        Assert.Equal(0,verifier.EnrollCalls);
+        Assert.Null(client.Uploaded);Assert.Null(client.DeletedPath);
+    }
+
+    private sealed class EditorVerifier:IHostKeyVerifier
+    {
+        public bool Known;public bool StillMatches;public int EnrollCalls;public int StrictChecks;
+        public bool HasPreviouslyVerifiedKey(ServerProfile profile)=>Known;
+        public bool VerifyPreviouslyKnown(ServerProfile profile,string fingerprint){StrictChecks++;return StillMatches&&fingerprint=="trusted";}
+        public bool Verify(ServerProfile profile,string fingerprint){EnrollCalls++;return true;}
+    }
+
     private static ServerProfile Profile() => new(
         "prod", "Production", "example.test", 22, "deploy", "/srv/app",
         ServerAuthenticationMode.SshKey, "keys/prod");
@@ -157,6 +190,12 @@ public sealed class SftpRemoteTransportTests
 
         public Task<IReadOnlyList<string>> ListAsync(string remotePath, CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyList<string>>(Array.Empty<string>());
+
+        public Task<IReadOnlyList<RemoteEditorEntry>> ListEditorEntriesAsync(string path,CancellationToken ct)
+        {
+            Assert.True(ConnectionAccepted);DirectoryListed=path;
+            return Task.FromResult<IReadOnlyList<RemoteEditorEntry>>([new("index.php",RemoteEditorEntryKind.File)]);
+        }
 
         public Task<IReadOnlyList<string>> ListDirectoriesAsync(string remotePath,CancellationToken cancellationToken)
         {

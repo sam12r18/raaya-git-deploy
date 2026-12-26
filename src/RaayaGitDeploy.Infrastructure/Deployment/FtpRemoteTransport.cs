@@ -30,6 +30,10 @@ public interface IFtpClientAdapter : IAsyncDisposable
     Task UploadAsync(string localPath, string remotePath, CancellationToken cancellationToken);
     Task UploadWithProgressAsync(string localPath, string remotePath, IProgress<TransferByteProgress> progress, CancellationToken cancellationToken) =>
         UploadAsync(localPath, remotePath, cancellationToken);
+    Task<IReadOnlyList<RemoteEditorEntry>> ListEditorEntriesAsync(string directory,CancellationToken ct)=>
+        throw new NotSupportedException("Verified editor listing unavailable.");
+    Task<RemoteFilePreview> ReadEditorFileAsync(string path,CancellationToken ct)=>
+        Task.FromResult(new RemoteFilePreview(RemoteFilePreviewKind.Unsupported));
     Task<RemoteFilePreview> ReadFilePreviewAsync(string remotePath,CancellationToken ct) =>
         Task.FromResult(new RemoteFilePreview(RemoteFilePreviewKind.Unsupported));
     Task<RemoteBlobRead> ReadBlobAsync(string remotePath,long expectedSize,CancellationToken ct) =>
@@ -40,7 +44,7 @@ public interface IFtpClientAdapter : IAsyncDisposable
 /// <summary>
 /// FTP/FTPS transport kept entirely at the Desktop/agent infrastructure boundary.
 /// </summary>
-public sealed class FtpRemoteTransport : IRemoteTransport, IRemoteBlobReader, IRemoteFolderBrowser, IRemoteFilePreviewReader
+public sealed class FtpRemoteTransport : IRemoteTransport, IRemoteBlobReader, IRemoteFolderBrowser, IRemoteFilePreviewReader, IRemoteProjectFileEditorTransport
 {
     private readonly Func<ServerProfile, IFtpClientAdapter> _clientFactory;
     private readonly IFtpCredentialResolver _credentialResolver;
@@ -209,6 +213,23 @@ public sealed class FtpRemoteTransport : IRemoteTransport, IRemoteBlobReader, IR
             await client.DisposeAsync().ConfigureAwait(false);
         }
     }
+
+    public async Task<IReadOnlyList<RemoteEditorEntry>> ListEditorEntriesAsync(ServerProfile profile,string directory,CancellationToken ct)
+    {
+        directory=RemoteEditorPaths.RequireDirectory(profile,directory);
+        if(profile.Transport!=ServerTransportKind.Ftps)throw new InvalidOperationException("Unencrypted FTP is not allowed in the remote editor.");
+        await using var client=await ConnectForSavedProfileAsync(profile,ct).ConfigureAwait(false);
+        return await client.ListEditorEntriesAsync(directory,ct).ConfigureAwait(false);
+    }
+    public async Task<RemoteFilePreview> ReadEditorFileAsync(ServerProfile profile,string path,CancellationToken ct)
+    {
+        path=RemoteEditorPaths.RequireFile(profile,path);
+        if(profile.Transport!=ServerTransportKind.Ftps)throw new InvalidOperationException("Unencrypted FTP is not allowed in the remote editor.");
+        await using var client=await ConnectForSavedProfileAsync(profile,ct).ConfigureAwait(false);
+        return await client.ReadEditorFileAsync(path,ct).ConfigureAwait(false);
+    }
+    public Task<RemoteEditorSaveState> SaveEditorFileAsync(ServerProfile profile,string file,string expectedSha,byte[] bytes,Func<CancellationToken,Task> revalidate,CancellationToken ct)=>
+        throw new NotSupportedException("FTPS editor is read-only: safe atomic replacement is not verified for this server protocol.");
 
     public async Task<RemoteFilePreview> ReadFilePreviewAsync(ServerProfile profile,string path,CancellationToken ct)
     {

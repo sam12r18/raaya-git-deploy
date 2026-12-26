@@ -88,6 +88,30 @@ public sealed class FluentFtpClientAdapter(string? verifiedCertificateSha256 = n
             .Select(item=>item.Name).ToArray();
     }
 
+    private async Task<IReadOnlyList<RemoteEditorEntry>> EditorTypedListingAsync(string directory,CancellationToken ct)
+    {
+        var client=GetConnectedClient();
+        var items=await FtpListingFallback.GetAsync(
+            ()=>WithCertificateDiagnosticsAsync(()=>client.GetListing(directory,FtpListOption.AllFiles,ct)),
+            ()=>WithCertificateDiagnosticsAsync(()=>client.GetListing(directory,FtpListOption.ForceList|FtpListOption.AllFiles,ct))).ConfigureAwait(false);
+        return items.GroupBy(item=>item.Name,StringComparer.Ordinal).Where(g=>g.Count()==1).Select(g=>g.Single())
+            .Where(item=>string.IsNullOrEmpty(item.LinkTarget)&&MappingFolderPaths.IsSafeChild(item.Name)&&item.Type is FtpObjectType.Directory or FtpObjectType.File)
+            .Select(item=>new RemoteEditorEntry(item.Name,item.Type==FtpObjectType.Directory?RemoteEditorEntryKind.Directory:RemoteEditorEntryKind.File,
+                item.Type==FtpObjectType.File&&item.Size>=0?item.Size:null)).ToArray();
+    }
+    public Task<IReadOnlyList<RemoteEditorEntry>> ListEditorEntriesAsync(string directory,CancellationToken ct)=>
+        RemoteEditorPaths.VerifyFolderAsync(directory,EditorTypedListingAsync,ct);
+
+    public async Task<RemoteFilePreview> ReadEditorFileAsync(string path,CancellationToken ct)
+    {
+        await RemoteEditorPaths.RequireRegularEntryAsync(path,EditorTypedListingAsync,ct).ConfigureAwait(false);
+        var result=await ReadFilePreviewAsync(path,ct).ConfigureAwait(false);
+        try{
+            await RemoteEditorPaths.RequireRegularEntryAsync(path,EditorTypedListingAsync,ct).ConfigureAwait(false);
+            return result;
+        }catch{if(result.Bytes is not null)CryptographicOperations.ZeroMemory(result.Bytes);throw;}
+    }
+
     public Task UploadAsync(string localPath, string remotePath, CancellationToken cancellationToken) =>
         UploadCoreAsync(localPath, remotePath, null, cancellationToken);
 

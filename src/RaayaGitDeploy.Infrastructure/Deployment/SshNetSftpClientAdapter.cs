@@ -75,6 +75,16 @@ public sealed class SshNetSftpClientAdapter : ISftpClientAdapter
     public Task DeleteAsync(string remotePath, CancellationToken cancellationToken) =>
         Task.Run(() => _client.DeleteFile(remotePath), cancellationToken);
 
+    public async Task<IReadOnlyList<RemoteEditorEntry>> ListEditorEntriesAsync(string path,CancellationToken ct)
+    {
+        var connection=new SftpProjectFileEditorConnection(_client);
+        return await RemoteEditorPaths.VerifyFolderAsync(path,connection.ListAsync,ct).ConfigureAwait(false);
+    }
+    public Task<RemoteFilePreview> ReadEditorFileAsync(string path,CancellationToken ct)=>
+        new SftpProjectFileEditorConnection(_client).ReadAsync(path,ct);
+    public Task<RemoteEditorSaveState> SaveEditorFileAsync(string path,string expectedSha,byte[] bytes,Func<CancellationToken,Task> revalidate,CancellationToken ct)=>
+        RemoteAtomicEditor.SaveAsync(new SftpProjectFileEditorConnection(_client),path,expectedSha,bytes,revalidate,ct);
+
     public async Task<RemoteFilePreview> ReadFilePreviewAsync(string path,CancellationToken ct)
     {
         try
@@ -146,6 +156,18 @@ public sealed class TofuHostKeyVerifier : IHostKeyVerifier
             File.WriteAllLines(_storePath, entries.OrderBy(item => item.Key).Select(item => $"{item.Key} {item.Value}"));
             return true;
         }
+    }
+
+    public bool HasPreviouslyVerifiedKey(ServerProfile profile)
+    {
+        lock(_gate)return Load().ContainsKey($"{profile.Host.Trim().ToLowerInvariant()}:{profile.Port}");
+    }
+
+    public bool VerifyPreviouslyKnown(ServerProfile profile,string fingerprint)
+    {
+        lock(_gate)
+            return Load().TryGetValue($"{profile.Host.Trim().ToLowerInvariant()}:{profile.Port}",out var existing)&&
+                string.Equals(existing,fingerprint,StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>Read-only comparison against an already recorded legacy MD5 host key. Never enrolls a discovered key.</summary>

@@ -14,7 +14,7 @@ namespace RaayaGitDeploy.Android;
 
 [Activity(Label="رایا گیت دیپلوی",MainLauncher=true,Exported=true,Theme="@android:style/Theme.Material.NoActionBar",
     ConfigurationChanges=global::Android.Content.PM.ConfigChanges.Orientation|global::Android.Content.PM.ConfigChanges.ScreenSize)]
-public sealed class DirectProjectsActivity:Activity
+public sealed partial class DirectProjectsActivity:Activity
 {
     private readonly CancellationTokenSource _life=new();
     private DirectProjectWorkspace _workspace=null!;
@@ -565,6 +565,7 @@ public sealed class DirectProjectsActivity:Activity
         projectActions.AddView(new Space(this),new LinearLayout.LayoutParams(Dp(8),1));
         projectActions.AddView(IconButton(Resource.Drawable.ui_settings,"تنظیمات همین پروژه",()=>OpenProjectSettings(p,"project")),new LinearLayout.LayoutParams(Dp(44),Dp(44)));
         context.AddView(projectActions);
+        if(host is not null) AddButton(context,"فایل‌های هاست",()=>_=RunAsync("مرور فایل‌های هاست",OpenHostFilesAsync));
         if(_aheadCount is >0)context.AddView(Tag($"{_aheadCount} کامیت جدید",Accent,Surface));
         var toolbar=Row();_body.AddView(toolbar);
         foreach(var (icon,label,action) in new (int,string,Action)[]{

@@ -6,7 +6,7 @@ namespace RaayaGitDeploy.Infrastructure.Deployment;
 /// Keeps transport selection at the Desktop/agent infrastructure boundary.
 /// Deployment planning and history remain transport-neutral.
 /// </summary>
-public sealed class RemoteTransportRouter : IRemoteTransport, IRemoteBlobReader, IRemoteFolderBrowser, IRemoteFilePreviewReader
+public sealed class RemoteTransportRouter : IRemoteTransport, IRemoteBlobReader, IRemoteFolderBrowser, IRemoteFilePreviewReader, IRemoteProjectFileEditorTransport
 {
     private readonly IReadOnlyDictionary<ServerTransportKind, IRemoteTransport> _transports;
 
@@ -46,6 +46,15 @@ public sealed class RemoteTransportRouter : IRemoteTransport, IRemoteBlobReader,
     public Task<RemoteBlobRead> ReadBlobAsync(ServerProfile profile,string path,long expectedSize,CancellationToken ct) =>
         Resolve(profile) is IRemoteBlobReader reader ? reader.ReadBlobAsync(profile,path,expectedSize,ct)
         : Task.FromResult(new RemoteBlobRead(RemoteBlobReadKind.Unknown,null));
+
+    private IRemoteProjectFileEditorTransport Editor(ServerProfile profile)=>
+        Resolve(profile) as IRemoteProjectFileEditorTransport??throw new NotSupportedException("Remote host editor is unavailable for this transport.");
+    public Task<IReadOnlyList<RemoteEditorEntry>> ListEditorEntriesAsync(ServerProfile profile,string directory,CancellationToken ct)=>
+        Editor(profile).ListEditorEntriesAsync(profile,directory,ct);
+    public Task<RemoteFilePreview> ReadEditorFileAsync(ServerProfile profile,string file,CancellationToken ct)=>
+        Editor(profile).ReadEditorFileAsync(profile,file,ct);
+    public Task<RemoteEditorSaveState> SaveEditorFileAsync(ServerProfile profile,string file,string expectedSha,byte[] bytes,Func<CancellationToken,Task> revalidate,CancellationToken ct)=>
+        Editor(profile).SaveEditorFileAsync(profile,file,expectedSha,bytes,revalidate,ct);
 
     private IRemoteTransport Resolve(ServerProfile profile)
     {

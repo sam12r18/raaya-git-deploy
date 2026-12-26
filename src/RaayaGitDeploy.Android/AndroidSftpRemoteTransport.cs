@@ -6,7 +6,7 @@ using RaayaGitDeploy.Core.Deployment;
 namespace RaayaGitDeploy.Android;
 
 /// <summary>Android SFTP uses encrypted platform secrets, never an on-disk cleartext private key.</summary>
-public sealed class AndroidSftpRemoteTransport(AndroidSshSecretStore secrets) : IRemoteTransport,IRemoteBlobReader
+public sealed class AndroidSftpRemoteTransport(AndroidSshSecretStore secrets) : IRemoteTransport,IRemoteBlobReader,IRemoteProjectFileEditorTransport
 {
     private async Task<T> WithClient<T>(ServerProfile profile,Func<SftpClient,Task<T>> action,CancellationToken ct)
     {
@@ -53,6 +53,18 @@ public sealed class AndroidSftpRemoteTransport(AndroidSshSecretStore secrets) : 
         await client.UploadFileAsync(stream,remotePath,ct).ConfigureAwait(false);
         return true;
     },ct);
+    public Task<IReadOnlyList<RemoteEditorEntry>> ListEditorEntriesAsync(ServerProfile profile,string directory,CancellationToken ct)=>
+        WithClient(profile,client=>{
+            var path=RemoteEditorPaths.RequireDirectory(profile,directory);
+            var connection=new RaayaGitDeploy.Infrastructure.Deployment.SftpProjectFileEditorConnection(client);
+            return RemoteEditorPaths.VerifyFolderAsync(path,connection.ListAsync,ct);
+        },ct);
+    public Task<RemoteFilePreview> ReadEditorFileAsync(ServerProfile profile,string file,CancellationToken ct)=>
+        WithClient(profile,client=>new RaayaGitDeploy.Infrastructure.Deployment.SftpProjectFileEditorConnection(client)
+            .ReadAsync(RemoteEditorPaths.RequireFile(profile,file),ct),ct);
+    public Task<RemoteEditorSaveState> SaveEditorFileAsync(ServerProfile profile,string file,string expectedSha,byte[] bytes,Func<CancellationToken,Task> revalidate,CancellationToken ct)=>
+        WithClient(profile,client=>RemoteAtomicEditor.SaveAsync(new RaayaGitDeploy.Infrastructure.Deployment.SftpProjectFileEditorConnection(client),
+            RemoteEditorPaths.RequireFile(profile,file),expectedSha,bytes,revalidate,ct),ct);
     public Task DeleteAsync(ServerProfile profile,string remotePath,CancellationToken ct)=>throw new NotSupportedException("Mobile deployment never deletes remote files.");
     public Task<RemoteBlobRead> ReadBlobAsync(ServerProfile profile,string path,long expectedSize,CancellationToken ct)=>WithClient(profile,async client=>{
         if(expectedSize<0||expectedSize>BoundedRemoteBlob.MaxBytes) return new RemoteBlobRead(RemoteBlobReadKind.Unknown,null);
